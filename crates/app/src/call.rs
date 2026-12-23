@@ -11,7 +11,7 @@ use recorder_core::domain::feed::FeedEvent;
 use recorder_core::ports::driven::meeting_feed::MeetingFeed;
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebviewBuilder};
-use tauri::{AppHandle, Manager, State, Url, WebviewUrl, Wry};
+use tauri::{AppHandle, Manager, State, Url, Webview, WebviewUrl, Wry};
 
 use crate::screens::open_outside;
 
@@ -111,7 +111,7 @@ pub fn webview(app: &AppHandle) -> WebviewBuilder<Wry> {
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .on_page_load(|webview, load| {
             if matches!(load.event(), PageLoadEvent::Started) {
-                let _ = webview.state::<Inbox>().put(Said::Lost);
+                lost(&webview);
             }
         })
         .on_permission_request(|webview, kind| {
@@ -130,6 +130,11 @@ pub fn webview(app: &AppHandle) -> WebviewBuilder<Wry> {
             }
             NewWindowResponse::Deny
         })
+}
+
+/// The page and its recorders are gone.
+pub fn lost(webview: &Webview) {
+    let _ = webview.state::<Inbox>().put(Said::Lost);
 }
 
 /// Opens an address in the call's web view.
