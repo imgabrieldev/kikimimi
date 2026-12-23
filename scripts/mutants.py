@@ -45,4 +45,6 @@ for file, old, new in MUTANTS:
         fallen = ["DOES NOT COMPILE"]
     survivors += not fallen or fallen == ["DOES NOT COMPILE"]
     print(f"{'killed  ' if fallen else 'SURVIVED'} {file}: {old[:60]} -> {', '.join(fallen)}", flush=True)
+# Builds what is on disk again. Otherwise the last mutant stays built.
+subprocess.run(["cargo", "test", "--no-run", "-q"], capture_output=True)
 sys.exit(survivors)
