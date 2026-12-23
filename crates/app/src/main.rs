@@ -75,8 +75,17 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![call::feed_event, call::feed_piece, screens::ui])
+    let app = tauri::Builder::default();
+    // The engine ended the page's process, for want of memory for one. The recording is closed or goes on in a new
+    // generation of files, as after a reload.
+    #[cfg(target_os = "macos")]
+    let app = app.on_web_content_process_terminate(|webview| {
+        if webview.label() == call::LABEL {
+            call::lost(webview);
+        }
+        let _ = webview.reload();
+    });
+    app.invoke_handler(tauri::generate_handler![call::feed_event, call::feed_piece, screens::ui])
         .setup(|app| start(app.handle()))
         .run(tauri::generate_context!())
         .expect("the app could not start");

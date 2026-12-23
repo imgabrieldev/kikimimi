@@ -17,6 +17,8 @@ const SIGN_OUT: &str = "https://accounts.google.com/Logout";
 /// How long Google's sign-out page has to end the session before what it left here is erased.
 const SIGNING_OUT: Duration = Duration::from_secs(5);
 
+const ERASING: Duration = Duration::from_secs(2);
+
 /// Opens a page or a folder with the program the user has for it.
 pub fn open_outside(what: &str) {
     let program = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
@@ -49,6 +51,8 @@ fn sign_out(app: &AppHandle, desk: &Desk) -> Result<(), String> {
     call::go(app, &SIGN_OUT.parse().expect("Google's sign-out"));
     thread::sleep(SIGNING_OUT);
     page.clear_all_browsing_data().map_err(|e| e.to_string())?;
+    // The engine erases in the background and does not say when it ends.
+    thread::sleep(ERASING);
     let agenda = desk.ask("disconnect-agenda", &Value::Null).unwrap_or(Ok(Value::Null)).map(|_| ());
     call::go(app, &call::MEET.parse().expect("Meet's address"));
     agenda
