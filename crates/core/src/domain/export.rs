@@ -1,0 +1,50 @@
+//! The transcript as text a person reads.
+
+use super::recording::Recording;
+use super::transcript::Transcript;
+use super::OffsetMs;
+
+pub fn timecode(at: OffsetMs) -> String {
+    let s = at.max(0) / 1000;
+    format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+}
+
+/// Markdown with one paragraph for each stretch of the same person.
+pub fn markdown(recording: &Recording, transcript: &Transcript) -> String {
+    let title = if recording.title.is_empty() { recording.code.as_str() } else { &recording.title };
+    let mut out = format!("# {title}\n\n{} · {}\n", recording.id.as_str(), timecode(recording.duration));
+    let mut speaker = None;
+    for line in &transcript.lines {
+        if speaker == Some(&line.speaker) {
+            out.push(' ');
+        } else {
+            out.push_str(&format!("\n\n**{}** [{}]\n", line.speaker, timecode(line.start)));
+            speaker = Some(&line.speaker);
+        }
+        out.push_str(&line.text);
+    }
+    if transcript.lines.is_empty() {
+        out.push_str("\nNo captions were read in this call.");
+    }
+    out.push('\n');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::meeting::MeetingCode;
+    use super::super::transcript::Line;
+    use super::*;
+
+    #[test]
+    fn one_paragraph_for_each_stretch_of_a_person() {
+        let mut recording = Recording::begin(MeetingCode::parse("abc-defg-hij").unwrap(), "Weekly".into(), 1_798_036_200_000);
+        recording.duration = 3_661_000;
+        let line = |start, speaker: &str, text: &str| Line { start, end: start, speaker: speaker.into(), is_self: false, text: text.into() };
+        let transcript = Transcript { lines: vec![line(0, "Ana", "Oi."), line(900, "Ana", "Tudo bem?"), line(65_000, "Bia", "Tudo.")] };
+        assert_eq!(
+            markdown(&recording, &transcript),
+            "# Weekly\n\n20261223T143000Z-abc-defg-hij · 01:01:01\n\n\n**Ana** [00:00:00]\nOi. Tudo bem?\n\n**Bia** [00:01:05]\nTudo.\n"
+        );
+    }
+}

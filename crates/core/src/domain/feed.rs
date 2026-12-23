@@ -1,0 +1,79 @@
+//! What the script on Meet's page tells the app.
+
+use serde::{Deserialize, Serialize};
+
+use super::caption::CaptionChange;
+use super::EpochMs;
+
+/// One message from the page. `t` is the page's clock, which is the machine's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FeedEvent {
+    /// Whether the page is in a call right now, as far as the page alone can tell.
+    Presence {
+        t: EpochMs,
+        code: Option<String>,
+        #[serde(default)]
+        title: String,
+        in_call: bool,
+    },
+    Captions(CaptionChange),
+    /// Captions were turned on, or could not be.
+    CaptionsState { t: EpochMs, on: bool },
+    /// A participant's tile, and the recorded track its picture plays, when they could be joined.
+    Tile {
+        t: EpochMs,
+        participant: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<String>,
+    },
+    /// Meet's microphone button.
+    Microphone { t: EpochMs, muted: bool },
+    TrackStarted {
+        t: EpochMs,
+        track: String,
+        media: TrackMedia,
+        mime: String,
+        #[serde(default)]
+        width: u32,
+        #[serde(default)]
+        height: u32,
+    },
+    TrackEnded { t: EpochMs, track: String },
+    /// Something the page could not do. Written down in the recording, and shown with it.
+    Problem { t: EpochMs, what: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackMedia {
+    /// Left: everybody else. Right: the local microphone.
+    Sound,
+    Camera,
+    OwnCamera,
+}
+
+/// A track's name becomes a file name, so it is only ever `sound`, `camera-00` or, after its recorder
+/// was started again, `camera-00.2`.
+pub fn is_track_name(name: &str) -> bool {
+    let (base, again) = name.split_once('.').map_or((name, None), |(b, a)| (b, Some(a)));
+    let digits = |s: &str| !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit());
+    let known = base == "sound" || base.strip_prefix("camera-").is_some_and(digits);
+    known && again.is_none_or(digits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_recorders_own_names_become_files() {
+        for good in ["sound", "sound.2", "camera-00", "camera-12.3"] {
+            assert!(is_track_name(good), "{good}");
+        }
+        for bad in ["", "..", "sound/x", "camera-", "camera-0a", "camera-00.", "../sound", "sound.2.3", "transcript"] {
+            assert!(!is_track_name(bad), "{bad}");
+        }
+    }
+}

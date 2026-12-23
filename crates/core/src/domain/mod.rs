@@ -1,0 +1,19 @@
+//! The rules, with no I/O. Times are integer milliseconds: since 1970 when they come from a clock,
+//! since the start of the recording when they are inside one.
+
+pub mod caption;
+pub mod civil;
+pub mod export;
+pub mod feed;
+pub mod meeting;
+pub mod presence;
+pub mod recording;
+pub mod schedule;
+pub mod speaker;
+pub mod transcript;
+pub mod watch;
+
+/// Milliseconds since 1970, from the clock of the machine.
+pub type EpochMs = i64;
+/// Milliseconds since the recording started.
+pub type OffsetMs = i64;

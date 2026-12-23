@@ -1,0 +1,200 @@
+//! A recording: one folder, named once and never renamed.
+
+use serde::{Deserialize, Serialize};
+
+use super::civil::utc;
+use super::feed::TrackMedia;
+use super::meeting::MeetingCode;
+use super::{EpochMs, OffsetMs};
+
+/// `20261223T143000Z-abc-defg-hij`: when it started, in UTC, and the call. Derived, so the same call
+/// recorded at the same second is the same recording. ⚠️ Folders and Drive copies carry it: changing how
+/// it is derived renames all of them.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RecordingId(String);
+
+impl RecordingId {
+    pub fn derive(code: &MeetingCode, started_at: EpochMs) -> Self {
+        let t = utc(started_at);
+        Self(format!(
+            "{:04}{:02}{:02}T{:02}{:02}{:02}Z-{}",
+            t.year,
+            t.month,
+            t.day,
+            t.hour,
+            t.minute,
+            t.second,
+            code.as_str()
+        ))
+    }
+
+    /// Reads an id that came from outside, a folder's name or a page's request.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (stamp, code) = text.split_once('-')?;
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        let stamp_ok = stamp.len() == 16
+            && stamp.is_ascii()
+            && digits(&stamp[..8])
+            && &stamp[8..9] == "T"
+            && digits(&stamp[9..15])
+            && stamp.ends_with('Z');
+        (stamp_ok && MeetingCode::parse(code).is_some_and(|c| c.as_str() == code)).then(|| Self(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingState {
+    /// Being written, or left behind by a crash.
+    Open,
+    Finished,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Track {
+    pub name: String,
+    pub media: TrackMedia,
+    pub mime: String,
+    /// When its recorder started. Files of one call are put in step by this alone.
+    pub offset: OffsetMs,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub bytes: u64,
+    /// When its last piece arrived.
+    #[serde(default)]
+    pub end: OffsetMs,
+}
+
+impl Track {
+    pub fn extension(&self) -> &'static str {
+        if self.mime.contains("webm") {
+            "webm"
+        } else {
+            "mp4"
+        }
+    }
+
+    pub fn file_name(&self) -> String {
+        format!("{}.{}", self.name, self.extension())
+    }
+
+    /// `camera-00` for `camera-00.2`: a recorder started again is still the same tile.
+    pub fn tile(&self) -> &str {
+        self.name.split('.').next().unwrap_or(&self.name)
+    }
+}
+
+/// Whose picture a track carried, from a moment on. Meet moves people between tracks during a call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TileName {
+    pub at: OffsetMs,
+    pub tile: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recording {
+    pub id: RecordingId,
+    pub code: MeetingCode,
+    pub title: String,
+    pub started_at: EpochMs,
+    #[serde(default)]
+    pub duration: OffsetMs,
+    pub state: RecordingState,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub tiles: Vec<TileName>,
+    /// What went wrong while it was recorded, in the order it did.
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+impl Recording {
+    pub fn begin(code: MeetingCode, title: String, started_at: EpochMs) -> Self {
+        Self {
+            id: RecordingId::derive(&code, started_at),
+            code,
+            title,
+            started_at,
+            duration: 0,
+            state: RecordingState::Open,
+            tracks: Vec::new(),
+            tiles: Vec::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    pub fn track_mut(&mut self, name: &str) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|t| t.name == name)
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.tracks.iter().map(|t| t.bytes).sum()
+    }
+
+    /// Notes whose picture a tile shows. Repeats are dropped: the page tells a tile again when anything about it
+    /// changes, its file for one.
+    pub fn name_tile(&mut self, at: OffsetMs, tile: &str, name: &str) -> bool {
+        let known = self.tiles.iter().rev().find(|t| t.tile == tile);
+        if name.is_empty() || known.is_some_and(|t| t.name == name) {
+            return false;
+        }
+        self.tiles.push(TileName { at, tile: tile.to_string(), name: name.to_string() });
+        true
+    }
+
+    pub fn note_problem(&mut self, what: &str) {
+        if self.problems.last().map(String::as_str) != Some(what) {
+            self.problems.push(what.to_string());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code() -> MeetingCode {
+        MeetingCode::parse("abc-defg-hij").unwrap()
+    }
+
+    #[test]
+    fn the_name_comes_from_the_call_and_the_second_it_started() {
+        let id = RecordingId::derive(&code(), 1_798_036_200_999);
+        assert_eq!(id.as_str(), "20261223T143000Z-abc-defg-hij");
+        assert_eq!(RecordingId::parse(id.as_str()), Some(id));
+    }
+
+    #[test]
+    fn a_name_that_would_leave_the_folder_is_not_a_recording() {
+        for bad in ["", "..", "../20261223T143000Z-abc-defg-hij", "20261223T143000Z-abc-defg-hij/..", "20261223T143000Z", "2026122éT14300Z-abc-defg-hij"] {
+            assert_eq!(RecordingId::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_tile_is_renamed_only_when_somebody_else_takes_it() {
+        let mut recording = Recording::begin(code(), String::new(), 0);
+        assert!(recording.name_tile(0, "camera-00", "Ana"));
+        assert!(!recording.name_tile(2000, "camera-00", "Ana"));
+        assert!(!recording.name_tile(3000, "camera-00", ""));
+        assert!(recording.name_tile(4000, "camera-00", "Bia"));
+        assert!(recording.name_tile(6000, "camera-00", "Ana"));
+        assert_eq!(recording.tiles.iter().map(|t| t.at).collect::<Vec<_>>(), [0, 4000, 6000]);
+    }
+
+    #[test]
+    fn a_recorder_started_again_is_the_same_tile_in_another_file() {
+        let track = Track { name: "camera-01.2".into(), media: TrackMedia::Camera, mime: "video/mp4;codecs=avc1".into(), offset: 0, width: 0, height: 0, bytes: 0, end: 0 };
+        assert_eq!((track.tile(), track.file_name().as_str()), ("camera-01", "camera-01.2.mp4"));
+    }
+}
