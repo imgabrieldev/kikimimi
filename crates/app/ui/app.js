@@ -107,6 +107,7 @@ const HEARD = {
   },
   failed: (e) => { setRec('idle'); say('A gravação parou', /disk is full/.test(e.what) ? 'O disco está cheio. O que já foi gravado está salvo.' : e.what); },
   no_captions: () => say('Gravando sem transcrição', 'Não consegui ligar as legendas do Meet. Ligue na chamada.'),
+  other_language: () => say('Legendas em outro idioma', 'Não consegui trocar. No Meet: Configurações, Legendas, idioma da reunião.'),
   no_call: () => say('Sem chamada aberta', 'Entre numa chamada para gravar.'),
   account_name: (e) => { if (state.settings) state.settings.own_name = e.name; if (state.tab === 'settings') drawSettings(); },
   completed: (e) => {
@@ -482,6 +483,7 @@ async function save(change) { state.settings = { ...state.settings, ...change };
 async function drawSettings() {
   state.settings = await ask('settings');
   $('auto').setAttribute('aria-checked', String(state.settings.record_automatically));
+  $('language').value = state.settings.caption_language;
   $('own-name').value = state.settings.own_name;
   $('backup').value = state.settings.backup_folder;
   const drives = await ask('drives').catch(() => []);
@@ -506,6 +508,7 @@ $('agenda-do').addEventListener('click', async () => {
   button.disabled = false;
 });
 $('auto').addEventListener('click', () => save({ record_automatically: !state.settings.record_automatically }));
+$('language').addEventListener('change', () => save({ caption_language: $('language').value }));
 $('name-form').addEventListener('submit', (e) => { e.preventDefault(); save({ own_name: $('own-name').value.trim() }); });
 $('backup-form').addEventListener('submit', (e) => { e.preventDefault(); save({ backup_folder: $('backup').value.trim() }); });
 $('sign-out').addEventListener('click', async () => {

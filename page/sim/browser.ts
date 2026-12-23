@@ -17,6 +17,8 @@ declare global {
   interface Window {
     far?: Far;
     simJoinedAt?: number;
+    /** The language the captions ended up listening for, and the one they are translated into. */
+    simLanguages?: () => [string, string];
   }
 }
 
@@ -112,6 +114,7 @@ async function nearSide(query: URLSearchParams): Promise<void> {
     dialogDelay: 700,
   });
   fake.lobby();
+  window.simLanguages = () => [fake.spoken, fake.translatedTo];
 
   const frame = document.createElement("iframe");
   frame.src = "/sim-far";

@@ -23,6 +23,10 @@ impl MeetingFeed for MemoryFeed {
         self.note("begin".into());
     }
 
+    fn caption_language(&self, language: &str) {
+        self.note(format!("caption_language {language}"));
+    }
+
     fn end(&self) {
         self.note("end".into());
     }

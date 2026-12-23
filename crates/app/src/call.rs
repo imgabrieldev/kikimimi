@@ -82,6 +82,10 @@ impl MeetingFeed for PageFeed {
         self.ask("begin()");
     }
 
+    fn caption_language(&self, language: &str) {
+        self.ask(&format!("captionLanguage({})", serde_json::json!(language)));
+    }
+
     fn end(&self) {
         self.ask("end()");
     }

@@ -16,7 +16,7 @@ const recording = {
 const answers = {
   state: { now: null, in_call: false },
   window: { wide: true, pad: 0, seq: 1, tab: "library" },
-  settings: { own_name: "", record_automatically: true, backup_folder: "" },
+  settings: { own_name: "", record_automatically: true, backup_folder: "", caption_language: "pt-BR" },
   agenda: { state: "not_connected" },
   recordings: [{ id: ID, title: "Weekly", code: "abc-defg-hij", started_at: Date.now(), duration: 26_000, people: ["Ana Lima"], first_words: "Hello.", bytes: 30, cover: null }],
   recording: { recording, transcript: { lines: [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }] }, files: ["a", "b", "c"], folder: "/x" },

@@ -8,6 +8,8 @@ import sys
 CORE = pathlib.Path("crates/core/src")
 PAGE = pathlib.Path("page/src")
 MUTANTS = [
+    ("application/live.rs", "if another && self.live.is_some() {", "if self.live.is_some() {"),
+    ("application/live.rs", "if another && self.live.is_some() {", "if another {"),
     ("application/live.rs", "if seq < *expected {", "if false {"),
     ("application/live.rs", "if seq > *expected {", "if false {"),
     ("application/live.rs", "&& !self.stopped_by_user", ""),
@@ -38,6 +40,14 @@ PAGE_MUTANTS = [
     ("meet/captions.ts", "rows.length <= MOST_ROWS", "true"),
     ("meet/captions.ts", "&& !isFurniture(el, row),", ","),
     ("meet/captions.ts", "(first === null || fields(first) === null)", "true"),
+    ("meet/captionLanguage.ts", ".length > 1) ?? null", ".length > -1) ?? null"),
+    ("meet/captionLanguage.ts", "filter((dialog) => !before.has(dialog))", "slice()"),
+    ("meet/captionLanguage.ts", "focused?.focus?.();", ""),
+    ("meet/captionLanguage.ts", "if (around.querySelector(`[${PARTICIPANT}]`) !== null) return null;", ""),
+    ("meet/captionLanguage.ts", "return !tells || (await", "return true || (await"),
+    ("meet/captionLanguage.ts", 'if (leave === null) return "waiting";', 'if (leave === null) return "failed";'),
+    ("page.ts", "if (this.#choosing) return;", ""),
+    ("page.ts", 'state === "on" && this.#language', "this.#language"),
     ("meet/captionsSwitch.ts", "this.#hideNext = !this.hidden;", ""),
     ("meet/captionsSwitch.ts", 'if (on === null) return this.#wasOn ? "on" : "waiting";', 'if (on === null) return "failed";'),
     ("meet/captionsSwitch.ts", 'menu.getAttribute("aria-expanded") === "true")) return;', "false)) return;"),

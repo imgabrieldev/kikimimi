@@ -102,6 +102,38 @@ describe("the page", () => {
     }
   });
 
+  it("chooses the language once the captions are on, once in each call it is asked for", async (t) => {
+    const b = bench(t);
+    const pass = async (n: number) => {
+      for (let i = 0; i < n; i += 1) (b.seconds(1), await changes());
+    };
+    b.call.connected = true;
+    b.fake.join();
+    b.page.captionLanguage("pt-BR");
+    await pass(3);
+    assert.equal(b.fake.settingsOpened, 0, "nothing is touched before the recording");
+    b.page.begin();
+    await pass(1);
+    assert.equal(b.fake.settingsOpened, 0, "one dialog at a time: the captions come first");
+    await pass(12);
+    assert.deepEqual([b.fake.spoken, b.fake.captionsOn, b.fake.settingsOpened], ["pt-BR", true, 1]);
+    assert.deepEqual(b.take("caption_language").map((e) => e.kind === "caption_language" && [e.language, e.set]), [["pt-BR", true]]);
+    b.page.captionLanguage("");
+    await pass(6);
+    assert.equal(b.fake.settingsOpened, 1, "no language leaves Meet's own");
+  });
+
+  it("gives up on a language after three tries, and says it once", async (t) => {
+    const b = bench(t, { captionsOn: true });
+    b.call.connected = true;
+    b.fake.join();
+    b.page.captionLanguage("xx-XX");
+    b.page.begin();
+    for (let i = 0; i < 40; i += 1) (b.seconds(1), await changes());
+    assert.equal(b.fake.settingsOpened, 3);
+    assert.deepEqual(b.take("caption_language").map((e) => e.kind === "caption_language" && e.set), [false]);
+  });
+
   it("passes a doubt on to the recorder", async (t) => {
     const b = bench(t);
     b.page.check("camera-00");

@@ -56,8 +56,8 @@ page.on("console", (message) => message.type() === "error" && console.log("conso
 const saved = new Promise((done) => {
   let last;
   createInterface({ input: core.stdout }).on("line", (line) => {
-    const { ask, track, notice } = JSON.parse(line);
-    if (ask !== undefined) void page.evaluate(([a, t]) => void window.__recorder[a](t), [ask, track]).catch(() => {});
+    const { ask, track, language, notice } = JSON.parse(line);
+    if (ask !== undefined) void page.evaluate(([a, t]) => void window.__recorder[a](t), [ask, track ?? language]).catch(() => {});
     if (ask === "check" || notice !== undefined) console.log(line);
     if (notice?.kind === "saved") last = notice;
     // The files are still rewritten after the recording is saved, so what is measured is what is kept.
@@ -70,11 +70,13 @@ const query = new URLSearchParams({ hl: args.hl ?? "en", toolbar: args.toolbar ?
 await page.goto(`https://meet.google.com/abc-defg-hij?${query}`);
 const notice = await Promise.race([saved, new Promise((_, no) => setTimeout(() => no(new Error("nothing was saved in 90 s")), 90_000))]);
 const joinedAt = await page.evaluate(() => window.simJoinedAt);
+const [spoken, translated] = await page.evaluate(() => window.simLanguages());
 await browser.close();
 core.stdin.end();
 await coreEnded;
 
 const failures = notice.kind === "saved" ? await measure(join(folder, notice.id), joinedAt, args.dead === true) : [notice.what];
+if (spoken !== "pt-BR" || translated !== "") failures.push(`the captions listen for ${spoken} and translate into "${translated}"`);
 for (const failure of failures) console.log("WRONG", failure);
 if (args.keep === undefined) await rm(folder, { recursive: true });
 else console.log(`kept in ${folder}/${notice.id}`);

@@ -78,7 +78,7 @@ fn a_call_becomes_a_recording_in_the_library() {
     let mut b = bench(Settings { own_name: "Davi".into(), ..Settings::default() });
     assert!(b.presence(0, CALL, false).is_empty(), "the lobby");
     assert!(matches!(&b.presence(1000, CALL, true)[..], [Notice::Recording { title, .. }] if title == "Planning"));
-    assert_eq!(b.feed.asked(), ["begin"]);
+    assert_eq!(b.feed.asked(), ["caption_language pt-BR", "begin"], "in time for the first word");
     b.track(1200, "sound");
     b.track(1300, "camera-00");
     b.say(1400, r#"{"kind":"tile","participant":"p1","name":"Ana","track":"camera-00"}"#);
@@ -103,6 +103,24 @@ fn a_call_becomes_a_recording_in_the_library() {
     assert_eq!(opened.recording.tiles[0].name, "Ana");
     assert_eq!(opened.transcript.lines[0].speaker, "Davi");
     assert_eq!(b.catalog.list().unwrap()[0].id, id);
+}
+
+#[test]
+fn the_captions_follow_the_language_chosen_in_the_middle_of_a_call() {
+    let spanish = Settings { caption_language: "es-ES".into(), ..Settings::default() };
+    let mut b = bench(Settings::default());
+    b.recorder.set_settings(spanish.clone());
+    b.recorder.set_settings(Settings::default());
+    assert!(b.feed.asked().is_empty(), "nothing to say outside a call");
+    b.presence(0, CALL, true);
+    b.feed.asked();
+    b.recorder.set_settings(Settings { own_name: "Ana".into(), ..Settings::default() });
+    assert!(b.feed.asked().is_empty(), "another setting is not another language");
+    b.recorder.set_settings(spanish);
+    assert_eq!(b.feed.asked(), ["caption_language es-ES"]);
+    assert!(b.say(9000, r#"{"kind":"caption_language","language":"es-ES","set":true}"#).is_empty());
+    let refused = b.say(9100, r#"{"kind":"caption_language","language":"es-ES","set":false}"#);
+    assert_eq!(refused, [Notice::OtherLanguage]);
 }
 
 #[test]
@@ -158,7 +176,8 @@ fn one_call_right_after_another_gives_two_recordings() {
         matches!(&notices[..], [Notice::Saving { .. }, Notice::Saved { .. }, Notice::Recording { .. }]),
         "{notices:?}"
     );
-    assert_eq!(b.feed.asked(), ["begin", "end", "begin"]);
+    let again = ["caption_language pt-BR", "begin", "end", "caption_language pt-BR", "begin"];
+    assert_eq!(b.feed.asked(), again);
     assert_eq!(b.catalog.list().unwrap()[0].duration, 30_000);
 }
 

@@ -23,6 +23,12 @@ pub enum FeedEvent {
         t: EpochMs,
         on: bool,
     },
+    /// The captions listen for the language that was asked, or could not be made to.
+    CaptionLanguage {
+        t: EpochMs,
+        language: String,
+        set: bool,
+    },
     /// A participant's tile, and the recorded track its picture plays, when they could be joined.
     Tile {
         t: EpochMs,
@@ -77,6 +83,7 @@ impl FeedEvent {
             Self::Captions(change) => change.t,
             Self::Presence { t, .. }
             | Self::CaptionsState { t, .. }
+            | Self::CaptionLanguage { t, .. }
             | Self::Tile { t, .. }
             | Self::Microphone { t, .. }
             | Self::TrackStarted { t, .. }

@@ -50,6 +50,10 @@ impl MeetingFeed for PrintedFeed {
         self.ask("begin");
     }
 
+    fn caption_language(&self, language: &str) {
+        print(&json!({ "ask": "captionLanguage", "language": language }));
+    }
+
     fn end(&self) {
         self.ask("end");
     }

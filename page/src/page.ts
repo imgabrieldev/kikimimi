@@ -1,6 +1,7 @@
 import type { App, FeedEvent } from "./bridge.ts";
 import type { Connections } from "./call/connections.ts";
 import { CaptionReader, findRegion, setHidden } from "./meet/captions.ts";
+import { chooseLanguage } from "./meet/captionLanguage.ts";
 import { CaptionsSwitch } from "./meet/captionsSwitch.ts";
 import { InCall, meetingCode, readAccountName, readMuted, readTiles } from "./meet/call.ts";
 
@@ -19,6 +20,8 @@ const SIGN_OF_LIFE_MS = 5_000;
 const CAPTIONS_MS = 200;
 /** Two clocks call for a look, the page's timer and the sound's pieces. One a second is enough. */
 const LOOK_MS = 800;
+/** Times the language of the captions is tried in one call before saying that it cannot be chosen. */
+const LANGUAGE_TRIES = 3;
 
 /** Meet's page: it looks once a second, tells the app what changed, and records when the app asks. */
 export class MeetPage {
@@ -40,6 +43,10 @@ export class MeetPage {
   #lastCaptions = 0;
   #captionsDue = false;
   #isInCall = false;
+  /** The language still to be chosen. Empty when there is nothing to do. */
+  #language = "";
+  #languageTries = 0;
+  #choosing = false;
 
   constructor(
     document: Document,
@@ -84,6 +91,12 @@ export class MeetPage {
     return this.#recorderWork;
   }
 
+  /** The language people speak. It is chosen once the captions are on, in this call only. */
+  captionLanguage(language: string): void {
+    this.#language = language;
+    this.#languageTries = 0;
+  }
+
   check(track: string): void {
     this.#recorder?.doubt(track);
   }
@@ -120,11 +133,25 @@ export class MeetPage {
   }
 
   #keepCaptionsOn(now: number): void {
+    // Meet's settings have the icon of the switch in them, and two hands on one page get in each other's way.
+    if (this.#choosing) return;
     const state = this.#captionsSwitch.step();
     if (state !== "waiting") this.#tellOnce("captions_state", { kind: "captions_state", t: now, on: state === "on" });
     const region = findRegion(this.#document);
     if (region !== null) setHidden(region, this.#captionsSwitch.hidden);
     this.#watch(region);
+    if (state === "on" && this.#language !== "") void this.#chooseLanguage(this.#language);
+  }
+
+  async #chooseLanguage(language: string): Promise<void> {
+    this.#choosing = true;
+    const state = await chooseLanguage(this.#document, language).catch(() => "failed" as const);
+    this.#choosing = false;
+    // Another one was asked for meanwhile.
+    if (state === "waiting" || language !== this.#language) return;
+    if (state === "failed" && ++this.#languageTries < LANGUAGE_TRIES) return;
+    this.#language = "";
+    this.#tell({ kind: "caption_language", t: Date.now(), language, set: state === "set" });
   }
 
   /** Captions are read when they change and not on a timer, which slows down out of sight. */

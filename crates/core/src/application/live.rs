@@ -51,6 +51,8 @@ pub enum Notice {
     },
     /// Captions could not be turned on: this recording will have no transcript.
     NoCaptions,
+    /// The captions stay in another language: this transcript will be wrong.
+    OtherLanguage,
     /// Asked to record outside a call.
     NoCall,
     /// The page says whose account this is.
@@ -94,7 +96,11 @@ impl LiveRecorder {
     }
 
     pub fn set_settings(&mut self, settings: Settings) {
+        let another = settings.caption_language != self.settings.caption_language;
         self.settings = settings;
+        if another && self.live.is_some() {
+            self.ports.feed.caption_language(&self.settings.caption_language);
+        }
     }
 
     pub fn set_agenda(&mut self, agenda: Vec<ScheduledMeeting>) {
@@ -133,6 +139,7 @@ impl LiveRecorder {
                 return notices;
             }
             FeedEvent::CaptionsState { on: false, .. } if self.live.is_some() => notices.push(Notice::NoCaptions),
+            FeedEvent::CaptionLanguage { set: false, .. } if self.live.is_some() => notices.push(Notice::OtherLanguage),
             _ => {}
         }
         let Some(live) = self.live.as_mut() else { return notices };
@@ -246,6 +253,7 @@ impl LiveRecorder {
             open_tracks: Vec::new(),
             closing: None,
         });
+        self.ports.feed.caption_language(&self.settings.caption_language);
         self.ports.feed.begin();
     }
 

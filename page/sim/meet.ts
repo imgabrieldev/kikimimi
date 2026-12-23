@@ -2,7 +2,8 @@
  * A stand-in for Meet's page, with the structure the reader depends on and nothing of its looks.
  *
  * The structure is what meeting-assistant measured on real calls: the names of the icons, the tiles, the
- * region of the captions and its furniture, the dialog of December 2026. It is a model. Only a real call
+ * region of the captions and its furniture, the dialog with their switch. The settings are what the source of
+ * attendee, a bot, clicks through. It is a model. Only a real call
  * proves that Meet still looks like it.
  */
 
@@ -17,6 +18,7 @@ const WORDS = {
     bottom: "Jump to bottom",
     toggle: "Turn on captions",
     leave: "Leave call",
+    settings: "Settings",
   },
   pt: {
     you: "Você",
@@ -26,6 +28,7 @@ const WORDS = {
     bottom: "Ir para o final",
     toggle: "Ativar legendas",
     leave: "Sair da chamada",
+    settings: "Configurações",
   },
 };
 
@@ -37,6 +40,12 @@ export interface MeetOptions {
   knownClasses?: boolean;
   captionsOn?: boolean;
   dialogDelay?: number;
+  /** The language the captions listen for when the call starts. */
+  spoken?: string;
+  /** Whether the menu and the tabs of the settings have the icons expected of them, or only words. */
+  settingsIcons?: boolean;
+  /** Whether the list of languages waits for its tab to be opened. */
+  lazyTab?: boolean;
   me?: string;
 }
 
@@ -51,6 +60,9 @@ export class FakeMeet {
   captionsOn: boolean;
   menuPresses = 0;
   togglePresses = 0;
+  settingsOpened = 0;
+  spoken: string;
+  translatedTo = "";
   readonly #document: Document;
   readonly #options: Required<MeetOptions>;
   readonly #toolbar: HTMLElement;
@@ -67,12 +79,16 @@ export class FakeMeet {
       knownClasses: false,
       captionsOn: false,
       dialogDelay: 0,
+      spoken: "en-US",
+      settingsIcons: true,
+      lazyTab: false,
       me: "Davi Melo",
       ...options,
     };
     this.words = WORDS[this.#options.language];
     this.me = { id: "spaces/sim/devices/1", name: this.#options.me };
     this.captionsOn = this.#options.captionsOn;
+    this.spoken = this.#options.spoken;
     document.documentElement.lang = this.#options.language;
     const account = this.#el("a", { "aria-label": `${this.words.account}: ${this.me.name} \n(someone@example.com)` });
     this.#tiles = this.#el("main");
@@ -90,6 +106,7 @@ export class FakeMeet {
   join(): void {
     if (this.#toolbar.childElementCount === 0) this.lobby();
     this.#toolbar.append(this.#options.toolbar === "dialog" ? this.#captionsMenu() : this.#captionsToggle());
+    this.#toolbar.append(this.#moreOptions());
     if (this.captionsOn) this.#showCaptions();
   }
 
@@ -98,7 +115,7 @@ export class FakeMeet {
     this.#toolbar.remove();
     this.#tiles.replaceChildren();
     this.#hideCaptions();
-    this.#document.querySelector('[role="dialog"]')?.remove();
+    this.#document.querySelectorAll('[role="dialog"], [role="menu"]').forEach((open) => open.remove());
   }
 
   /** The mouse rests, and the toolbar leaves the page. */
@@ -116,7 +133,8 @@ export class FakeMeet {
     video.muted = true;
     if (stream !== null) video.srcObject = stream;
     const shown = person.id === this.me.id ? this.words.you : person.name;
-    tile.append(pin, video, this.#icon("keep"), this.#el("span", {}, shown), this.#el("div"));
+    // Every tile has a menu of its own, with the icon of the call's.
+    tile.append(this.#iconButton("more_vert"), pin, video, this.#icon("keep"), this.#el("span", {}, shown), this.#el("div"));
     this.#tiles.append(tile);
   }
 
@@ -255,6 +273,67 @@ export class FakeMeet {
     });
     dialog.append(toggle);
     this.#document.body.append(dialog);
+  }
+
+  #moreOptions(): HTMLElement {
+    const more = this.#iconButton("more_vert", { "aria-expanded": "false" });
+    more.addEventListener("click", () => {
+      const open = this.#document.querySelector('[role="menu"]');
+      more.setAttribute("aria-expanded", String(open === null));
+      if (open !== null) return open.remove();
+      const menu = this.#el("ul", { role: "menu" });
+      const other = this.#menuItem("fullscreen", "Full screen");
+      const settings = this.#menuItem("settings", this.words.settings);
+      settings.addEventListener("click", () => {
+        more.click();
+        this.settingsOpened += 1;
+        setTimeout(() => this.#openSettings(), this.#options.dialogDelay);
+      });
+      menu.append(other, settings);
+      this.#document.body.append(menu);
+    });
+    return more;
+  }
+
+  #menuItem(icon: string, words: string): HTMLElement {
+    const item = this.#el("li", { role: "menuitem" });
+    item.append(this.#icon(this.#options.settingsIcons ? icon : "unheard_of"), this.#el("span", {}, words));
+    return item;
+  }
+
+  /** The list of languages to translate into comes first here, so that taking the first one is wrong. */
+  #openSettings(): void {
+    const dialog = this.#el("div", { role: "dialog" });
+    const closing = this.#iconButton("close");
+    closing.addEventListener("click", () => dialog.remove());
+    const tab = this.#el("button", { role: "tab", "aria-label": this.words.captions });
+    if (this.#options.settingsIcons) tab.append(this.#icon("closed_caption"));
+    const show = () => {
+      if (dialog.querySelector("ul") !== null) return;
+      const into = this.#languages(["en", "pt-BR", "es"], () => this.translatedTo, (code) => (this.translatedTo = code));
+      const spoken = ["en-US", "en-GB", "pt-BR", "pt-PT", "es-ES"];
+      dialog.append(into, this.#languages(spoken, () => this.spoken, (code) => (this.spoken = code)));
+    };
+    tab.addEventListener("click", show);
+    dialog.append(closing, tab);
+    if (!this.#options.lazyTab) show();
+    this.#document.body.append(dialog);
+    closing.focus();
+  }
+
+  #languages(codes: string[], chosen: () => string, choose: (code: string) => void): HTMLElement {
+    const list = this.#el("ul", { role: "listbox" });
+    const mark = () => {
+      for (const option of list.children)
+        option.setAttribute("aria-selected", String(option.getAttribute("data-value") === chosen()));
+    };
+    for (const code of codes) {
+      const option = this.#el("li", { role: "option", "data-value": code }, code);
+      option.addEventListener("click", () => (choose(code), mark()));
+      list.append(option);
+    }
+    mark();
+    return list;
   }
 
   #tile(id: string): Element | null {

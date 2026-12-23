@@ -183,7 +183,7 @@ html.nw .tr{padding:12px 6px 4px}
 .set{display:grid;gap:22px;margin-top:24px;max-width:720px}
 .set .card{padding-bottom:16px}
 .set p{color:var(--tx2);font-size:13.5px;line-height:1.5;margin-bottom:12px;max-width:62ch}
-.set .field{padding-bottom:0}.set .field input{user-select:text}
+.set .field{padding-bottom:0}.field select{font:inherit;color:var(--tx);height:38px;padding:0 34px 0 12px;border:0;border-radius:9px;-webkit-appearance:none;appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23aab' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 13px center}.set .field input{user-select:text}
 .set .line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .set .state{color:var(--tx3);font-size:13px}
 .switch{display:flex;align-items:center;gap:12px;font-weight:550}

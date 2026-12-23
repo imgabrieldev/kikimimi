@@ -6,6 +6,7 @@ export type FeedEvent =
   | { kind: "presence"; t: number; code: string | null; title: string; in_call: boolean }
   | { kind: "captions"; t: number; rows: { row: number; speaker: string; text: string }[]; gone: number[] }
   | { kind: "captions_state"; t: number; on: boolean }
+  | { kind: "caption_language"; t: number; language: string; set: boolean }
   | { kind: "tile"; t: number; participant: string; name: string; track?: string }
   | { kind: "microphone"; t: number; muted: boolean }
   | { kind: "track_started"; t: number; track: string; media: Media; mime: string; width: number; height: number }

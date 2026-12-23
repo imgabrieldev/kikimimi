@@ -17,6 +17,9 @@ export const ICONS = {
   /** On the newer toolbar the button opens a dialog, and the switch is inside it. */
   captionsMenu: "translate_cc",
   leave: "call_end",
+  more: "more_vert",
+  settings: "settings",
+  close: "close",
   microphone: "mic",
   microphoneOff: "mic_off",
 } as const;

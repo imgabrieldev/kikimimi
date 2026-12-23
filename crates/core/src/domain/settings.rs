@@ -9,10 +9,17 @@ pub struct Settings {
     pub record_automatically: bool,
     /// Where finished recordings are copied. Empty means no backup.
     pub backup_folder: String,
+    /// What the captions are asked to listen for, as Meet writes it: `pt-BR`. Empty leaves Meet's choice alone.
+    pub caption_language: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { own_name: String::new(), record_automatically: true, backup_folder: String::new() }
+        Self {
+            own_name: String::new(),
+            record_automatically: true,
+            backup_folder: String::new(),
+            caption_language: "pt-BR".into(),
+        }
     }
 }
