@@ -56,6 +56,16 @@ class File {
   }
 }
 
+async function prime(file) {
+  if (file.primed || file.broken) return;
+  file.primed = true;
+  const { muted } = file.node;
+  file.node.muted = true;
+  await file.node.play().catch(() => {});
+  if (!file.on) file.node.pause();
+  file.node.muted = muted;
+}
+
 /** One tile: every file of one camera. My own cameras share one, since only one is on at a time. */
 class Cell {
   constructor(key, own) {
@@ -145,23 +155,16 @@ export class Mosaic extends EventTarget {
 
   get paused() { return !this.#playing; }
 
-  async play() {
+  /** To be called in a click. Everything starts before it returns, since WebKit may refuse a start that comes later. */
+  play() {
     if (this.#playing) return;
     if (this.#at >= this.duration - 0.1) this.currentTime = 0;
     this.#playing = true;
     this.#since = performance.now();
-    // One click starts everything, also what is not due yet: a file the engine saw start may start again
-    // later without a click.
-    await Promise.all(this.#files().map(async (file) => {
-      if (file.on || file.primed) return;
-      file.primed = true;
-      const { muted } = file.node;
-      file.node.muted = true;
-      await file.node.play().catch(() => {});
-      if (!file.on) file.node.pause();
-      file.node.muted = muted;
-    }));
     this.#sync();
+    // What is not due yet starts too, unheard, and stops at once: a file that the engine saw start in a click
+    // may start again later without one.
+    for (const file of this.#files()) if (!file.on) prime(file);
     this.#say('change');
   }
 

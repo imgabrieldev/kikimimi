@@ -190,3 +190,4 @@ html.nw .tr{padding:12px 6px 4px}
 .switch i{width:38px;height:22px;border-radius:99px;background:var(--more-bg);position:relative;flex:none}
 .switch i::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--tx)}
 .switch[aria-checked=true] i{background:var(--ac-hi)}.switch[aria-checked=true] i::after{left:19px}
+#drives:not(:empty){margin-top:12px}

@@ -6,7 +6,7 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
-    "test": "tsc --noEmit && node --test test/*.test.ts",
+    "test": "tsc --noEmit && node --test test/*.test.ts test/*.test.mjs",
     "build": "node build.mjs",
     "sim": "npm run -s build && node sim/run.mjs",
     "screens": "node sim/screens.mjs"

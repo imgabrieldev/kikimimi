@@ -308,6 +308,7 @@ async function openRec(item, hit) {
   const opened = await ask('recording', { id: item.id });
   if (state.current !== item) return;
   state.opened = opened;
+  readText(item.id);
   said.set(item.id, linesOf(opened.transcript));
   drawRec();
   player.open(opened.recording, opened.files.map(srcOf));
@@ -406,12 +407,15 @@ title.addEventListener('focus', () => { title.dataset.was = title.textContent; }
 title.addEventListener('blur', async () => {
   const text = title.textContent.trim(), item = state.current;
   if (!item || !text || text === title.dataset.was) { title.textContent = title.dataset.was; return; }
-  try { await ask('rename', { id: item.id, title: text }); item.title = text; drawRec(); } catch { title.textContent = title.dataset.was; }
+  try { await ask('rename', { id: item.id, title: text }); item.title = text; drawRec(); readText(item.id); } catch { title.textContent = title.dataset.was; }
 });
 $('reveal').addEventListener('click', () => { ask('reveal', { id: state.current.id }).catch(() => {}); });
+// Read before the click: WebKit lets a page write the clipboard only in the click itself.
+let copied = '';
+function readText(id) { copied = ''; ask('text', { id }).then((text) => { if (state.current?.id === id) copied = text; }).catch(() => {}); }
 $('copy').addEventListener('click', async () => {
   let done = false;
-  try { await navigator.clipboard.writeText(await ask('text', { id: state.current.id })); done = true; } catch { /* said below */ }
+  try { if (copied) { await navigator.clipboard.writeText(copied); done = true; } } catch { /* said below */ }
   $('copy-t').textContent = done ? 'Copiada' : 'Não foi possível copiar';
   setTimeout(() => { $('copy-t').textContent = 'Copiar transcrição'; }, 2200);
 });
