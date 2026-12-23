@@ -1,0 +1,78 @@
+// Plays the simulated call in Chromium against the real core, and measures what was recorded.
+//
+//   npm run sim -- [--hl=pt] [--toolbar=switch] [--classes=known] [--dead] [--keep=<folder>]
+//
+// `--dead` makes one camera's recorder go silent in the middle.
+// CHROMIUM and RECORDER say where the browser and the core's `recorder` are, when they are elsewhere.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { chromium } from "playwright-core";
+import { measure } from "./measure.mjs";
+
+const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, "").split("=")).map(([k, v]) => [k, v ?? true]));
+const here = new URL(".", import.meta.url);
+const [script, sim, html] = await Promise.all(["../dist/page.js", "../dist/sim.js", "page.html"].map((f) => readFile(new URL(f, here), "utf8")));
+const folder = args.keep ?? (await mkdtemp(join(tmpdir(), "recorder-sim-")));
+
+const core = spawn(process.env.RECORDER ?? "../target/debug/recorder", ["record", folder], { stdio: ["pipe", "pipe", "inherit"] });
+const coreEnded = new Promise((done) => core.on("exit", done));
+const say = (message) => core.stdin.write(`${JSON.stringify(message)}\n`);
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM ?? execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+  args: ["--autoplay-policy=no-user-gesture-required", "--no-sandbox"],
+});
+const context = await browser.newContext();
+await context.route("**/*", (route) => {
+  const { hostname, pathname } = new URL(route.request().url());
+  if (hostname !== "meet.google.com") return route.abort();
+  if (pathname === "/sim.js") return route.fulfill({ contentType: "text/javascript", body: sim });
+  return route.fulfill({ contentType: "text/html", body: html });
+});
+await context.exposeFunction("simInvoke", (command, payload) =>
+  say(command === "feed_event" ? { event: payload.event } : { piece: payload }),
+);
+await context.addInitScript("window.__TAURI_INTERNALS__ = { invoke: (c, p) => window.simInvoke(c, p) };");
+if (args.dead)
+  await context.addInitScript(() => {
+    // The second recorder that is made, a camera's, says that it records and gives nothing after 9 s.
+    const add = MediaRecorder.prototype.addEventListener;
+    let made = 0;
+    MediaRecorder.prototype.addEventListener = function (type, listener, ...rest) {
+      if (type !== "dataavailable") return add.call(this, type, listener, ...rest);
+      const doomed = ++made === 2;
+      const from = Date.now();
+      return add.call(this, type, (event) => (doomed && Date.now() - from > 9000 ? undefined : listener.call(this, event)), ...rest);
+    };
+  });
+await context.addInitScript(script);
+const page = await context.newPage();
+page.on("pageerror", (error) => console.log("page error:", error.message));
+page.on("console", (message) => message.type() === "error" && console.log("console:", message.text()));
+
+const saved = new Promise((done) => {
+  createInterface({ input: core.stdout }).on("line", (line) => {
+    const { ask, track, notice } = JSON.parse(line);
+    if (ask !== undefined) void page.evaluate(([a, t]) => void window.__recorder[a](t), [ask, track]).catch(() => {});
+    if (ask === "check" || notice !== undefined) console.log(line);
+    if (notice?.kind === "saved" || notice?.kind === "failed") done(notice);
+  });
+});
+
+const query = new URLSearchParams({ hl: args.hl ?? "en", toolbar: args.toolbar ?? "dialog", classes: args.classes ?? "unknown" });
+await page.goto(`https://meet.google.com/abc-defg-hij?${query}`);
+const notice = await Promise.race([saved, new Promise((_, no) => setTimeout(() => no(new Error("nothing was saved in 90 s")), 90_000))]);
+const joinedAt = await page.evaluate(() => window.simJoinedAt);
+await browser.close();
+core.stdin.end();
+await coreEnded;
+
+const failures = notice.kind === "saved" ? await measure(join(folder, notice.id), joinedAt, args.dead === true) : [notice.what];
+for (const failure of failures) console.log("WRONG", failure);
+if (args.keep === undefined) await rm(folder, { recursive: true });
+else console.log(`kept in ${folder}/${notice.id}`);
+console.log(failures.length === 0 ? "the recording is right" : `${failures.length} things are wrong`);
+process.exit(failures.length === 0 ? 0 : 1);

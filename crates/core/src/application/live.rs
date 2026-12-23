@@ -161,9 +161,7 @@ impl LiveRecorder {
             match live.closing {
                 None => {
                     for track in live.watch.silent(now) {
-                        live.open_tracks.retain(|t| *t != track);
-                        live.recording.note_problem(&format!("{track} stopped giving pieces and was started again."));
-                        self.ports.feed.restart(&track);
+                        self.ports.feed.check(&track);
                     }
                 }
                 Some((asked, _)) if now - asked >= CLOSING_MS => self.close(&mut notices),

@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { describe, it, type TestContext } from "node:test";
+import { base64, tauri, type FeedEvent } from "../src/bridge.ts";
+import { MeetPage, type Recorder } from "../src/page.ts";
+import type { MeetOptions } from "../sim/meet.ts";
+import { ANA, BIA, meet } from "./helpers.ts";
+
+function bench(t: TestContext, options: MeetOptions = {}) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const { fake, document, window } = meet(options);
+  const told: FeedEvent[] = [];
+  const call = { connected: false, doubted: [] as string[], stopped: 0, scans: 0 };
+  const recorder: Recorder = {
+    scan: () => void (call.scans += 1),
+    settleDoubts: async () => {},
+    doubt: (track) => void call.doubted.push(track),
+    fileOf: (track) => (track === null ? undefined : "camera-00"),
+    stop: async () => void (call.stopped += 1),
+  };
+  const app = { tell: async (event: FeedEvent) => void told.push(event), piece: async () => {} };
+  const page = new MeetPage(document, app, { connected: () => call.connected }, () => recorder, window.MutationObserver);
+  const seconds = (n: number) => {
+    for (let i = 0; i < n; i += 1) {
+      t.mock.timers.tick(1000);
+      page.look();
+    }
+  };
+  const take = (kind: FeedEvent["kind"]) => told.splice(0).filter((e) => e.kind === kind);
+  return { page, fake, document, call, told, seconds, take };
+}
+
+const changes = () => new Promise<void>((done) => setImmediate(done));
+
+describe("the page", () => {
+  it("says when the call starts and ends, and gives signs of life in between", (t) => {
+    const b = bench(t);
+    b.fake.lobby();
+    b.seconds(2);
+    assert.deepEqual(b.take("presence").map((e) => e.kind === "presence" && [e.code, e.title, e.in_call]), [
+      ["abc-defg-hij", "Meet - Weekly", false],
+    ]);
+    b.call.connected = true;
+    b.fake.join();
+    b.seconds(11);
+    assert.equal(b.take("presence").length, 3, "at once and every five seconds");
+    b.fake.leave();
+    b.call.connected = false;
+    b.seconds(1);
+    const [left] = b.take("presence");
+    assert.equal(left?.kind === "presence" && left.in_call, false);
+  });
+
+  it("records nothing and reads no captions until the app asks", async (t) => {
+    const b = bench(t, { captionsOn: true });
+    b.call.connected = true;
+    b.fake.join();
+    b.fake.say(ANA, "Private");
+    b.seconds(3);
+    await changes();
+    assert.equal(b.call.scans, 0);
+    assert.equal(b.told.some((e) => e.kind === "captions" || e.kind === "tile"), false);
+  });
+
+  it("tells captions as they change, the last words included", async (t) => {
+    const b = bench(t);
+    b.call.connected = true;
+    b.fake.join();
+    b.page.begin();
+    await changes();
+    b.seconds(5);
+    assert.deepEqual(b.take("captions_state").map((e) => e.kind === "captions_state" && e.on), [true]);
+    assert.equal(b.fake.region!.style.opacity, "0");
+    t.mock.timers.tick(300);
+    b.fake.say(ANA, "So");
+    await changes();
+    b.fake.say(ANA, "So the budget");
+    b.fake.say(BIA, "Wait");
+    await changes();
+    t.mock.timers.tick(200);
+    b.fake.say(BIA, "Wait, what?");
+    await b.page.end();
+    const texts = b.take("captions").map((e) => (e.kind === "captions" ? e.rows.map((r) => r.text) : []));
+    assert.deepEqual(texts, [["So"], ["So the budget", "Wait"], ["Wait, what?"]]);
+    assert.equal(b.call.stopped, 1);
+  });
+
+  it("tells everything again to a second recording", async (t) => {
+    const b = bench(t, { captionsOn: true });
+    b.call.connected = true;
+    b.fake.join();
+    b.fake.addPerson(ANA);
+    b.fake.say(ANA, "One");
+    for (let recording = 0; recording < 2; recording += 1) {
+      b.page.begin();
+      await changes();
+      b.seconds(2);
+      const all = b.told.splice(0);
+      assert.equal(all.filter((e) => e.kind === "tile" && e.name === "Ana Lima").length, 1);
+      assert.equal(all.filter((e) => e.kind === "captions").length, 1);
+      assert.equal(all.filter((e) => e.kind === "microphone").length, 1);
+      await b.page.end();
+    }
+  });
+
+  it("passes a doubt on to the recorder", async (t) => {
+    const b = bench(t);
+    b.page.check("camera-00");
+    b.page.begin();
+    await changes();
+    b.page.check("camera-00");
+    assert.deepEqual(b.call.doubted, ["camera-00"]);
+  });
+});
+
+describe("the bridge", () => {
+  it("tries a piece again, under the same number", async () => {
+    const asked: unknown[] = [];
+    let failures = 2;
+    const window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, payload: unknown) => {
+          asked.push([command, payload]);
+          if (failures-- > 0) throw new Error("busy");
+        },
+      },
+    };
+    await tauri(window).piece("sound", 7, new Uint8Array([1, 2, 3]));
+    assert.equal(asked.length, 3);
+    assert.deepEqual(asked[2], ["feed_piece", { track: "sound", seq: 7, data: "AQID" }]);
+    await assert.rejects(tauri({}).piece("sound", 0, new Uint8Array()));
+  });
+
+  it("writes base64 for pieces longer than one call can spread", () => {
+    const bytes = Uint8Array.from({ length: 100_000 }, (_, i) => i % 251);
+    assert.deepEqual(new Uint8Array(Buffer.from(base64(bytes), "base64")), bytes);
+  });
+});

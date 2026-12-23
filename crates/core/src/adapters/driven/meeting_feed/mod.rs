@@ -27,7 +27,7 @@ impl MeetingFeed for MemoryFeed {
         self.note("end".into());
     }
 
-    fn restart(&self, track: &str) {
-        self.note(format!("restart {track}"));
+    fn check(&self, track: &str) {
+        self.note(format!("check {track}"));
     }
 }

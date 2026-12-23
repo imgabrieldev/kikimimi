@@ -4,7 +4,7 @@
 use crate::domain::feed::FeedEvent;
 use crate::domain::transcript::Transcript;
 
-pub const USAGE: &str = "recorder replay <events.jsonl> [your name]";
+pub const USAGE: &str = "recorder replay <events.jsonl> [your name]\nrecorder record <folder>";
 
 /// What to print, or why not.
 pub fn run(args: &[String]) -> Result<String, String> {

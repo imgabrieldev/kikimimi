@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 CORE = pathlib.Path("crates/core/src")
+PAGE = pathlib.Path("page/src")
 MUTANTS = [
     ("application/live.rs", "if seq < *expected {", "if false {"),
     ("application/live.rs", "if seq > *expected {", "if false {"),
@@ -28,19 +29,42 @@ MUTANTS = [
     ("domain/fragments.rs", 'if &kind != b"moof" {', "if true {"),
 ]
 
+PAGE_MUTANTS = [
+    ("meet/call.ts", "ICONS.captionsOn, ICONS.captionsMenu) !== null", "ICONS.captionsOn) !== null"),
+    ("meet/call.ts", "if (!connected) this.#seen = false;", ""),
+    ("meet/call.ts", "if (owner !== null && tile.contains(owner)) continue;", ""),
+    ("meet/call.ts", "ICONS.microphone, ICONS.microphoneOff", '"videocam"'),
+    ("meet/captions.ts", "if (this.#shown.get(row) === now) continue;", ""),
+    ("meet/captions.ts", "rows.length <= MOST_ROWS", "true"),
+    ("meet/captions.ts", "&& !isFurniture(el, row),", ","),
+    ("meet/captions.ts", "(first === null || fields(first) === null)", "true"),
+    ("meet/captionsSwitch.ts", "this.#hideNext = !this.hidden;", ""),
+    ("meet/captionsSwitch.ts", 'if (on === null) return this.#wasOn ? "on" : "waiting";', 'if (on === null) return "failed";'),
+    ("meet/captionsSwitch.ts", 'menu.getAttribute("aria-expanded") === "true")) return;', "false)) return;"),
+    ("meet/captionsSwitch.ts", "if (this.#presses >= PRESSES)", "if (false)"),
+    ("page.ts", "this.#told.clear();", ""),
+    ("page.ts", "this.#captions.forget();", ""),
+    ("page.ts", "now - this.#lastPresence < SIGN_OF_LIFE_MS", "true"),
+    ("page.ts", "else if (!this.#captionsDue) {", "else if (false) {"),
+    ("bridge.ts", "if (tries >= TRIES) throw error;", "throw error;"),
+]
+CARGO = ["cargo", "test", "--no-fail-fast", "-q"]
+NODE = ["bash", "-c", "cd page && node --test --test-reporter=tap test/*.test.ts"]
+
 survivors = 0
-for file, old, new in MUTANTS:
-    path = CORE / file
+runs = [(CORE, CARGO, m) for m in MUTANTS] + [(PAGE, NODE, m) for m in PAGE_MUTANTS]
+for root, command, (file, old, new) in runs:
+    path = root / file
     source = path.read_text()
     if old not in source:
         sys.exit(f"{file} no longer has: {old}")
     path.write_text(source.replace(old, new, 1))
     try:
-        ran = subprocess.run(["cargo", "test", "--no-fail-fast", "-q"], capture_output=True, text=True)
+        ran = subprocess.run(command, capture_output=True, text=True)
     finally:
         path.write_text(source)
     output = ran.stdout + ran.stderr
-    fallen = sorted(set(re.findall(r"^---- (\S+) stdout", output, re.M)))
+    fallen = sorted(set(re.findall(r"^---- (\S+) stdout", output, re.M)) | set(re.findall(r"^ {4}not ok \d+ - (.+)$", output, re.M)))
     if "could not compile" in output:
         fallen = ["DOES NOT COMPILE"]
     survivors += not fallen or fallen == ["DOES NOT COMPILE"]

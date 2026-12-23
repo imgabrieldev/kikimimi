@@ -173,17 +173,17 @@ fn with_automatic_recording_off_only_the_button_records() {
 }
 
 #[test]
-fn a_silent_track_is_started_again() {
+fn a_silent_track_is_checked_once() {
     let mut b = bench(Settings::default());
     b.presence(0, CALL, true);
     b.track(0, "camera-00");
     b.piece(1000, "camera-00", 0, b"aa");
     b.feed.asked();
-    b.tick(5999);
+    b.tick(10_999);
     assert!(b.feed.asked().is_empty());
-    b.tick(6000);
-    b.tick(7000);
-    assert_eq!(b.feed.asked(), ["restart camera-00"], "once");
+    b.tick(11_000);
+    b.tick(12_000);
+    assert_eq!(b.feed.asked(), ["check camera-00"]);
 }
 
 #[test]

@@ -1,0 +1,181 @@
+import type { App, FeedEvent } from "./bridge.ts";
+import type { Connections } from "./call/connections.ts";
+import { CaptionReader, findRegion, setHidden } from "./meet/captions.ts";
+import { CaptionsSwitch } from "./meet/captionsSwitch.ts";
+import { InCall, meetingCode, readAccountName, readMuted, readTiles } from "./meet/call.ts";
+
+/** What the recorder of one call does for the page. */
+export interface Recorder {
+  scan(): void;
+  settleDoubts(): Promise<void>;
+  doubt(track: string): void;
+  fileOf(track: MediaStreamTrack | null): string | undefined;
+  stop(): Promise<void>;
+}
+
+/** The app hears that the call is on at least this often. */
+const SIGN_OF_LIFE_MS = 5_000;
+/** Reads of the captions are at least this far apart while somebody talks. */
+const CAPTIONS_MS = 200;
+/** Two clocks call for a look, the page's timer and the sound's pieces. One a second is enough. */
+const LOOK_MS = 800;
+
+/** Meet's page: it looks once a second, tells the app what changed, and records when the app asks. */
+export class MeetPage {
+  readonly #document: Document;
+  readonly #app: App;
+  readonly #connections: Pick<Connections, "connected">;
+  readonly #makeRecorder: (onBeat: () => void) => Recorder;
+  readonly #inCall = new InCall();
+  readonly #captions = new CaptionReader();
+  readonly #observer: MutationObserver;
+  #captionsSwitch: CaptionsSwitch;
+  #region: HTMLElement | null = null;
+  #recorder: Recorder | null = null;
+  #recorderWork: Promise<void> = Promise.resolve();
+  /** What the app was last told of each thing, so that it hears only what changed. */
+  #told = new Map<string, string>();
+  #lastPresence = 0;
+  #lastLook = 0;
+  #lastCaptions = 0;
+  #captionsDue = false;
+  #isInCall = false;
+
+  constructor(
+    document: Document,
+    app: App,
+    connections: Pick<Connections, "connected">,
+    makeRecorder: (onBeat: () => void) => Recorder,
+    Observer: typeof MutationObserver = MutationObserver,
+  ) {
+    this.#document = document;
+    this.#app = app;
+    this.#connections = connections;
+    this.#makeRecorder = makeRecorder;
+    this.#captionsSwitch = new CaptionsSwitch(document);
+    this.#observer = new Observer(() => this.#onCaptions());
+  }
+
+  /** Records the call from now on. What the page already told is told again, for the new recording. */
+  begin(): void {
+    this.#recorderWork = this.#recorderWork.then(() => {
+      if (this.#recorder !== null) return;
+      this.#told.clear();
+      this.#captions.forget();
+      this.#captionsSwitch = new CaptionsSwitch(this.#document);
+      try {
+        this.#recorder = this.#makeRecorder(() => this.look());
+      } catch (error) {
+        this.#tell({ kind: "problem", t: Date.now(), what: `The recorder did not start: ${String(error)}.` });
+      }
+      this.#lastLook = 0;
+      this.look();
+    });
+  }
+
+  end(): Promise<void> {
+    this.#recorderWork = this.#recorderWork.then(async () => {
+      this.#readCaptions();
+      const recorder = this.#recorder;
+      this.#recorder = null;
+      this.#watch(null);
+      await recorder?.stop();
+    });
+    return this.#recorderWork;
+  }
+
+  check(track: string): void {
+    this.#recorder?.doubt(track);
+  }
+
+  /** A camera's file starts with its first picture, and not at the next look. */
+  trackArrived(): void {
+    this.#recorder?.scan();
+  }
+
+  look(): void {
+    const now = Date.now();
+    if (now - this.#lastLook < LOOK_MS) return;
+    this.#lastLook = now;
+    this.#readPresence(now);
+    const name = readAccountName(this.#document);
+    if (name !== null) this.#tellOnce("account", { kind: "account", t: now, name });
+    if (this.#recorder === null) return;
+    this.#recorder.scan();
+    void this.#recorder.settleDoubts();
+    if (this.#isInCall) this.#keepCaptionsOn(now);
+    this.#readCaptions();
+    this.#readPeople(now, this.#recorder);
+  }
+
+  #readPresence(now: number): void {
+    const { location, title } = this.#document;
+    const code = meetingCode(location.pathname);
+    const in_call = this.#inCall.read(this.#document, code, this.#connections.connected());
+    this.#isInCall = in_call;
+    const changed = this.#changed("presence", JSON.stringify([code, title, in_call]));
+    if (!changed && now - this.#lastPresence < SIGN_OF_LIFE_MS) return;
+    this.#lastPresence = now;
+    this.#tell({ kind: "presence", t: now, code, title, in_call });
+  }
+
+  #keepCaptionsOn(now: number): void {
+    const state = this.#captionsSwitch.step();
+    if (state !== "waiting") this.#tellOnce("captions_state", { kind: "captions_state", t: now, on: state === "on" });
+    const region = findRegion(this.#document);
+    if (region !== null) setHidden(region, this.#captionsSwitch.hidden);
+    this.#watch(region);
+  }
+
+  /** Captions are read when they change and not on a timer, which slows down out of sight. */
+  #watch(region: HTMLElement | null): void {
+    if (region === this.#region) return;
+    this.#observer.disconnect();
+    this.#region = region;
+    if (region !== null) this.#observer.observe(region, { subtree: true, childList: true, characterData: true });
+  }
+
+  #onCaptions(): void {
+    const wait = this.#lastCaptions + CAPTIONS_MS - Date.now();
+    if (wait <= 0) this.#readCaptions();
+    else if (!this.#captionsDue) {
+      this.#captionsDue = true;
+      setTimeout(() => {
+        this.#captionsDue = false;
+        this.#readCaptions();
+      }, wait);
+    }
+  }
+
+  #readCaptions(): void {
+    if (this.#recorder === null) return;
+    const now = Date.now();
+    this.#lastCaptions = now;
+    const change = this.#captions.read(this.#region?.isConnected ? this.#region : null);
+    if (change !== null) this.#tell({ kind: "captions", t: now, ...change });
+  }
+
+  #readPeople(now: number, recorder: Recorder): void {
+    for (const { participant, name, picture } of readTiles(this.#document)) {
+      const track = recorder.fileOf(picture);
+      if (name === "" && track === undefined) continue;
+      this.#tellOnce(`tile ${participant}`, { kind: "tile", t: now, participant, name, ...(track === undefined ? {} : { track }) });
+    }
+    const muted = readMuted(this.#document);
+    if (muted !== null) this.#tellOnce("microphone", { kind: "microphone", t: now, muted });
+  }
+
+  #tellOnce(about: string, event: FeedEvent): void {
+    if (this.#changed(about, JSON.stringify({ ...event, t: 0 }))) this.#tell(event);
+  }
+
+  #changed(about: string, now: string): boolean {
+    if (this.#told.get(about) === now) return false;
+    this.#told.set(about, now);
+    return true;
+  }
+
+  #tell(event: FeedEvent): void {
+    void this.#app.tell(event).catch(() => {});
+  }
+}

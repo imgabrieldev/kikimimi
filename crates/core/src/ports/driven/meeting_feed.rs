@@ -5,6 +5,7 @@ pub trait MeetingFeed: Send + Sync {
     fn begin(&self);
     /// Hands over what is left and ends every track.
     fn end(&self);
-    /// Starts another recorder for a track that went silent.
-    fn restart(&self, track: &str);
+    /// A track went silent. If its pictures or sound still arrive, its recorder died and another one starts,
+    /// under the next name.
+    fn check(&self, track: &str);
 }
