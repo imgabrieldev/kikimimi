@@ -97,7 +97,9 @@ export async function measure(folder, joinedAt, hadDeadRecorder) {
     console.log(
       `${track.name} ${track.mime}: ${(track.offset / 1000).toFixed(1)}-${(track.end / 1000).toFixed(1)} s, file ${((shown.length * STEP_MS) / 1000).toFixed(1)} s, shows ${people.map((p) => NAMES[p])}, named ${names}, flashes ${late} ms late`,
     );
-    expect(size === track.bytes, `${track.name} has ${size} bytes and was given ${track.bytes}`);
+    // The file was rewritten to open at once. Its frames are the same, and the index around them is not: up to
+    // some 150 bytes a piece, which is 3% of these small cameras.
+    expect(Math.abs(size - track.bytes) < track.bytes / 20, `${track.name} has ${size} bytes and was given ${track.bytes}`);
     expect(Math.abs(late - soundLate) <= IN_STEP_MS, `${track.name} is ${late - soundLate} ms from the sound`);
     if (track.media === "own_camera") {
       expect(people.join() === ME, `${track.name} shows ${people}`);

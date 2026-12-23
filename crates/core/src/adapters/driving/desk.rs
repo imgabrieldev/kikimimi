@@ -1,0 +1,283 @@
+//! What the app's own screens ask, whatever window shows them: one question by name, one JSON answer.
+//! It also gives each finished recording to the slow work, off the thread that records.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::application::complete::{complete, finished, BackupState};
+use crate::application::live::{LivePorts, LiveRecorder, Notice};
+use crate::application::{library, recover};
+use crate::domain::feed::{FeedEvent, TrackMedia};
+use crate::domain::meeting::MeetingCode;
+use crate::domain::recording::{Recording, RecordingId};
+use crate::domain::settings::Settings;
+use crate::ports::driven::backup::Backup;
+use crate::ports::driven::catalog::Catalog;
+use crate::ports::driven::clock::Clock;
+use crate::ports::driven::media_finisher::MediaFinisher;
+use crate::ports::driven::meeting_feed::MeetingFeed;
+use crate::ports::driven::recording_store::RecordingStore;
+use crate::ports::driven::schedule::{Schedule, ScheduleError};
+use crate::ports::driven::settings_store::SettingsStore;
+
+const HOUR_MS: i64 = 3_600_000;
+
+pub type BackupInto = Box<dyn Fn(&str) -> Box<dyn Backup> + Send + Sync>;
+
+pub struct DeskPorts {
+    pub store: Arc<dyn RecordingStore>,
+    pub catalog: Arc<dyn Catalog>,
+    pub feed: Arc<dyn MeetingFeed>,
+    pub clock: Arc<dyn Clock>,
+    pub finisher: Arc<dyn MediaFinisher>,
+    pub schedule: Arc<dyn Schedule>,
+    pub settings: Arc<dyn SettingsStore>,
+    /// The backup into a folder the user chose.
+    pub backup_into: BackupInto,
+    /// Shows an address in the user's browser.
+    pub show: Box<dyn Fn(&str) + Send + Sync>,
+    /// Tells the screens something they did not ask.
+    pub tell: Box<dyn Fn(Value) + Send + Sync>,
+    /// Where the recordings are, for the player to open their files.
+    pub recordings: PathBuf,
+}
+
+pub struct Desk {
+    ports: DeskPorts,
+    recorder: Mutex<LiveRecorder>,
+    settings: Mutex<Settings>,
+    work: Mutex<Option<Sender<RecordingId>>>,
+}
+
+fn text(error: impl ToString) -> String {
+    error.to_string()
+}
+
+impl Desk {
+    /// Opens the desk: what a crash left open is finished first, and what was left undone is done.
+    pub fn open(ports: DeskPorts) -> Result<Arc<Self>, String> {
+        let settings = ports.settings.load().unwrap_or_default();
+        let live = LivePorts {
+            store: ports.store.clone(),
+            catalog: ports.catalog.clone(),
+            feed: ports.feed.clone(),
+            clock: ports.clock.clone(),
+        };
+        recover::recover_interrupted(ports.store.as_ref(), ports.catalog.as_ref(), &settings.own_name).map_err(text)?;
+        let mut kept = finished(ports.store.as_ref()).map_err(text)?;
+        kept.reverse();
+        let indexed: Vec<_> = ports.catalog.list().map_err(text)?.into_iter().map(|summary| summary.id).collect();
+        if kept != indexed {
+            recover::rebuild_catalog(ports.store.as_ref(), ports.catalog.as_ref()).map_err(text)?;
+        }
+        let desk = Arc::new(Self {
+            recorder: Mutex::new(LiveRecorder::new(live, settings.clone())),
+            settings: Mutex::new(settings),
+            work: Mutex::new(None),
+            ports,
+        });
+        desk.start_worker();
+        desk.complete_all();
+        Ok(desk)
+    }
+
+    fn start_worker(self: &Arc<Self>) {
+        let (sender, receiver) = channel::<RecordingId>();
+        *self.work.lock().expect("the work's lock") = Some(sender);
+        let desk = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            for id in receiver {
+                let Some(desk) = desk.upgrade() else { return };
+                desk.complete(&id);
+            }
+        });
+    }
+
+    fn complete(&self, id: &RecordingId) {
+        let folder = self.settings().backup_folder.clone();
+        let backup = (!folder.is_empty()).then(|| (self.ports.backup_into)(&folder));
+        let ports = &self.ports;
+        let done = complete(ports.store.as_ref(), ports.finisher.as_ref(), backup.as_deref(), id);
+        let (state, why) = match done {
+            Ok(BackupState::Done) => ("done", String::new()),
+            Ok(BackupState::Off) => ("off", String::new()),
+            Ok(BackupState::Waiting) => ("waiting", String::new()),
+            Err(error) => ("failed", error.to_string()),
+        };
+        (ports.tell)(json!({ "kind": "completed", "id": id, "backup": state, "why": why }));
+    }
+
+    /// Finishes whatever is left of every recording: files to rewrite, copies to make.
+    pub fn complete_all(&self) {
+        for id in finished(self.ports.store.as_ref()).unwrap_or_default() {
+            self.queue(id);
+        }
+    }
+
+    fn queue(&self, id: RecordingId) {
+        if let Some(work) = self.work.lock().expect("the work's lock").as_ref() {
+            let _ = work.send(id);
+        }
+    }
+
+    fn settings(&self) -> MutexGuard<'_, Settings> {
+        self.settings.lock().expect("the settings' lock")
+    }
+
+    fn with_recorder(&self, act: impl FnOnce(&mut LiveRecorder) -> Vec<Notice>) {
+        let notices = act(&mut self.recorder.lock().expect("the recorder's lock"));
+        for notice in notices {
+            match &notice {
+                Notice::Saved { id } => self.queue(id.clone()),
+                Notice::AccountName { name } => {
+                    let mut settings = self.settings();
+                    settings.own_name.clone_from(name);
+                    let _ = self.ports.settings.save(&settings);
+                }
+                _ => {}
+            }
+            (self.ports.tell)(json!(notice));
+        }
+    }
+
+    pub fn event(&self, event: FeedEvent) {
+        self.with_recorder(|recorder| recorder.event(event));
+    }
+
+    pub fn piece(&self, track: &str, seq: u64, bytes: &[u8]) {
+        self.with_recorder(|recorder| recorder.piece(track, seq, bytes));
+    }
+
+    pub fn page_lost(&self) {
+        self.with_recorder(LiveRecorder::page_lost);
+    }
+
+    /// Once a second.
+    pub fn tick(&self) {
+        self.with_recorder(LiveRecorder::tick);
+    }
+
+    pub fn record(&self, on: bool) {
+        self.with_recorder(|recorder| if on { recorder.start() } else { recorder.stop() });
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recorder.lock().expect("the recorder's lock").current().is_some()
+    }
+
+    /// Reads the day's meetings, for the screens and for the name of the next recording.
+    pub fn read_agenda(&self) -> Result<Value, ScheduleError> {
+        let now = self.ports.clock.now();
+        let meetings = self.ports.schedule.between(now - 12 * HOUR_MS, now + 36 * HOUR_MS)?;
+        self.recorder.lock().expect("the recorder's lock").set_agenda(meetings.clone());
+        Ok(json!(meetings))
+    }
+
+    /// Answers a screen. `None` for a question that is not the desk's.
+    pub fn ask(&self, what: &str, data: &Value) -> Option<Result<Value, String>> {
+        Some(match what {
+            "state" => self.state(),
+            "record" => {
+                self.record(data["on"] == true);
+                Ok(Value::Null)
+            }
+            "recordings" => self.recordings(),
+            "recording" => id(data).and_then(|id| self.recording(&id)),
+            "search" => self.ports.catalog.search(data["text"].as_str().unwrap_or("")).map(|h| json!(h)).map_err(text),
+            "text" => id(data)
+                .and_then(|id| library::export_text(self.ports.store.as_ref(), &id).map(Value::String).map_err(text)),
+            "rename" => id(data).and_then(|id| {
+                let title = data["title"].as_str().unwrap_or("");
+                self.done(library::rename(self.ports.store.as_ref(), self.ports.catalog.as_ref(), &id, title))
+            }),
+            "delete" => id(data)
+                .and_then(|id| self.done(library::delete(self.ports.store.as_ref(), self.ports.catalog.as_ref(), &id))),
+            "settings" => Ok(json!(*self.settings())),
+            "save-settings" => self.save_settings(data),
+            "agenda" => Ok(self.agenda()),
+            "connect-agenda" => self.ports.schedule.connect(&*self.ports.show).map(|()| self.agenda()).map_err(text),
+            "disconnect-agenda" => self.ports.schedule.disconnect().map(|()| self.agenda()).map_err(text),
+            _ => return None,
+        })
+    }
+
+    fn done<E: ToString>(&self, result: Result<(), E>) -> Result<Value, String> {
+        result.map(|()| Value::Null).map_err(text)
+    }
+
+    fn state(&self) -> Result<Value, String> {
+        let recorder = self.recorder.lock().expect("the recorder's lock");
+        Ok(json!({ "now": recorder.current(), "in_call": recorder.in_call() }))
+    }
+
+    fn file(&self, id: &RecordingId, name: &str) -> PathBuf {
+        self.ports.recordings.join(id.as_str()).join(name)
+    }
+
+    fn recordings(&self) -> Result<Value, String> {
+        let list = self.ports.catalog.list().map_err(text)?;
+        let items = list.into_iter().map(|summary| {
+            let cover = self.ports.store.load(&summary.id).ok().and_then(|recording| self.cover(&recording));
+            let mut item = json!(summary);
+            item["cover"] = json!(cover);
+            item
+        });
+        Ok(items.collect())
+    }
+
+    /// The camera that stands for a recording in the list: somebody else's, when there is one.
+    fn cover(&self, recording: &Recording) -> Option<PathBuf> {
+        let of = |media| recording.tracks.iter().find(|track| track.media == media && track.bytes > 0);
+        let track = of(TrackMedia::Camera).or_else(|| of(TrackMedia::OwnCamera))?;
+        Some(self.file(&recording.id, &track.file_name()))
+    }
+
+    fn recording(&self, id: &RecordingId) -> Result<Value, String> {
+        let opened = library::open(self.ports.store.as_ref(), id).map_err(text)?;
+        let files: Vec<_> = opened.recording.tracks.iter().map(|track| self.file(id, &track.file_name())).collect();
+        let mut answer = json!(opened);
+        // The app's window opens it in the Finder.
+        answer["folder"] = json!(self.ports.recordings.join(id.as_str()));
+        answer["files"] = json!(files);
+        Ok(answer)
+    }
+
+    fn save_settings(&self, data: &Value) -> Result<Value, String> {
+        let new = Settings::deserialize(data).map_err(text)?;
+        self.ports.settings.save(&new).map_err(text)?;
+        let another_backup = {
+            let mut settings = self.settings();
+            let changed = settings.backup_folder != new.backup_folder;
+            *settings = new.clone();
+            changed
+        };
+        self.recorder.lock().expect("the recorder's lock").set_settings(new);
+        if another_backup {
+            self.complete_all();
+        }
+        Ok(Value::Null)
+    }
+
+    /// Never an empty day in place of a calendar that did not answer.
+    fn agenda(&self) -> Value {
+        match self.read_agenda() {
+            Ok(meetings) => json!({ "state": "read", "meetings": meetings }),
+            Err(ScheduleError::NotConnected) => json!({ "state": "not_connected" }),
+            Err(ScheduleError::Refused) => json!({ "state": "refused" }),
+            Err(ScheduleError::Unreachable(why)) => json!({ "state": "unreachable", "why": why }),
+        }
+    }
+}
+
+fn id(data: &Value) -> Result<RecordingId, String> {
+    data["id"].as_str().and_then(RecordingId::parse).ok_or_else(|| "that is not a recording".to_string())
+}
+
+/// The address to open for what a person pasted, and nothing that is not a Meet call.
+pub fn meet_address(pasted: &str) -> Option<String> {
+    MeetingCode::parse(pasted).map(|code| code.link())
+}

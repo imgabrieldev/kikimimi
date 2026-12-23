@@ -54,11 +54,15 @@ page.on("pageerror", (error) => console.log("page error:", error.message));
 page.on("console", (message) => message.type() === "error" && console.log("console:", message.text()));
 
 const saved = new Promise((done) => {
+  let last;
   createInterface({ input: core.stdout }).on("line", (line) => {
     const { ask, track, notice } = JSON.parse(line);
     if (ask !== undefined) void page.evaluate(([a, t]) => void window.__recorder[a](t), [ask, track]).catch(() => {});
     if (ask === "check" || notice !== undefined) console.log(line);
-    if (notice?.kind === "saved" || notice?.kind === "failed") done(notice);
+    if (notice?.kind === "saved") last = notice;
+    // The files are still rewritten after the recording is saved, so what is measured is what is kept.
+    if (notice?.kind === "failed") done(notice);
+    if (notice?.kind === "completed" && notice.id === last?.id) done(last);
   });
 });
 
