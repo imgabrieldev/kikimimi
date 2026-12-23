@@ -1,5 +1,7 @@
 /** How the page talks to the app: Tauri's commands. Text only, since Meet's page blocks the fast channel. */
 
+import type { Meeting } from "./meet/agenda.ts";
+
 export type Media = "sound" | "camera" | "own_camera";
 
 export type FeedEvent =
@@ -11,6 +13,7 @@ export type FeedEvent =
   | { kind: "microphone"; t: number; muted: boolean }
   | { kind: "track_started"; t: number; track: string; media: Media; mime: string; width: number; height: number }
   | { kind: "track_ended"; t: number; track: string }
+  | { kind: "agenda"; t: number; meetings: Meeting[] }
   | { kind: "account"; t: number; name: string }
   | { kind: "problem"; t: number; what: string };
 

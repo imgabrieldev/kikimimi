@@ -107,6 +107,7 @@ const HEARD = {
   },
   failed: (e) => { setRec('idle'); say('A gravação parou', /disk is full/.test(e.what) ? 'O disco está cheio. O que já foi gravado está salvo.' : e.what); },
   no_captions: () => say('Gravando sem transcrição', 'Não consegui ligar as legendas do Meet. Ligue na chamada.'),
+  agenda: () => readAgenda(),
   other_language: () => say('Legendas em outro idioma', 'Não consegui trocar. No Meet: Configurações, Legendas, idioma da reunião.'),
   no_call: () => say('Sem chamada aberta', 'Entre numa chamada para gravar.'),
   account_name: (e) => { if (state.settings) state.settings.own_name = e.name; if (state.tab === 'settings') drawSettings(); },
@@ -229,16 +230,20 @@ async function readAgenda() {
   if (state.tab === 'settings') drawAgendaSettings();
 }
 const AGENDA_SAYS = {
-  not_connected: ['Conecte sua agenda do Google para ver as reuniões do dia e gravar cada uma com o nome certo.', 'Ver ajustes'],
+  not_connected: ['As reuniões de hoje vêm da página inicial do Meet. Se ainda não entrou na sua conta do Google, entre na aba Chamada.', 'Abrir o Meet'],
+  none: ['Não encontrei reuniões de hoje na página do Meet.', 'Conferir no Meet'],
   refused: ['O Google pediu para você conectar a agenda de novo.', 'Ver ajustes'],
   unreachable: ['A agenda não respondeu. Isso não quer dizer que o dia está livre.', 'Tentar de novo'],
 };
 function drawDay(box) {
   const { agenda } = state, now = Date.now(), today = dayOf(new Date());
   box.textContent = '';
-  if (agenda.state !== 'read') {
-    const [text, act] = AGENDA_SAYS[agenda.state], line = el('div', 'line'), go = el('button', 'gbtn', act);
-    go.addEventListener('click', () => (agenda.state === 'unreachable' ? readAgenda() : show('settings')));
+  // What Meet showed on another day says nothing of this one.
+  const ofMeet = agenda.from === 'meet', old = ofMeet && dayOf(new Date(agenda.at)) !== today;
+  const says = old ? 'not_connected' : ofMeet && !agenda.meetings.length ? 'none' : agenda.state;
+  if (says !== 'read') {
+    const [text, act] = AGENDA_SAYS[says], line = el('div', 'line'), go = el('button', 'gbtn', act);
+    go.addEventListener('click', () => (says === 'unreachable' ? readAgenda() : says === 'refused' ? show('settings') : ask('home').catch(() => {})));
     line.style.padding = '0 0 16px'; line.appendChild(go);
     box.append(el('p', 'quiet', text), line);
     return;
@@ -250,16 +255,17 @@ function drawDay(box) {
     const m = el('div', 'm' + (meeting === next ? ' nx' : meeting.end <= now ? ' past' : '')), mid = el('div');
     m.appendChild(el('time', '', hour(new Date(meeting.start))));
     mid.appendChild(el('b', '', meeting.title || 'Sem título'));
-    const open = () => { ask('open', { link: meeting.code }).then(() => show('call', true)).catch(() => {}); };
+    const joins = meeting.code || meeting.card;
+    const open = () => { (meeting.code ? ask('open', { link: meeting.code }) : ask('join', { card: meeting.card })).then(() => show('call', true)).catch(() => {}); };
     if (meeting === next) {
       const wait = Math.ceil((meeting.start - now) / 60000);
       mid.appendChild(el('small', '', (wait > 0 ? 'Em ' + span(wait * 60) + ', até ' : 'Agora, até ') + hour(new Date(meeting.end))));
-      if (meeting.code && state.settings?.record_automatically !== false) { const rec = el('small'); rec.append(el('i', 'ring'), 'Será gravada'); mid.appendChild(rec); }
+      if (joins && state.settings?.record_automatically !== false) { const rec = el('small'); rec.append(el('i', 'ring'), 'Será gravada'); mid.appendChild(rec); }
       m.append(mid, avs(meeting.people, 4));
-      if (meeting.code) { const go = el('button', 'btn'); go.innerHTML = ICON.call; go.append('Entrar'); go.addEventListener('click', open); m.append(go); }
+      if (joins) { const go = el('button', 'btn'); go.innerHTML = ICON.call; go.append('Entrar'); go.addEventListener('click', open); m.append(go); }
     } else {
       mid.appendChild(el('small', '', meeting.people.length ? listNames(meeting.people) : 'Até ' + hour(new Date(meeting.end))));
-      const done = state.items.find((i) => i.code === meeting.code && i.started_at > meeting.start - 18e5 && i.started_at < meeting.end);
+      const done = state.items.find((i) => (meeting.code ? i.code === meeting.code : i.title === meeting.title) && i.started_at > meeting.start - 18e5 && i.started_at < meeting.end);
       if (done) {
         const p = el('button', 'pill'); p.innerHTML = ICON.play; p.append('Gravada, ' + span(seconds(done)));
         p.addEventListener('click', () => { show('library'); openRec(done); });
@@ -494,8 +500,9 @@ async function drawSettings() {
   }));
 }
 function drawAgendaSettings() {
-  const on = state.agenda.state === 'read' || state.agenda.state === 'unreachable';
-  $('agenda-says').textContent = on ? 'Conectada, só para leitura.' : 'O app lê as reuniões do dia para mostrar na tela inicial e dar o nome certo a cada gravação. Só leitura.';
+  const { state: is, from, can_connect: can } = state.agenda, on = from === 'calendar' || is === 'unreachable';
+  $('agenda-says').textContent = on ? 'Conectada, só para leitura.' : 'As reuniões de hoje vêm da página inicial do Meet, com a conta em que você entrou na aba Chamada. Não precisa configurar nada.';
+  $('agenda-do').hidden = !on && is !== 'refused' && !can;
   $('agenda-do').textContent = on ? 'Desconectar' : 'Conectar';
 }
 $('agenda-do').addEventListener('click', async () => {

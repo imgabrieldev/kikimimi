@@ -36,6 +36,8 @@ const windowAnswers = {
   window: () => ({ wide: true, pad: 0, seq: 1, tab: "home" }),
   tab: () => null,
   viewport: () => null,
+  join: () => null,
+  home: () => null,
   reveal: () => null,
   drives: () => ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
   open: ({ link }) => {
@@ -113,11 +115,26 @@ const tab = (name) => page.click(`[role=tab][data-tab=${name}]`);
 const kept = await desk("recordings");
 await page.goto(origin);
 await until("the home screen lists the recordings", async () => (await page.locator("#recent .rc").count()) === kept.length);
-expect((await text("#home .day")).includes("Conecte sua agenda"), "the agenda says it is not connected");
+expect((await text("#home .day")).includes("página inicial do Meet"), "the home screen says where the meetings come from");
 await page.waitForTimeout(2500);
 await shot("home");
 
 const now = Date.now();
+const hasAsked = (what, data) => asked.some(([w, d]) => w === what && JSON.stringify(d) === JSON.stringify(data));
+const seen = async (meetings) => {
+  tell({ event: { kind: "agenda", t: now, meetings } });
+  await desk("state");
+  await page.evaluate(() => window.__shell.on({ kind: "agenda" }));
+};
+await seen([]);
+await until("a page without meetings is not called a free day", async () => (await text("#home .day")).includes("Não encontrei"));
+await seen([{ title: "Do Meet", start: now - 60_000, end: now + HOUR, code: null, card: "abc_20261223T143000Z" }]);
+await until("what Meet's page shows is on the home screen", async () => (await text("#home .day")).includes("Do Meet"));
+await shot("home-meetings");
+await page.click("#home .day .btn");
+await until("and is joined by its card", async () => hasAsked("join", { card: "abc_20261223T143000Z" }));
+await tab("home");
+
 agenda = {
   state: "read",
   meetings: [

@@ -18,6 +18,10 @@ impl MemorySchedule {
 }
 
 impl Schedule for MemorySchedule {
+    fn can_connect(&self) -> bool {
+        true
+    }
+
     fn connected(&self) -> bool {
         *self.connected.lock().expect("the schedule's lock")
     }

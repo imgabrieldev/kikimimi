@@ -6,7 +6,7 @@ import { MeetPage } from "./page.ts";
 declare global {
   interface Window {
     /** What the app calls. */
-    __recorder?: Pick<MeetPage, "begin" | "end" | "check" | "captionLanguage">;
+    __recorder?: Pick<MeetPage, "begin" | "end" | "check" | "captionLanguage" | "join">;
   }
 }
 

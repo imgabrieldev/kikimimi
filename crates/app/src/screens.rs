@@ -53,7 +53,7 @@ fn sign_out(app: &AppHandle, desk: &Desk) -> Result<(), String> {
     page.clear_all_browsing_data().map_err(|e| e.to_string())?;
     // The engine erases in the background and does not say when it ends.
     thread::sleep(ERASING);
-    let agenda = desk.ask("disconnect-agenda", &Value::Null).unwrap_or(Ok(Value::Null)).map(|_| ());
+    let agenda = desk.signed_out();
     call::go(app, &call::MEET.parse().expect("Meet's address"));
     agenda
 }
@@ -67,6 +67,17 @@ fn answer(app: &AppHandle, what: &str, data: &Value) -> Result<Value, String> {
         "open" => {
             let address = meet_address(data["link"].as_str().unwrap_or("")).ok_or("that is not a Meet call")?;
             call::go(app, &address.parse().map_err(|_| "that is not an address")?);
+            shell::set_tab(app, "call", true);
+        }
+        "join" => {
+            call::PageFeed(app.clone()).join(data["card"].as_str().ok_or("that is not a meeting")?);
+            shell::set_tab(app, "call", true);
+        }
+        // Meet's first page. A call that is open stays open.
+        "home" => {
+            if desk.ask("state", &Value::Null).ok_or("nobody answers")??["in_call"] != true && !desk.is_recording() {
+                call::go(app, &call::MEET.parse().expect("Meet's address"));
+            }
             shell::set_tab(app, "call", true);
         }
         "reveal" => {

@@ -36,6 +36,7 @@ fn bench(store: MemoryRecordingStore) -> Bench {
         end: T0 + 1,
         code: MeetingCode::parse("aaa-aaaa-aaa"),
         people: vec![],
+        card: None,
     };
     let desk = Desk::open(DeskPorts {
         store: Arc::new(store),
@@ -121,7 +122,30 @@ fn what_a_crash_left_is_there_when_the_desk_opens() {
 #[test]
 fn an_agenda_nobody_connected_is_not_an_empty_day() {
     let b = bench(MemoryRecordingStore::default());
-    assert_eq!(b.ask("agenda", Value::Null).unwrap(), json!({ "state": "not_connected" }));
+    assert_eq!(b.ask("agenda", Value::Null).unwrap(), json!({ "state": "not_connected", "can_connect": true }));
+}
+
+#[test]
+fn without_a_calendar_the_agenda_is_what_meets_page_shows() {
+    let b = bench(MemoryRecordingStore::default());
+    let meeting =
+        json!({ "title": "Planning", "start": T0, "end": T0 + 1, "code": null, "card": "abc_20261223T143000Z" });
+    let coded = json!({ "title": "Daily", "start": T0, "end": T0 + 1, "code": "aaa-aaaa-aaa", "card": null });
+    let seen = json!({ "kind": "agenda", "t": T0, "meetings": [meeting, coded] });
+    b.desk.event(serde_json::from_value(seen.clone()).unwrap());
+    assert_eq!(*b.told.lock().unwrap(), [json!({ "kind": "agenda" })]);
+    let agenda = b.ask("agenda", Value::Null).unwrap();
+    assert_eq!([&agenda["state"], &agenda["from"], &agenda["at"]], [&json!("read"), &json!("meet"), &json!(T0)]);
+    assert_eq!(agenda["meetings"][0]["card"], "abc_20261223T143000Z");
+    b.call();
+    assert_eq!(b.ask("state", Value::Null).unwrap()["now"]["title"], "Daily", "it names the recording");
+
+    b.ask("connect-agenda", Value::Null).unwrap();
+    b.desk.event(serde_json::from_value(seen).unwrap());
+    let agenda = b.ask("agenda", Value::Null).unwrap();
+    assert_eq!([&agenda["from"], &agenda["meetings"][0]["title"]], ["calendar", "Weekly"], "a calendar knows more");
+    b.desk.signed_out().unwrap();
+    assert_eq!(b.ask("agenda", Value::Null).unwrap()["state"], "not_connected", "it was of the account that left");
 }
 
 #[test]

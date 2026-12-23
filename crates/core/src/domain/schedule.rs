@@ -13,6 +13,9 @@ pub struct ScheduledMeeting {
     pub code: Option<MeetingCode>,
     #[serde(default)]
     pub people: Vec<String>,
+    /// What opens it on Meet's own page, when only that page knows its code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<String>,
 }
 
 /// The meeting a call belongs to. The link decides; of several with the same link, the nearest in time,
@@ -36,7 +39,7 @@ mod tests {
     use super::*;
 
     fn meeting(title: &str, start: i64, end: i64, code: &str) -> ScheduledMeeting {
-        ScheduledMeeting { title: title.into(), start, end, code: MeetingCode::parse(code), people: vec![] }
+        ScheduledMeeting { title: title.into(), start, end, code: MeetingCode::parse(code), people: vec![], card: None }
     }
 
     #[test]

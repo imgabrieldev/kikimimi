@@ -70,6 +70,11 @@ pub fn feed_piece(track: String, seq: u64, data: &str, inbox: State<'_, Inbox>) 
 pub struct PageFeed(pub AppHandle);
 
 impl PageFeed {
+    /// Opens a meeting by its card on Meet's first page.
+    pub fn join(&self, card: &str) {
+        self.ask(&format!("join({})", serde_json::json!(card)));
+    }
+
     fn ask(&self, call: &str) {
         if let Some(page) = self.0.get_webview(LABEL) {
             let _ = page.eval(format!("window.__recorder && window.__recorder.{call}"));

@@ -75,6 +75,7 @@ impl Event {
             end: epoch(self.end.date_time?.as_str())?,
             code,
             people: others.map(|a| a.display_name.filter(|n| !n.is_empty()).unwrap_or(a.email)).collect(),
+            card: None,
         })
     }
 }

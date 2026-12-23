@@ -14,7 +14,9 @@ use crate::application::{library, recover};
 use crate::domain::feed::{FeedEvent, TrackMedia};
 use crate::domain::meeting::MeetingCode;
 use crate::domain::recording::{Recording, RecordingId};
+use crate::domain::schedule::ScheduledMeeting;
 use crate::domain::settings::Settings;
+use crate::domain::EpochMs;
 use crate::ports::driven::backup::Backup;
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::clock::Clock;
@@ -51,6 +53,8 @@ pub struct Desk {
     recorder: Mutex<LiveRecorder>,
     settings: Mutex<Settings>,
     work: Mutex<Option<Sender<RecordingId>>>,
+    /// The meetings Meet's own page showed, and when: the agenda of whoever connected no calendar.
+    on_page: Mutex<Option<(EpochMs, Vec<ScheduledMeeting>)>>,
 }
 
 fn text(error: impl ToString) -> String {
@@ -78,6 +82,7 @@ impl Desk {
             recorder: Mutex::new(LiveRecorder::new(live, settings.clone())),
             settings: Mutex::new(settings),
             work: Mutex::new(None),
+            on_page: Mutex::new(None),
             ports,
         });
         desk.start_worker();
@@ -145,6 +150,9 @@ impl Desk {
     }
 
     pub fn event(&self, event: FeedEvent) {
+        if let FeedEvent::Agenda { t, meetings } = event {
+            return self.page_agenda(Some((t, meetings)));
+        }
         self.with_recorder(|recorder| recorder.event(event));
     }
 
@@ -167,6 +175,22 @@ impl Desk {
 
     pub fn is_recording(&self) -> bool {
         self.recorder.lock().expect("the recorder's lock").current().is_some()
+    }
+
+    fn page_agenda(&self, read: Option<(EpochMs, Vec<ScheduledMeeting>)>) {
+        if !self.ports.schedule.connected() {
+            let meetings = read.as_ref().map(|(_, meetings)| meetings.clone()).unwrap_or_default();
+            self.recorder.lock().expect("the recorder's lock").set_agenda(meetings);
+        }
+        *self.on_page.lock().expect("the page's agenda's lock") = read;
+        (self.ports.tell)(json!({ "kind": "agenda" }));
+    }
+
+    /// Nothing of the account that left stays.
+    pub fn signed_out(&self) -> Result<(), String> {
+        let left = self.ports.schedule.disconnect().map_err(text);
+        self.page_agenda(None);
+        left
     }
 
     /// Reads the day's meetings, for the screens and for the name of the next recording.
@@ -265,8 +289,16 @@ impl Desk {
     /// Never an empty day in place of a calendar that did not answer.
     fn agenda(&self) -> Value {
         match self.read_agenda() {
-            Ok(meetings) => json!({ "state": "read", "meetings": meetings }),
-            Err(ScheduleError::NotConnected) => json!({ "state": "not_connected" }),
+            Ok(meetings) => json!({ "state": "read", "from": "calendar", "meetings": meetings }),
+            Err(ScheduleError::NotConnected) => {
+                let can_connect = self.ports.schedule.can_connect();
+                match &*self.on_page.lock().expect("the page's agenda's lock") {
+                    Some((at, meetings)) => json!({
+                        "state": "read", "from": "meet", "at": at, "meetings": meetings, "can_connect": can_connect
+                    }),
+                    None => json!({ "state": "not_connected", "can_connect": can_connect }),
+                }
+            }
             Err(ScheduleError::Refused) => json!({ "state": "refused" }),
             Err(ScheduleError::Unreachable(why)) => json!({ "state": "unreachable", "why": why }),
         }

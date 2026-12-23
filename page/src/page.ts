@@ -1,5 +1,6 @@
 import type { App, FeedEvent } from "./bridge.ts";
 import type { Connections } from "./call/connections.ts";
+import { cardOf, hasCards, isHome, readAgenda } from "./meet/agenda.ts";
 import { CaptionReader, findRegion, setHidden } from "./meet/captions.ts";
 import { chooseLanguage } from "./meet/captionLanguage.ts";
 import { CaptionsSwitch } from "./meet/captionsSwitch.ts";
@@ -22,6 +23,11 @@ const CAPTIONS_MS = 200;
 const LOOK_MS = 800;
 /** Times the language of the captions is tried in one call before saying that it cannot be chosen. */
 const LANGUAGE_TRIES = 3;
+/** How long Meet's first page may stay without a meeting before the app hears that it shows none. */
+const EMPTY_MS = 10_000;
+/** How long the first page has to show the card of a meeting to join. */
+const JOIN_MS = 30_000;
+const JOINING = "recorder-joining";
 
 /** Meet's page: it looks once a second, tells the app what changed, and records when the app asks. */
 export class MeetPage {
@@ -47,6 +53,7 @@ export class MeetPage {
   #language = "";
   #languageTries = 0;
   #choosing = false;
+  #emptySince: number | null = null;
 
   constructor(
     document: Document,
@@ -97,6 +104,14 @@ export class MeetPage {
     this.#languageTries = 0;
   }
 
+  /** Opens a meeting that has no code, by its card on Meet's first page. The page may have to be loaded for it. */
+  join(card: string): void {
+    const { sessionStorage, location } = this.#document.defaultView!;
+    sessionStorage.setItem(JOINING, JSON.stringify({ card, until: Date.now() + JOIN_MS }));
+    if (isHome(location.pathname)) this.#joinIfAsked(Date.now());
+    else location.assign("/landing");
+  }
+
   check(track: string): void {
     this.#recorder?.doubt(track);
   }
@@ -113,6 +128,10 @@ export class MeetPage {
     this.#readPresence(now);
     const name = readAccountName(this.#document);
     if (name !== null) this.#tellOnce("account", { kind: "account", t: now, name });
+    if (isHome(this.#document.location.pathname)) {
+      this.#joinIfAsked(now);
+      this.#readAgenda(now);
+    }
     if (this.#recorder === null) return;
     this.#recorder.scan();
     void this.#recorder.settleDoubts();
@@ -130,6 +149,27 @@ export class MeetPage {
     if (!changed && now - this.#lastPresence < SIGN_OF_LIFE_MS) return;
     this.#lastPresence = now;
     this.#tell({ kind: "presence", t: now, code, title, in_call });
+  }
+
+  #joinIfAsked(now: number): void {
+    const { sessionStorage } = this.#document.defaultView!;
+    const asked = sessionStorage.getItem(JOINING);
+    if (asked === null) return;
+    const { card, until } = JSON.parse(asked) as { card: string; until: number };
+    const found = cardOf(this.#document, card);
+    if (found === null && now < until) return;
+    sessionStorage.removeItem(JOINING);
+    found?.click();
+  }
+
+  #readAgenda(now: number): void {
+    const meetings = readAgenda(this.#document, now);
+    if (meetings !== null || hasCards(this.#document)) this.#emptySince = null;
+    else this.#emptySince ??= now;
+    const empty = this.#emptySince !== null && now - this.#emptySince >= EMPTY_MS;
+    if (meetings === null && !empty) return;
+    const told = JSON.stringify([new Date(now).toDateString(), meetings]);
+    if (this.#changed("agenda", told)) this.#tell({ kind: "agenda", t: now, meetings: meetings ?? [] });
   }
 
   #keepCaptionsOn(now: number): void {

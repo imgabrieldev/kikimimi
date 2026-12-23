@@ -88,11 +88,6 @@ impl<C: Clock> GoogleSchedule<C> {
         Self { client_file, token_file, endpoints, clock, access: Mutex::new(None), http }
     }
 
-    /// Whether the client's file is there, without which nobody can sign in.
-    pub fn configured(&self) -> bool {
-        self.client().is_ok()
-    }
-
     fn client(&self) -> Result<GoogleClient, ScheduleError> {
         let bytes = std::fs::read(&self.client_file).map_err(|_| ScheduleError::NotConnected)?;
         GoogleClient::from_file(&bytes).ok_or(ScheduleError::NotConnected)
@@ -168,6 +163,10 @@ impl<C: Clock> GoogleSchedule<C> {
 }
 
 impl<C: Clock> Schedule for GoogleSchedule<C> {
+    fn can_connect(&self) -> bool {
+        self.client().is_ok()
+    }
+
     fn connected(&self) -> bool {
         self.refresh_token().is_some()
     }

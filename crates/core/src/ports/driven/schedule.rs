@@ -26,6 +26,8 @@ impl fmt::Display for ScheduleError {
 impl std::error::Error for ScheduleError {}
 
 pub trait Schedule: Send + Sync {
+    /// Whether this computer has what it takes to sign in.
+    fn can_connect(&self) -> bool;
     /// Whether someone signed in, as far as this computer knows.
     fn connected(&self) -> bool;
     /// Signs in. `show` gets the address where the user agrees, and the call waits for the answer.

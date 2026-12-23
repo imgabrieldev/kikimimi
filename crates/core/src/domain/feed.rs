@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::caption::CaptionChange;
+use super::schedule::ScheduledMeeting;
 use super::EpochMs;
 
 /// One message from the page. `t` is the page's clock, which is the machine's.
@@ -56,6 +57,11 @@ pub enum FeedEvent {
         t: EpochMs,
         track: String,
     },
+    /// The day's meetings, as Meet's first page shows them. Of the app, and not of a recording.
+    Agenda {
+        t: EpochMs,
+        meetings: Vec<ScheduledMeeting>,
+    },
     /// The name on the Google account, when the page shows it.
     Account {
         t: EpochMs,
@@ -88,6 +94,7 @@ impl FeedEvent {
             | Self::Microphone { t, .. }
             | Self::TrackStarted { t, .. }
             | Self::TrackEnded { t, .. }
+            | Self::Agenda { t, .. }
             | Self::Account { t, .. }
             | Self::Problem { t, .. } => *t,
         }

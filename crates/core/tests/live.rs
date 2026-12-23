@@ -240,6 +240,7 @@ fn the_agenda_names_the_call_before_the_page_does() {
         end: T0 + 1,
         code: MeetingCode::parse(CALL),
         people: vec![],
+        card: None,
     }]);
     assert!(matches!(&b.presence(0, CALL, true)[..], [Notice::Recording { title, .. }] if title == "Weekly"));
 }

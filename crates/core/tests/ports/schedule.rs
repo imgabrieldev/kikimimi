@@ -21,11 +21,12 @@ fn weekly() -> ScheduledMeeting {
         end: START + HOUR,
         code: MeetingCode::parse("aaa-aaaa-aaa"),
         people: vec!["Bia".into()],
+        card: None,
     }
 }
 
 fn contract(schedule: &dyn Schedule, show: &dyn Fn(&str)) {
-    assert!(!schedule.connected());
+    assert!(schedule.can_connect() && !schedule.connected());
     assert_eq!(schedule.between(START, START + HOUR), Err(ScheduleError::NotConnected));
     schedule.connect(show).unwrap();
     assert!(schedule.connected());
