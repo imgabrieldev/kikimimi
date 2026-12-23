@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Kikimimi</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body data-tab="home">
+<div class="drag" data-tauri-drag-region></div>
+<aside class="shell">
+  <nav role="tablist" aria-label="Telas do app">
+    <button role="tab" data-tab="home" data-ic="home" aria-selected="true" title="Início"><span>Início</span><kbd>⌘1</kbd></button>
+    <button role="tab" data-tab="call" data-ic="call" aria-selected="false" tabindex="-1" title="Chamada"><span>Chamada</span><kbd>⌘2</kbd></button>
+    <button role="tab" data-tab="library" data-ic="recs" aria-selected="false" tabindex="-1" title="Gravações"><span>Gravações</span><kbd>⌘3</kbd></button>
+    <button role="tab" data-tab="agenda" data-ic="cal" aria-selected="false" tabindex="-1" title="Agenda"><span>Agenda</span><kbd>⌘4</kbd></button>
+    <button role="tab" data-tab="settings" data-ic="gear" aria-selected="false" tabindex="-1" title="Ajustes"><span>Ajustes</span><kbd>⌘,</kbd></button>
+  </nav>
+  <div class="lamp" id="lamp">
+    <i class="dot"></i>
+    <div class="txt" role="status"><b id="lamp-b"></b><small id="lamp-s"></small><button class="lk" id="lamp-k" hidden>Ver em Gravações</button></div>
+    <button class="go" id="go">Gravar</button>
+  </div>
+</aside>
+
+<main id="main">
+  <section id="home">
+    <header class="top">
+      <div><h1 id="hello">Bom dia</h1><p id="today"></p></div>
+      <form class="search" id="seek" data-ic="search" role="search"><input id="q-home" type="search" placeholder="Buscar no que foi dito" aria-label="Buscar no que foi dito" autocomplete="off" spellcheck="false"></form>
+    </header>
+    <div class="grid">
+      <div class="col">
+        <section class="card"><h2>Reuniões de hoje<button class="more" data-go="agenda">Ver agenda</button></h2>
+          <div class="day"></div>
+        </section>
+        <section class="card wkc"><h2>Esta semana<span id="week-sum"></span></h2><div class="wk" id="week"></div></section>
+      </div>
+      <section class="card"><h2>Gravações recentes<button class="more" data-go="library">Ver todas</button></h2>
+        <div id="recent"></div>
+        <p class="foot" id="no-recent" hidden>Nenhuma gravação ainda. Entre numa chamada na aba Chamada e ela aparece aqui quando terminar.</p>
+      </section>
+    </div>
+  </section>
+
+  <section id="library" hidden>
+    <div id="lib-list">
+      <header class="top">
+        <div><h1>Gravações</h1><p id="lib-sum"></p></div>
+        <form class="search" id="seek-list" data-ic="search" role="search"><input id="q-list" type="search" placeholder="Buscar no que foi dito" aria-label="Buscar no que foi dito" autocomplete="off" spellcheck="false"></form>
+      </header>
+      <div class="days" id="days"></div>
+      <p class="quiet" id="no-list" hidden>Nenhuma gravação ainda. Entre numa chamada na aba Chamada e ela aparece aqui quando terminar.</p>
+      <p class="quiet" id="no-hit" hidden>Nenhuma gravação tem essa fala.</p>
+    </div>
+    <div id="lib-rec" hidden>
+      <header class="rh">
+        <div><button class="back" id="back" data-ic="chevL">Gravações</button><h1 id="rec-title" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Título da gravação" title="Clique para mudar o título"></h1>
+          <div class="meta"><span id="rec-when"></span><span id="rec-len"></span><span id="rec-who"></span></div></div>
+        <div class="acts"><span class="drive" data-ic="screen" title="Guardada neste Mac"><span id="rec-size"></span></span><button class="gbtn" id="reveal" data-ic="folder" title="Abrir pasta"><span>Abrir pasta</span></button><button class="gbtn" id="copy" data-ic="copy" title="Copiar transcrição"><span id="copy-t">Copiar transcrição</span></button><button class="gbtn" id="erase" data-ic="trash" title="Apagar gravação"><span id="erase-t">Apagar</span></button></div>
+      </header>
+      <div class="rgrid">
+        <div>
+          <section class="player">
+            <div class="video" id="mosaic" title="Clique numa pessoa para ver só ela em destaque"></div>
+            <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Posição na gravação"><i></i><b></b></div>
+            <div class="ctl">
+              <button class="pp" id="pp" title="Tocar"></button><button id="rw" data-ic="back" title="Voltar 15 s"></button><button id="ff" data-ic="fwd" title="Avançar 15 s"></button>
+              <span class="t"><b id="t-now">0:00</b> de <span id="t-all">0:00</span></span>
+              <button class="sp" id="speed" title="Velocidade">1×</button><button id="mute" title="Som"></button><button id="full" data-ic="full" title="Tela cheia"></button>
+            </div>
+            <div class="whoc" id="whoc"><span class="trk" id="whoc-trk" title="Quem falou, ao longo da gravação"></span><div class="lg" id="legend"></div></div>
+          </section>
+          <section class="card who" id="who"><h2>Quem falou<span>tempo de fala de cada pessoa ao longo da gravação</span></h2>
+            <div id="who-rows"></div>
+            <div class="wr rl"><span></span><span></span><span class="trk" id="ruler"></span></div>
+          </section>
+          <section class="card notes" id="notes" hidden><b>Avisos desta gravação</b><div id="notes-list"></div></section>
+        </div>
+        <div class="trw"><section class="card tr">
+          <label class="find" data-ic="search"><input id="find" type="search" placeholder="Buscar nesta gravação" aria-label="Buscar nesta gravação" autocomplete="off" spellcheck="false"></label>
+          <div class="lines" id="lines"></div>
+          <p class="quiet" id="no-lines" hidden>Esta gravação não tem transcrição: nenhuma legenda do Meet foi lida nesta chamada.</p>
+          <p class="quiet" id="no-match" hidden>Nenhuma fala com esse texto.</p>
+        </section></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="agenda" hidden>
+    <header class="top"><div><h1>Agenda</h1><p id="today-2"></p></div></header>
+    <div class="grid">
+      <form class="card join" id="join"><h2>Entrar por link</h2>
+        <p class="hint">Cole o link ou o código de uma reunião do Meet. Ela abre na aba Chamada.</p>
+        <div class="field"><input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="meet.google.com/abc-defg-hij" aria-label="Link ou código da reunião"><button class="btn" type="submit">Abrir</button></div>
+        <p class="error" id="link-error" role="alert" hidden>Esse link não é do Google Meet. Cole um link que comece com meet.google.com.</p>
+      </form>
+      <section class="card"><h2>Reuniões de hoje</h2>
+        <div class="day"></div>
+      </section>
+    </div>
+  </section>
+
+  <section id="settings" hidden>
+    <header class="top"><div><h1>Ajustes</h1></div></header>
+    <div class="set">
+      <section class="card"><h2>Gravação</h2>
+        <p>O som, cada câmera e as legendas do Meet ficam gravados neste computador. O app não avisa ninguém na chamada: avisar as outras pessoas é com você.</p>
+        <button class="switch" id="auto" role="switch" aria-checked="true"><i></i>Gravar toda chamada sozinho</button>
+      </section>
+      <section class="card"><h2>Seu nome</h2>
+        <p>Aparece na transcrição no lugar de “Você”. O app lê da sua conta do Google quando a página mostra.</p>
+        <form class="field" id="name-form"><input id="own-name" type="text" autocomplete="off" spellcheck="false" aria-label="Seu nome"><button class="btn" type="submit">Salvar</button></form>
+      </section>
+      <section class="card"><h2>Cópia no Google Drive</h2>
+        <p>Cada gravação terminada é copiada para esta pasta. Escolha uma pasta que o Google Drive para computador mantém sincronizada. Apagar aqui não apaga a cópia.</p>
+        <form class="field" id="backup-form"><input id="backup" type="text" autocomplete="off" spellcheck="false" placeholder="Sem cópia" aria-label="Pasta da cópia"><button class="btn" type="submit">Salvar</button></form>
+        <div class="line" id="drives" style="margin-top:12px"></div>
+      </section>
+      <section class="card"><h2>Agenda do Google</h2>
+        <p id="agenda-says"></p>
+        <div class="line"><button class="gbtn" id="agenda-do"></button></div>
+      </section>
+      <section class="card"><h2>Conta do Google</h2>
+        <p>A sessão da sua conta fica guardada neste computador para o Meet abrir já conectado. Sair encerra a sessão no Google e apaga o que ela deixou aqui. As gravações ficam.</p>
+        <div class="line"><button class="gbtn" id="sign-out">Sair da conta</button></div>
+      </section>
+    </div>
+  </section>
+</main>
+</body>
+</html>
