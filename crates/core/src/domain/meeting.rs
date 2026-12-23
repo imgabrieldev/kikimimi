@@ -35,6 +35,17 @@ impl MeetingCode {
     }
 }
 
+/// The meeting's name out of the page's title, "Meet - Weekly". A call without one is titled by its code.
+pub fn title_from_page(page_title: &str, code: &MeetingCode) -> String {
+    let title = page_title.trim();
+    let name = ["Meet - ", "Meet – ", "Google Meet - "].iter().find_map(|p| title.strip_prefix(p)).unwrap_or("").trim();
+    if MeetingCode::parse(name).as_ref() == Some(code) {
+        String::new()
+    } else {
+        name.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +61,14 @@ mod tests {
         ] {
             assert_eq!(MeetingCode::parse(text).unwrap().as_str(), "abc-defg-hij", "{text}");
         }
+    }
+
+    #[test]
+    fn the_pages_title_gives_the_meetings_name_or_nothing() {
+        let code = MeetingCode::parse("abc-defg-hij").unwrap();
+        assert_eq!(title_from_page("Meet - Weekly", &code), "Weekly");
+        assert_eq!(title_from_page("Meet – abc-defg-hij", &code), "");
+        assert_eq!(title_from_page("Google Meet", &code), "");
     }
 
     #[test]

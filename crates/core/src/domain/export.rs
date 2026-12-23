@@ -38,10 +38,19 @@ mod tests {
 
     #[test]
     fn one_paragraph_for_each_stretch_of_a_person() {
-        let mut recording = Recording::begin(MeetingCode::parse("abc-defg-hij").unwrap(), "Weekly".into(), 1_798_036_200_000);
+        let mut recording =
+            Recording::begin(MeetingCode::parse("abc-defg-hij").unwrap(), "Weekly".into(), 1_798_036_200_000);
         recording.duration = 3_661_000;
-        let line = |start, speaker: &str, text: &str| Line { start, end: start, speaker: speaker.into(), is_self: false, text: text.into() };
-        let transcript = Transcript { lines: vec![line(0, "Ana", "Oi."), line(900, "Ana", "Tudo bem?"), line(65_000, "Bia", "Tudo.")] };
+        let line = |start, speaker: &str, text: &str| Line {
+            start,
+            end: start,
+            speaker: speaker.into(),
+            is_self: false,
+            text: text.into(),
+        };
+        let transcript = Transcript {
+            lines: vec![line(0, "Ana", "Oi."), line(900, "Ana", "Tudo bem?"), line(65_000, "Bia", "Tudo.")],
+        };
         assert_eq!(
             markdown(&recording, &transcript),
             "# Weekly\n\n20261223T143000Z-abc-defg-hij · 01:01:01\n\n\n**Ana** [00:00:00]\nOi. Tudo bem?\n\n**Bia** [00:01:05]\nTudo.\n"

@@ -1,0 +1,258 @@
+//! A call from the first sight of it to the recording in the library, over the in-memory adapters.
+
+use std::sync::Arc;
+
+use recorder_core::adapters::driven::catalog::memory::MemoryCatalog;
+use recorder_core::adapters::driven::clock::ManualClock;
+use recorder_core::adapters::driven::meeting_feed::MemoryFeed;
+use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
+use recorder_core::application::live::{LivePorts, LiveRecorder, Notice};
+use recorder_core::application::{library, recover};
+use recorder_core::domain::feed::FeedEvent;
+use recorder_core::domain::meeting::MeetingCode;
+use recorder_core::domain::recording::{RecordingId, RecordingState};
+use recorder_core::domain::schedule::ScheduledMeeting;
+use recorder_core::domain::settings::Settings;
+use recorder_core::ports::driven::catalog::Catalog;
+use recorder_core::ports::driven::recording_store::RecordingStore;
+
+const T0: i64 = 1_798_036_200_000;
+const CALL: &str = "aaa-aaaa-aaa";
+
+struct Bench {
+    recorder: LiveRecorder,
+    store: Arc<MemoryRecordingStore>,
+    catalog: Arc<MemoryCatalog>,
+    feed: Arc<MemoryFeed>,
+    clock: Arc<ManualClock>,
+}
+
+fn bench(settings: Settings) -> Bench {
+    bench_over(MemoryRecordingStore::default(), settings)
+}
+
+fn bench_over(store: MemoryRecordingStore, settings: Settings) -> Bench {
+    let store = Arc::new(store);
+    let catalog = Arc::new(MemoryCatalog::default());
+    let feed = Arc::new(MemoryFeed::default());
+    let clock = Arc::new(ManualClock::at(T0));
+    let ports = LivePorts { store: store.clone(), catalog: catalog.clone(), feed: feed.clone(), clock: clock.clone() };
+    Bench { recorder: LiveRecorder::new(ports, settings), store, catalog, feed, clock }
+}
+
+impl Bench {
+    fn say(&mut self, at: i64, json: &str) -> Vec<Notice> {
+        self.clock.set(T0 + at);
+        let event: FeedEvent = serde_json::from_str(&json.replacen('{', &format!("{{\"t\":{},", T0 + at), 1)).unwrap();
+        self.recorder.event(event)
+    }
+
+    fn presence(&mut self, at: i64, code: &str, in_call: bool) -> Vec<Notice> {
+        self.say(at, &format!(r#"{{"kind":"presence","code":"{code}","title":"Meet - Planning","in_call":{in_call}}}"#))
+    }
+
+    fn track(&mut self, at: i64, name: &str) -> Vec<Notice> {
+        let media = if name.starts_with("sound") { "sound" } else { "camera" };
+        self.say(at, &format!(r#"{{"kind":"track_started","track":"{name}","media":"{media}","mime":"video/mp4"}}"#))
+    }
+
+    fn piece(&mut self, at: i64, name: &str, seq: u64, bytes: &[u8]) -> Vec<Notice> {
+        self.clock.set(T0 + at);
+        self.recorder.piece(name, seq, bytes)
+    }
+
+    fn tick(&mut self, at: i64) -> Vec<Notice> {
+        self.clock.set(T0 + at);
+        self.recorder.tick()
+    }
+
+    fn only(&self) -> RecordingId {
+        let ids = self.store.ids().unwrap();
+        assert_eq!(ids.len(), 1, "{ids:?}");
+        ids[0].clone()
+    }
+}
+
+#[test]
+fn a_call_becomes_a_recording_in_the_library() {
+    let mut b = bench(Settings { own_name: "Davi".into(), ..Settings::default() });
+    assert!(b.presence(0, CALL, false).is_empty(), "the lobby");
+    assert!(matches!(&b.presence(1000, CALL, true)[..], [Notice::Recording { title, .. }] if title == "Planning"));
+    assert_eq!(b.feed.asked(), ["begin"]);
+    b.track(1200, "sound");
+    b.track(1300, "camera-00");
+    b.say(1400, r#"{"kind":"tile","participant":"p1","name":"Ana","track":"camera-00"}"#);
+    b.piece(2200, "sound", 0, b"snd");
+    b.piece(2300, "camera-00", 0, b"cam");
+    b.say(3000, r#"{"kind":"captions","rows":[{"row":1,"speaker":"You","text":"Bom dia"}]}"#);
+    b.presence(60_000, CALL, false);
+    b.piece(78_000, "sound", 1, b"snd");
+    b.piece(78_000, "camera-00", 1, b"cam");
+    assert!(b.tick(79_000).is_empty());
+    assert!(matches!(&b.tick(80_000)[..], [Notice::Saving { .. }]));
+    assert_eq!(b.feed.asked(), ["end"]);
+    b.piece(80_100, "sound", 2, b"end");
+    assert!(b.say(80_200, r#"{"kind":"track_ended","track":"sound"}"#).is_empty());
+    assert!(matches!(&b.say(80_300, r#"{"kind":"track_ended","track":"camera-00"}"#)[..], [Notice::Saved { .. }]));
+
+    let id = b.only();
+    let opened = library::open(b.store.as_ref(), &id).unwrap();
+    assert_eq!(opened.recording.state, RecordingState::Finished);
+    assert_eq!(opened.recording.duration, 59_000, "until the user left, not until it was confirmed");
+    assert_eq!(opened.recording.tracks.iter().map(|t| (t.offset, t.bytes)).collect::<Vec<_>>(), [(200, 9), (300, 6)]);
+    assert_eq!(opened.recording.tiles[0].name, "Ana");
+    assert_eq!(opened.transcript.lines[0].speaker, "Davi");
+    assert_eq!(b.catalog.list().unwrap()[0].id, id);
+}
+
+#[test]
+fn a_piece_given_twice_is_written_once_and_a_lost_one_is_told() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    for (seq, bytes) in [(0, b"aa"), (0, b"aa"), (1, b"bb"), (3, b"dd"), (2, b"cc")] {
+        b.piece(1000, "sound", seq, bytes);
+    }
+    b.piece(1000, "camera-07", 0, b"never announced");
+    b.recorder.page_lost();
+    let recording = b.store.load(&b.only()).unwrap();
+    assert_eq!(recording.tracks[0].bytes, 6);
+    assert_eq!(recording.problems, ["sound lost pieces 2 to 2."]);
+}
+
+#[test]
+fn the_user_who_stops_is_obeyed_until_the_next_call() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    b.recorder.stop();
+    b.say(100, r#"{"kind":"track_ended","track":"sound"}"#);
+    assert!(b.recorder.current().is_none());
+    assert!(b.presence(2000, CALL, true).is_empty());
+    b.recorder.page_lost();
+    assert!(b.presence(5000, CALL, true).is_empty(), "a reload does not undo it");
+    assert!(matches!(&b.presence(9000, "bbb-bbbb-bbb", true)[..], [Notice::Recording { .. }]));
+}
+
+#[test]
+fn a_reload_gives_a_second_recording_of_the_same_call() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    b.piece(1000, "sound", 0, b"aa");
+    b.clock.set(T0 + 3000);
+    assert!(b.recorder.page_lost().iter().any(|n| matches!(n, Notice::Saved { .. })));
+    assert!(matches!(&b.presence(6000, CALL, true)[..], [Notice::Recording { .. }]));
+    assert_eq!(b.store.ids().unwrap().len(), 2);
+    assert_eq!(b.catalog.list().unwrap().len(), 1);
+}
+
+#[test]
+fn one_call_right_after_another_gives_two_recordings() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    b.piece(1000, "sound", 0, b"aa");
+    let notices = b.presence(30_000, "bbb-bbbb-bbb", true);
+    assert!(
+        matches!(&notices[..], [Notice::Saving { .. }, Notice::Saved { .. }, Notice::Recording { .. }]),
+        "{notices:?}"
+    );
+    assert_eq!(b.feed.asked(), ["begin", "end", "begin"]);
+    assert_eq!(b.catalog.list().unwrap()[0].duration, 30_000);
+}
+
+#[test]
+fn with_automatic_recording_off_only_the_button_records() {
+    let mut b = bench(Settings { record_automatically: false, ..Settings::default() });
+    assert_eq!(b.recorder.start(), [Notice::NoCall]);
+    assert!(b.presence(0, CALL, true).is_empty());
+    b.clock.set(T0 + 5000);
+    assert!(matches!(&b.recorder.start()[..], [Notice::Recording { since, .. }] if *since == T0 + 5000));
+    assert!(b.recorder.start().is_empty(), "one recording at a time");
+}
+
+#[test]
+fn a_silent_track_is_started_again() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(0, "camera-00");
+    b.piece(1000, "camera-00", 0, b"aa");
+    b.feed.asked();
+    b.tick(5999);
+    assert!(b.feed.asked().is_empty());
+    b.tick(6000);
+    b.tick(7000);
+    assert_eq!(b.feed.asked(), ["restart camera-00"], "once");
+}
+
+#[test]
+fn a_page_that_never_says_goodbye_does_not_keep_the_recording_open() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    b.piece(1000, "sound", 0, b"aa");
+    b.recorder.stop();
+    assert!(b.tick(8999).is_empty());
+    assert!(matches!(&b.tick(9000)[..], [Notice::Saved { .. }]));
+}
+
+#[test]
+fn a_full_disk_stops_the_recording_and_keeps_what_was_written() {
+    let mut b = bench_over(MemoryRecordingStore::with_room_for(3), Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    b.piece(1000, "sound", 0, b"aa");
+    let notices = b.piece(2000, "sound", 1, b"bb");
+    assert_eq!(notices[0], Notice::Failed { what: "the disk is full".into() });
+    assert!(matches!(notices.last(), Some(Notice::Saved { .. })));
+    assert!(b.presence(4000, CALL, true).is_empty(), "it does not try again by itself");
+    let recording = b.store.load(&b.only()).unwrap();
+    assert_eq!(recording.tracks[0].bytes, 2);
+    assert_eq!(recording.problems, ["Recording stopped: the disk is full."]);
+}
+
+#[test]
+fn the_agenda_names_the_call_before_the_page_does() {
+    let mut b = bench(Settings::default());
+    b.recorder.set_agenda(vec![ScheduledMeeting {
+        title: "Weekly".into(),
+        start: T0,
+        end: T0 + 1,
+        code: MeetingCode::parse(CALL),
+        people: vec![],
+    }]);
+    assert!(matches!(&b.presence(0, CALL, true)[..], [Notice::Recording { title, .. }] if title == "Weekly"));
+}
+
+#[test]
+fn the_accounts_name_is_learned_once_and_never_over_the_users() {
+    let mut b = bench(Settings::default());
+    let name = r#"{"kind":"account","name":"Ana Souza"}"#;
+    assert_eq!(b.say(0, name), [Notice::AccountName { name: "Ana Souza".into() }]);
+    assert!(b.say(1, r#"{"kind":"account","name":"Other"}"#).is_empty());
+}
+
+#[test]
+fn a_crash_leaves_a_recording_that_is_finished_later() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    let whole = b"\0\0\0\x0cmoovabcd\0\0\0\x0cmdatabcd";
+    b.piece(1000, "sound", 0, whole);
+    b.piece(2000, "sound", 1, b"\0\0\0\x30moof");
+    b.say(9000, r#"{"kind":"captions","rows":[{"row":1,"speaker":"Ana","text":"Oi"}]}"#);
+    let id = b.only();
+    assert_eq!(
+        recover::recover_interrupted(b.store.as_ref(), b.catalog.as_ref(), "Davi").unwrap(),
+        std::slice::from_ref(&id)
+    );
+    let opened = library::open(b.store.as_ref(), &id).unwrap();
+    assert_eq!(opened.recording.tracks[0].bytes, whole.len() as u64);
+    assert_eq!(opened.recording.duration, 9000);
+    assert_eq!(opened.transcript.lines[0].text, "Oi");
+    assert!(recover::recover_interrupted(b.store.as_ref(), b.catalog.as_ref(), "Davi").unwrap().is_empty());
+    b.catalog.clear().unwrap();
+    recover::rebuild_catalog(b.store.as_ref(), b.catalog.as_ref()).unwrap();
+    assert_eq!(b.catalog.search("oi").unwrap().len(), 1);
+}

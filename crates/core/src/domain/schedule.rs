@@ -17,7 +17,11 @@ pub struct ScheduledMeeting {
 
 /// The meeting a call belongs to. The link decides; of several with the same link, the nearest in time,
 /// because a series reuses its link.
-pub fn meeting_for<'a>(meetings: &'a [ScheduledMeeting], code: &MeetingCode, at: EpochMs) -> Option<&'a ScheduledMeeting> {
+pub fn meeting_for<'a>(
+    meetings: &'a [ScheduledMeeting],
+    code: &MeetingCode,
+    at: EpochMs,
+) -> Option<&'a ScheduledMeeting> {
     meetings.iter().filter(|m| m.code.as_ref() == Some(code)).min_by_key(|m| {
         if (m.start..m.end).contains(&at) {
             0
@@ -37,7 +41,11 @@ mod tests {
 
     #[test]
     fn of_two_meetings_at_once_the_link_decides() {
-        let day = [meeting("Daily", 0, 100, "aaa-aaaa-aaa"), meeting("Weekly", 0, 100, "bbb-bbbb-bbb"), meeting("Focus", 0, 100, "")];
+        let day = [
+            meeting("Daily", 0, 100, "aaa-aaaa-aaa"),
+            meeting("Weekly", 0, 100, "bbb-bbbb-bbb"),
+            meeting("Focus", 0, 100, ""),
+        ];
         let code = MeetingCode::parse("bbb-bbbb-bbb").unwrap();
         assert_eq!(meeting_for(&day, &code, 50).unwrap().title, "Weekly");
         assert_eq!(meeting_for(&day, &MeetingCode::parse("ccc-cccc-ccc").unwrap(), 50), None);

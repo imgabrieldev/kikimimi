@@ -205,13 +205,13 @@ impl Stretch {
         let suffix = shared_suffix(old, &new).min(room);
         let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
         let mut latest = EpochMs::MIN;
-        for i in 0..new.len() {
+        for (i, word) in new.iter_mut().enumerate() {
             let twin = if i < new_end { Some(i).filter(|&i| i < old_end) } else { Some(i - new_end + old_end) };
             if let Some(twin) = twin {
-                new[i].at = old[twin].at;
+                word.at = old[twin].at;
             }
-            latest = latest.max(new[i].at);
-            new[i].at = latest;
+            latest = latest.max(word.at);
+            word.at = latest;
         }
         self.words = new;
         Ok(())
@@ -271,7 +271,11 @@ mod tests {
                 t: START + t,
                 rows: rows
                     .iter()
-                    .map(|(row, speaker, text)| CaptionRow { row: *row, speaker: speaker.to_string(), text: text.to_string() })
+                    .map(|(row, speaker, text)| CaptionRow {
+                        row: *row,
+                        speaker: speaker.to_string(),
+                        text: text.to_string(),
+                    })
                     .collect(),
                 gone: gone.to_vec(),
             })
@@ -310,7 +314,14 @@ mod tests {
                 (0, &[(1, "Ana", "Eu acho que a gente")], &[]),
                 (400, &[(2, "Bia", "Sim")], &[]),
                 (900, &[(1, "Ana", "Eu acho que a gente devia adiar o deploy.")], &[]),
-                (1300, &[(1, "Ana", "Eu acho que a gente devia adiar o deploy. Até segunda."), (2, "Bia", "Sim, concordo.")], &[]),
+                (
+                    1300,
+                    &[
+                        (1, "Ana", "Eu acho que a gente devia adiar o deploy. Até segunda."),
+                        (2, "Bia", "Sim, concordo.")
+                    ],
+                    &[]
+                ),
             ]),
             ["Ana: Eu acho que a gente devia adiar o deploy.", "Bia: Sim, concordo.", "Ana: Até segunda."]
         );
@@ -333,7 +344,11 @@ mod tests {
                 (2000, &[(1, "Ana", "Bom dia. Vamos começar? Eu")], &[]),
                 (2600, &[(1, "Ana", "Bom dia. Vamos começar? Eu falo com o Dr. Silva.")], &[]),
             ]),
-            [(100, "Ana: Bom dia.".into()), (900, "Ana: Vamos começar?".into()), (2000, "Ana: Eu falo com o Dr. Silva.".into())]
+            [
+                (100, "Ana: Bom dia.".into()),
+                (900, "Ana: Vamos começar?".into()),
+                (2000, "Ana: Eu falo com o Dr. Silva.".into())
+            ]
         );
     }
 
@@ -346,17 +361,31 @@ mod tests {
         ]);
         assert_eq!(
             lines,
-            [(0, "Ana: O deploy do Caio foi ontem.".into()), (5000, "Ana: Subiu bem.".into()), (9000, "Ana: Tudo certo.".into())]
+            [
+                (0, "Ana: O deploy do Caio foi ontem.".into()),
+                (5000, "Ana: Subiu bem.".into()),
+                (9000, "Ana: Tudo certo.".into())
+            ]
         );
     }
 
     #[test]
     fn a_pause_starts_a_new_line_when_there_is_no_punctuation() {
         assert_eq!(
-            told(&[(0, &[(1, "Ana", "então é isso")], &[]), (PAUSE_MS, &[(1, "Ana", "então é isso valeu gente")], &[])]),
+            told(&[
+                (0, &[(1, "Ana", "então é isso")], &[]),
+                (PAUSE_MS, &[(1, "Ana", "então é isso valeu gente")], &[])
+            ]),
             [(0, "Ana: então é isso".into()), (PAUSE_MS, "Ana: valeu gente".into())]
         );
-        assert_eq!(said(&[(0, &[(1, "Ana", "então é isso")], &[]), (PAUSE_MS - 1, &[(1, "Ana", "então é isso valeu gente")], &[])]).len(), 1);
+        assert_eq!(
+            said(&[
+                (0, &[(1, "Ana", "então é isso")], &[]),
+                (PAUSE_MS - 1, &[(1, "Ana", "então é isso valeu gente")], &[])
+            ])
+            .len(),
+            1
+        );
     }
 
     #[test]

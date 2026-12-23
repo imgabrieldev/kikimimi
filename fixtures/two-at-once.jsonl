@@ -1,0 +1,6 @@
+{"kind":"track_started","t":1798036200000,"track":"sound","media":"sound","mime":"audio/mp4"}
+{"kind":"captions","t":1798036201000,"rows":[{"row":1,"speaker":"Ana","text":"so the budget"}]}
+{"kind":"captions","t":1798036202000,"rows":[{"row":1,"speaker":"Ana","text":"So the budget for March"},{"row":2,"speaker":"Bia","text":"wait"}]}
+{"kind":"captions","t":1798036203000,"rows":[{"row":1,"speaker":"Ana","text":"So the budget for March is closed."},{"row":2,"speaker":"Bia","text":"Wait, which one?"}]}
+{"kind":"captions","t":1798036206000,"rows":[{"row":3,"speaker":"You","text":"The second one."}],"gone":[1]}
+{"kind":"captions","t":1798036208000,"rows":[],"gone":[2,3]}

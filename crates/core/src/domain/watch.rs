@@ -30,8 +30,12 @@ impl TrackWatch {
 
     /// The tracks that went silent. Each is named once: its recorder comes back under another name.
     pub fn silent(&mut self, now: EpochMs) -> Vec<String> {
-        let silent: Vec<String> =
-            self.last_piece.iter().filter(|(_, &last)| now - last >= SILENCE_MS).map(|(track, _)| track.clone()).collect();
+        let silent: Vec<String> = self
+            .last_piece
+            .iter()
+            .filter(|(_, &last)| now - last >= SILENCE_MS)
+            .map(|(track, _)| track.clone())
+            .collect();
         for track in &silent {
             self.last_piece.remove(track);
         }

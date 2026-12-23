@@ -113,6 +113,9 @@ pub struct Recording {
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub tiles: Vec<TileName>,
+    /// The files were rewritten so that a player can jump in them at once.
+    #[serde(default)]
+    pub seekable: bool,
     /// What went wrong while it was recorded, in the order it did.
     #[serde(default)]
     pub problems: Vec<String>,
@@ -129,6 +132,7 @@ impl Recording {
             state: RecordingState::Open,
             tracks: Vec::new(),
             tiles: Vec::new(),
+            seekable: false,
             problems: Vec::new(),
         }
     }
@@ -176,7 +180,14 @@ mod tests {
 
     #[test]
     fn a_name_that_would_leave_the_folder_is_not_a_recording() {
-        for bad in ["", "..", "../20261223T143000Z-abc-defg-hij", "20261223T143000Z-abc-defg-hij/..", "20261223T143000Z", "2026122éT14300Z-abc-defg-hij"] {
+        for bad in [
+            "",
+            "..",
+            "../20261223T143000Z-abc-defg-hij",
+            "20261223T143000Z-abc-defg-hij/..",
+            "20261223T143000Z",
+            "2026122éT14300Z-abc-defg-hij",
+        ] {
             assert_eq!(RecordingId::parse(bad), None, "{bad}");
         }
     }
@@ -194,7 +205,16 @@ mod tests {
 
     #[test]
     fn a_recorder_started_again_is_the_same_tile_in_another_file() {
-        let track = Track { name: "camera-01.2".into(), media: TrackMedia::Camera, mime: "video/mp4;codecs=avc1".into(), offset: 0, width: 0, height: 0, bytes: 0, end: 0 };
+        let track = Track {
+            name: "camera-01.2".into(),
+            media: TrackMedia::Camera,
+            mime: "video/mp4;codecs=avc1".into(),
+            offset: 0,
+            width: 0,
+            height: 0,
+            bytes: 0,
+            end: 0,
+        };
         assert_eq!((track.tile(), track.file_name().as_str()), ("camera-01", "camera-01.2.mp4"));
     }
 }

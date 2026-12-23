@@ -19,7 +19,10 @@ pub enum FeedEvent {
     },
     Captions(CaptionChange),
     /// Captions were turned on, or could not be.
-    CaptionsState { t: EpochMs, on: bool },
+    CaptionsState {
+        t: EpochMs,
+        on: bool,
+    },
     /// A participant's tile, and the recorded track its picture plays, when they could be joined.
     Tile {
         t: EpochMs,
@@ -29,7 +32,10 @@ pub enum FeedEvent {
         track: Option<String>,
     },
     /// Meet's microphone button.
-    Microphone { t: EpochMs, muted: bool },
+    Microphone {
+        t: EpochMs,
+        muted: bool,
+    },
     TrackStarted {
         t: EpochMs,
         track: String,
@@ -40,9 +46,20 @@ pub enum FeedEvent {
         #[serde(default)]
         height: u32,
     },
-    TrackEnded { t: EpochMs, track: String },
+    TrackEnded {
+        t: EpochMs,
+        track: String,
+    },
+    /// The name on the Google account, when the page shows it.
+    Account {
+        t: EpochMs,
+        name: String,
+    },
     /// Something the page could not do. Written down in the recording, and shown with it.
-    Problem { t: EpochMs, what: String },
+    Problem {
+        t: EpochMs,
+        what: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +69,22 @@ pub enum TrackMedia {
     Sound,
     Camera,
     OwnCamera,
+}
+
+impl FeedEvent {
+    pub fn t(&self) -> EpochMs {
+        match self {
+            Self::Captions(change) => change.t,
+            Self::Presence { t, .. }
+            | Self::CaptionsState { t, .. }
+            | Self::Tile { t, .. }
+            | Self::Microphone { t, .. }
+            | Self::TrackStarted { t, .. }
+            | Self::TrackEnded { t, .. }
+            | Self::Account { t, .. }
+            | Self::Problem { t, .. } => *t,
+        }
+    }
 }
 
 /// A track's name becomes a file name, so it is only ever `sound`, `camera-00` or, after its recorder

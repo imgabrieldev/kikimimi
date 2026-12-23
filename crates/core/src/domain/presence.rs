@@ -18,9 +18,14 @@ pub struct Reading {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallSignal {
-    Started { code: MeetingCode, at: EpochMs },
+    Started {
+        code: MeetingCode,
+        at: EpochMs,
+    },
     /// `at` is when the user left, not when it was confirmed.
-    Ended { at: EpochMs },
+    Ended {
+        at: EpochMs,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -32,6 +37,11 @@ pub struct CallPresence {
 impl CallPresence {
     pub fn current(&self) -> Option<&MeetingCode> {
         self.current.as_ref()
+    }
+
+    /// The call the page is in now. While a departure is not confirmed there is a current call and none here.
+    pub fn here(&self) -> Option<&MeetingCode> {
+        self.current().filter(|_| self.left_at.is_none())
     }
 
     pub fn observe(&mut self, reading: &Reading) -> Vec<CallSignal> {
