@@ -87,7 +87,8 @@ h1{font-size:25px;font-weight:700;letter-spacing:-.022em;line-height:1.15}
 .rc{display:grid;grid-template-columns:112px minmax(0,1fr) auto;gap:0 16px;align-items:center;width:100%;padding:12px 0;border-top:1px solid var(--line)}
 .rc .th{width:112px;aspect-ratio:16/9;border-radius:8px;display:block;background:var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23858a9c' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M3.5 8v4M6.75 5.5v9M10 7v6M13.25 4v12M16.5 8v4'/%3E%3C/svg%3E") center/26px no-repeat}
 .rc .l1{display:flex;align-items:baseline;gap:10px;min-width:0}.rc .l1 b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.rc .l1 span{color:var(--tx3);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rc .l1 span{flex-shrink:99;color:var(--tx3);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rc .l1 .tag{flex:none}
 .rc:hover .l1 b{color:var(--ac-tx)}
 .rc p{color:var(--tx2);font-size:13.5px;margin:3px 0 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em}.rc p.none{color:var(--tx3)}
 .rc .dur{color:var(--tx2);font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
@@ -145,6 +146,9 @@ h1{font-size:25px;font-weight:700;letter-spacing:-.022em;line-height:1.15}
 .ln.cur,.ln.cur:hover{background:var(--sel)}.ln.cur time{color:var(--ac-tx);font-weight:600}.ln.cur p{color:var(--tx)}
 
 /* a narrow window: the sidebar becomes a bar of tabs, the columns fold into one */
+/* The default window: the call's header has to fit beside its buttons. */
+@media (max-width:1340px){.acts .gbtn:not(.danger):not(#copy){padding:0;width:36px;justify-content:center}.acts .gbtn:not(.danger):not(#copy) span{display:none}}
+.who h2{white-space:nowrap}.who h2 span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 html.nw body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
 html.nw .shell{flex-direction:row;align-items:center;height:calc(44px + var(--tb));padding:var(--tb) 10px 0;box-shadow:inset 0 -1px 0 var(--line)}
 html.nw .shell nav{display:flex}html.nw .shell nav button{height:32px;padding:0 11px;gap:8px}html.nw .shell nav kbd{display:none}
@@ -156,7 +160,7 @@ html.nw h1{font-size:22px}html.nw .rh h1{font-size:21px}html.nw .search{width:23
 html.nw .grid{grid-template-columns:minmax(0,1fr);gap:16px;margin-top:18px}html.nw .col{display:contents}html.nw .wkc{order:3}
 html.nw .days{gap:16px;margin-top:18px}
 html.nw .m.nx{grid-template-columns:52px minmax(0,1fr) auto}html.nw .m.nx .avs{display:none}
-html.nw .acts .gbtn{padding:0;width:34px;justify-content:center}html.nw .acts .gbtn span,html.nw .drive span{display:none}
+html.nw .acts .gbtn:not(.danger){padding:0;width:34px;justify-content:center}html.nw .acts .gbtn:not(.danger) span,html.nw .drive span{display:none}
 html.nw .rgrid{grid-template-columns:minmax(0,1fr);gap:14px;margin-top:14px}
 html.nw .who{display:none}html.nw .whoc{display:block}
 html.nw .trw{min-height:0}html.nw .tr{position:static;display:block;padding-bottom:6px}

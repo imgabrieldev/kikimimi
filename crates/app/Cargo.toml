@@ -3,3 +3,13 @@ name = "kikimimi"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+recorder-core = { path = "../core" }
+base64 = "0.22"
+serde_json = "1"
+# `unstable` is what lets one window hold two web views. `custom-protocol` puts the screens inside the program.
+tauri = { version = "2.13", features = ["custom-protocol", "protocol-asset", "unstable"] }

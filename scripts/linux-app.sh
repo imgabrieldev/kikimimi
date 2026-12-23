@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Opens the app on a virtual screen, on Linux, over a folder of recordings, and takes pictures of the tabs.
+# It shows that the window, the two web views and the commands work together. The app itself is for macOS.
+#   scripts/linux-app.sh <folder of recordings> <folder for the pictures>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+calls=$1 shots=$2
+(cd page && npm ci --silent --no-audit --no-fund && npm run -s build)
+cargo build -q -p kikimimi
+data=$(mktemp -d)
+trap 'kill $app $screen 2>/dev/null || true; rm -rf "$data"' EXIT
+mkdir -p "$data/dev.imgabriel.meeting-recorder/recordings" "$shots"
+cp -r "$calls"/*/ "$data/dev.imgabriel.meeting-recorder/recordings/"
+Xvfb :77 -screen 0 1280x860x24 >/dev/null 2>&1 & screen=$!
+sleep 1
+export DISPLAY=:77 GDK_BACKEND=x11 XDG_DATA_HOME=$data WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
+target/debug/kikimimi & app=$!
+sleep 15
+shot() { import -window root "$shots/$1.png"; }
+shot start
+# Without a window manager the keys go nowhere, so the tabs are clicked.
+click() { xdotool mousemove "$1" "$2" click 1; sleep "${3:-3}"; }
+click 100 100 8; shot call
+click 100 140; shot library
+click 500 200 4; shot recording
+click 100 180; shot agenda
+click 100 220; shot settings
+kill -0 $app && echo "still running"
+find "$data" -maxdepth 2 | sed "s|$data||"

@@ -157,7 +157,7 @@ const repaint = (item) => { for (const b of rows.get(item.id) || []) paintRow(it
 function look(item) {
   return new Promise((done) => {
     const probe = el('video');
-    probe.preload = 'auto'; probe.muted = true; probe.playsInline = true; probe.crossOrigin = 'anonymous';
+    probe.preload = 'auto'; probe.muted = true; probe.playsInline = true;
     const fin = (canvas) => { clearTimeout(timer); probe.removeAttribute('src'); probe.load(); thumbs.set(item.id, canvas); done(); };
     const timer = setTimeout(() => fin(null), 15000);
     probe.onerror = () => fin(null);
@@ -339,7 +339,7 @@ function drawRec() {
     n.append(av(p.name), p.name); segs(trk, t.seg, p.name);
     r.append(n, el('span', 'p', p.pct + '%'), trk); box.appendChild(r);
   }
-  const step = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((x) => t.D / x <= 6) || 7200;
+  const step = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((x) => t.D / x <= 5) || 7200;
   for (let x = 0; x < t.D; x += step) { const sp = el('span', '', clock(x)); sp.style.left = (x / t.D * 100).toFixed(2) + '%'; rl.appendChild(sp); }
   const { problems } = state.opened.recording;
   $('notes').hidden = problems.length === 0;

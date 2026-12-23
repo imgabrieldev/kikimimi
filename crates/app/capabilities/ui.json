@@ -1,0 +1,6 @@
+{
+  "identifier": "ui",
+  "description": "The app's own screens. They may also move and zoom the window, from the strip under the title bar.",
+  "webviews": ["ui"],
+  "permissions": ["allow-ui", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+}
