@@ -41,13 +41,13 @@ it("writes each text in English where it is said", () => {
 
 const now = Date.now(), HOUR = 3_600_000;
 const channel = { id: "discord-1", service: "discord", name: "daily", team: "", private: false, limit: 20 * 1024 * 1024 };
-const id = "20261223T143000Z-abc-defg-hij";
+const id = "20261223T143000Z-abc-defg-hij", huddle = "20241120T101500Z-slack-huddle";
 const account = (id, is) => ({ id, service: "google", name: "Bia Souza", address: `bia${id}@example.com`, is, read_at: now });
 const answers = {
   accounts: { accounts: ["connected", "reading", "signing_in", "signed_out", "silent", "leaving"].map((is, i) => account(i + 1, is)), signing_in: 3, waits_for: 3, call: null },
   state: { now: null, in_call: false, goes_to: null },
   window: { wide: true, pad: 0, seq: 1, tab: "home" },
-  settings: { own_name: "Bia", record_automatically: true, backup_folder: "", caption_language: "en-US", look: "system", language: null },
+  settings: { own_name: "Bia", record_automatically: true, huddles: true, backup_folder: "", caption_language: "en-US", look: "system", language: null },
   agenda: { state: "read", from: "meet", at: now, can_connect: true, meetings: [
     { title: "Weekly", start: now - HOUR / 60, end: now + HOUR / 60, code: "abc-defg-hij", people: ["Ana Lima", "Caio Reis"], ways: [{ account: 1, card: null }, { account: 4, card: null }] },
     { title: "", start: now + HOUR / 30, end: now + HOUR / 20, code: null, people: [], ways: [{ account: 1, card: null }] },
@@ -55,14 +55,16 @@ const answers = {
   recordings: [
     { id, title: "", code: "abc-defg-hij", started_at: now, duration: 1_560_000, people: ["Ana Lima"], first_words: "", bytes: 1_250_000_000, cover: null, video: { is: "making", share: 42 } },
     { id: "20261221T101500Z-abc-defg-hij", title: "Monthly", code: "abc-defg-hij", started_at: new Date(2024, 11, 21, 10, 15).getTime(), duration: 45_000, people: ["Ana Lima", "Bia", "Caio Reis", "Davi"], first_words: "Hello.", bytes: 30, cover: null, video: { is: "none" } },
+    { id: huddle, title: "", code: "slack-huddle", started_at: new Date(2024, 10, 20, 10, 15).getTime(), duration: 600_000, people: ["Bia", "Others"], first_words: "", bytes: 30, cover: null, video: { is: "none" } },
   ],
   recording: (asked) => ({
-    recording: { id, title: "", duration: 1_560_000, tracks: [], tiles: [], problems: ["camera-00 stopped giving pieces. Its recorder was started again."] },
+    recording: { id, title: "", duration: 1_560_000, tracks: [], tiles: [], problems: asked.id === huddle ? ["hex heard nothing of the others for a while."] : ["camera-00 stopped giving pieces. Its recorder was started again."] },
     transcript: { lines: asked.id === id ? [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }, { speaker: "x", is_self: true, start: 3000, end: 4000, text: "Hi." }] : [] },
     files: [], deliveries: [],
   }),
   sending: { can_make: false, channels: [channel], meetings: [{ code: "abc-defg-hij", title: "Weekly", rhythm: { every: "day" }, minute: 690, days: 4, last: now, channel: channel.id, transcript: true, last_sent: null }] },
   drives: ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
+  huddles: { there: true, open: true, records: true, ends: false, stuck: 1, failed: 2, why: { kind: "disk_full" } },
 };
 
 it("is all in English when it is opened in English", async () => {
@@ -81,6 +83,7 @@ it("is all in English when it is opened in English", async () => {
   assert.match(text("today"), /^\w+day, \w+ \d+$/);
   assert.equal($("recent").querySelectorAll(".l1 b")[1].textContent, "Monthly");
   assert.equal($("recent").querySelectorAll(".l1 span")[1].textContent, "December 21, 2024, 10:15 · Ana, Bia, Caio and 1 more");
+  assert.equal($("recent").querySelectorAll(".l1")[2].textContent, "November 20, 2024, 10:15NewSlack huddle · Bia and Others");
   assert.match($("recent").querySelector(".l1 b").textContent, /^Today, \d\d:\d\d$/);
   for (const tab of ["call", "agenda", "settings", "library"]) {
     document.querySelector(`[role=tab][data-tab=${tab}]`).click();
@@ -93,7 +96,10 @@ it("is all in English when it is opened in English", async () => {
     "bia5@example.com did not answer, and its meetings may be missing here. Try again",
   ]);
   assert.match(text("accounts"), /meetings read today at \d\d:\d\d.*looking for meetings….*Waiting for you to sign in….*Show the window.*Signed out.*It did not answer.*Signing out…/);
-  assert.equal(text("lib-sum"), "2 recordings, 27 min in all");
+  assert.equal(document.querySelector("#side .slack").textContent, "SlackHuddles are recorded, but hex does not stop by itself");
+  assert.match(text("huddles-stuck"), /^hex did not finish 1 huddle, or wrote it in a way that Kikimimi cannot read\. What it did not finish comes in after a day, as it is, if it has any sound and hex is open\. /);
+  assert.equal(text("huddles-why"), "2 huddles could not be brought in. The disk is full.");
+  assert.equal(text("lib-sum"), "3 recordings, 37 min in all");
   document.querySelector("#days .rc").click();
   await settled();
   assert.equal(text("rec-size"), "On this computer, 1.3 GB");
@@ -101,6 +107,15 @@ it("is all in English when it is opened in English", async () => {
   assert.deepEqual([...document.querySelectorAll("#lines b")].map((b) => b.textContent), ["Ana Lima", "You"]);
   $("speed").click();
   assert.equal(text("speed"), "1.25×");
+
+  $("back").click();
+  document.querySelectorAll("#days .rc")[2].click();
+  await settled();
+  assert.deepEqual([text("rec-title"), text("no-lines")], ["Slack huddle", "This huddle has no transcript: hex wrote down nothing of what was said."]);
+  assert.equal(text("notes-list"), "Nothing was heard of the others for a while. If they did speak, allow hex to record the Mac’s sound in System Settings.");
+  $("back").click();
+  document.querySelector("#days .rc").click();
+  await settled();
 
   const delivery = (state, progress) => ({ channel: channel.id, name: "daily", transcript: true, asked_at: 0, state, progress: { limit: 0, parts: 3, posted: 0, until: 0, ...progress }, tries: 0, doing: null });
   window.__shell.on({ kind: "deliveries", id, deliveries: [delivery({ is: "sent", at: now }, { posted: 3 }), delivery({ is: "failed", why: { kind: "gone" } }, { posted: 1 })] });

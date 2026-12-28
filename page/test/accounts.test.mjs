@@ -18,12 +18,13 @@ const book = (accounts, more) => ({ accounts, signing_in: null, waits_for: null,
 const answers = {
   state: { now: null, in_call: false, goes_to: null },
   window: { wide: true, pad: 0, seq: 1, tab: "home" },
-  settings: { own_name: "", record_automatically: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null },
+  settings: { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null },
   "save-settings": (settings) => { answers.settings = settings; },
   recordings: [],
   recording: { recording: { duration: 25 * MINUTE, problems: [], tracks: [], tiles: [] }, transcript: { lines: [] }, files: [], deliveries: [] },
   sending: { can_make: true, channels: [], meetings: [] },
   drives: [],
+  huddles: { there: true, open: true, records: true, ends: true, stuck: 0, failed: 0, why: null },
   accounts: book([HOME]),
   agenda: read(daily),
 };
@@ -86,6 +87,7 @@ it("joins what a calendar knows with the account that has it too, or lets the ap
   };
   assert.deepEqual(await joins({ ...read({ ...daily, ways: [{ account: 2, card: null }] }), from: "calendar" }), [["open", { link: "abc-defg-hij", account: 2 }]]);
   assert.deepEqual(await joins({ ...read({ ...daily, ways: [] }), from: "calendar" }), [["open", { link: "abc-defg-hij", account: undefined }]]);
+  assert.deepEqual(await joins({ ...read({ ...daily, ways: [{ account: 3, card: null }] }), from: "calendar" }), [["open", { link: "abc-defg-hij", account: undefined }]], "nor with one that is gone");
   // It is of one of the accounts, and has nothing of the others.
   await shown(book([HOME, { ...WORK, is: "signed_out" }]));
   assert.match(text("#home .day"), /bia@example\.org está desconectada, e as reuniões dela podem faltar aqui/);
@@ -341,7 +343,7 @@ it("says with which account a link opens, and lets the user pick another", async
 it("lists the accounts beside the screens, and goes to where they are changed", async () => {
   const row = (e) => [...e.querySelectorAll("b, small")].map(words);
   await shown(book([HOME, { ...WORK, is: "signed_out" }, { ...HOME, id: 3, name: "", address: "", is: "reading" }]));
-  assert.deepEqual([...document.querySelectorAll("#side .ac")].map(row), [["Bia Souza", "bia@example.com"], ["Bia Souza", "Desconectada"], ["Conta do Google", "Google"]]);
+  assert.deepEqual([...document.querySelectorAll("#side .ac")].map(row), [["Bia Souza", "bia@example.com"], ["Bia Souza", "Desconectada"], ["Conta do Google", "Google"], ["Slack", "Huddles são gravados"]]);
   $("#side .ac").click();
   assert.equal(document.body.dataset.tab, "settings");
 });
@@ -349,7 +351,7 @@ it("lists the accounts beside the screens, and goes to where they are changed", 
 it("says how each account is, and what can be done", async () => {
   const says = async (is, more) => {
     await shown(book([{ ...HOME, is, ...more }]));
-    return [text("#accounts .acc small"), ...buttons("#accounts")];
+    return [text("#accounts .acc small"), ...buttons("#accounts .acc:first-child")];
   };
   const helps = async (is, more) => {
     await says(is, more);
@@ -377,7 +379,7 @@ it("says how each account is, and what can be done", async () => {
 it("asks twice before an account is removed, and says why it was not", async () => {
   answers["remove-account"] = () => { throw "the call has to end first"; };
   await shown(book([HOME, WORK]));
-  const gone = () => inSight("#accounts .acc button").at(-1);
+  const gone = () => inSight("#accounts .acc .line button").at(-1);
   gone().click();
   assert.equal(words(gone()), "Remover mesmo?");
   await shown(book([{ ...HOME, is: "reading" }, WORK]));
@@ -403,18 +405,13 @@ it("says that it waits for a new account, and how it is not to be had", async ()
   assert.deepEqual([text("#lamp-b"), text("#lamp-s")], ["A janela para entrar não abriu", "Tente de novo."]);
 });
 
-it("has the workspaces that recordings are sent to beside the accounts", async () => {
+it("has the workspaces that recordings are sent to beside the accounts, apart from Slack itself", async () => {
   const channel = (id, name) => ({ id, service: "slack", name, team: "Time", private: false, limit: 1e9 });
   answers.sending = { can_make: true, channels: [channel("a", "#geral"), channel("b", "#daily"), { ...channel("c", "avisos"), service: "discord" }], meetings: [] };
-  answers["open-channels"] = { channels: answers.sending.channels };
   $("[role=tab][data-tab=settings]").click();
   await settled();
-  const rows = [...document.querySelectorAll("#accounts .acc")];
-  assert.equal(rows.length, 2);
-  assert.equal(words(rows[1].querySelector("small")), "Slack · #geral, #daily · para enviar gravações");
-  $("#connect-slack").click();
-  await settled();
-  assert.equal($("#pick").hidden, false, "and one more is added here too");
+  const rows = [...document.querySelectorAll("#accounts .acc")].map((row) => ["b", "small"].map((part) => words(row.querySelector(part))));
+  assert.deepEqual(rows.slice(1), [["Slack", "Huddles são gravados"], ["Time", "Slack · #geral, #daily · para enviar gravações"]]);
 });
 
 it("keeps what the user has under the pointer and the keyboard when an account was read again", async () => {
@@ -424,7 +421,7 @@ it("keeps what the user has under the pointer and the keyboard when an account w
   await shown(book(accounts), read(both, later));
   const all = () => [".day .btn", ".day select", ".day .foot button", "#side .ac", "#accounts button", "#call-as"].flatMap((selector) => [...document.querySelectorAll(selector)]);
   const before = all();
-  assert.equal(before.length, 3 + 5 + 2 + 2 + 5 + 1);
+  assert.equal(before.length, 3 + 5 + 2 + 3 + 6 + 1);
   let moved = 0;
   const look = new window.MutationObserver((changes) => { moved += changes.filter(({ addedNodes }) => [...addedNodes].some((e) => e.querySelector?.("button, select") || e.matches?.("button, select"))).length; });
   look.observe(document.body, { subtree: true, childList: true });
@@ -488,5 +485,5 @@ it("does not take an older answer for the newest", async () => {
   assert.equal(waiting.length, 2, "and one more, for what changed while it was answered");
   waiting[1](book([HOME, WORK]));
   await settled();
-  assert.equal(document.querySelectorAll("#side .ac").length, 2);
+  assert.equal(document.querySelectorAll("#side .ac").length, 2 + 1);
 });

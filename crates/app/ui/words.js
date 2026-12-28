@@ -30,6 +30,7 @@ export const ICON = {
   trash: I('<path d="M4 6h12M8 6V4.25h4V6M5.5 6l.75 10.25h7.5L14.5 6M8.5 9v4.5M11.5 9v4.5"/>'),
   screen: I('<rect x="2.75" y="4" width="14.5" height="10" rx="1.8"/><path d="M7 17h6M10 14v3"/>'),
   plus: I('<path d="M10 4.5v11M4.5 10h11"/>'),
+  huddle: I('<path d="M3.75 12.5V10a6.25 6.25 0 0 1 12.5 0v2.5"/><rect x="2.75" y="11" width="3.75" height="5.5" rx="1.5"/><rect x="13.5" y="11" width="3.75" height="5.5" rx="1.5"/>'),
 };
 
 export const two = (n) => String(n).padStart(2, '0');
@@ -67,6 +68,7 @@ const SAID = [
   [/disk is full/, WAYS.disk_full],
   [/still being recorded/, t('It is still being recorded.')],
   [/has to end first/, t('Leave the call first, or wait until its recording is saved.')],
+  [/^hex wrote its text/, t('hex wrote its text in a way that Kikimimi cannot read.')],
   [/is not there/, t('It is not in the app’s folder any more.')],
   [/not permitted|permission denied/i, t('macOS did not allow it. Allow Kikimimi in System Settings, Privacy & Security, Files and Folders.')],
 ];

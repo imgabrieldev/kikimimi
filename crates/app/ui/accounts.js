@@ -1,6 +1,7 @@
 // The accounts whose meetings the app reads by itself: in the sidebar, in Settings, and on the screen that the call's tab
 // has while no call is in it.
 import { ask } from './bridge.js';
+import { huddleFace, huddles, huddlesAre, isSetUp } from './huddles.js';
 import { t } from './language.js';
 import { each, inTurn, options, put, redraw, toSettings, toTab, twice, write } from './parts.js';
 import { sending } from './sending.js';
@@ -84,8 +85,8 @@ function whose(row, who) {
   const name = el('b'), is = el('small');
   let face = el('span');
   who.append(name, is); row.append(face, who);
-  return (title, called, says, bad) => {
-    face = redraw(face, av(title));
+  return (looks, called, says, bad) => {
+    face = redraw(face, looks);
     write(name, called); write(is, says); is.classList.toggle('bad', bad);
   };
 }
@@ -97,7 +98,7 @@ function side() {
   return { row, show: (account) => {
     const title = titleOf(account);
     row.title = title;
-    tell(title, account.name || title, IS[account.is] ?? (account.address || SERVICE[account.service]), isAbsent(account));
+    tell(av(title), account.name || title, IS[account.is] ?? (account.address || SERVICE[account.service]), isAbsent(account));
   } };
 }
 /** In Settings. */
@@ -109,7 +110,7 @@ function inSettings({ id }) {
     const { is, address, name, read_at, reading } = account, title = titleOf(account);
     const read = read_at ? t('meetings read {when}', { when: moment(read_at) }) : is === 'waiting' ? t('its meetings are read after the call') : '';
     const says = is === 'reading' || (is === 'silent' && reading) ? t('looking for meetings…') : isAbsent(account) ? [IS[is], read].filter(Boolean).join(' · ') : IS[is] ?? read;
-    tell(title, name || title, [name ? address : '', says].filter(Boolean).join(' · '), isAbsent(account));
+    tell(av(title), name || title, [name ? address : '', says].filter(Boolean).join(' · '), isAbsent(account));
     help.show(account); gone.hidden = is === 'leaving';
   } };
 }
@@ -121,8 +122,18 @@ function workspaces() {
     const row = el('div', 'acc'), tell = whose(row, el('div')), see = el('button', 'gbtn', t('See the channels'));
     see.addEventListener('click', () => toSettings('channels-card'));
     row.append(see);
-    return { row, show: ([team, channels]) => tell(team || 'Slack', team || 'Slack', ['Slack', channels.join(', '), t('for sending recordings')].join(' · '), false) };
+    return { row, show: ([team, channels]) => tell(av(team || 'Slack'), team || 'Slack', ['Slack', channels.join(', '), t('for sending recordings')].join(' · '), false) };
   });
+}
+// Slack stands with them and is none of them: another app records its huddles. Its rows go to where that is set up. Who
+// wants no huddles here has it in Settings alone.
+const slackBeside = el('button', 'ac slack'), slackKept = el('div', 'acc slack'), setUp = el('button', 'gbtn');
+const slackRows = [whose(slackBeside, el('span')), whose(slackKept, el('div'))];
+slackKept.append(setUp);
+for (const b of [slackBeside, setUp]) b.addEventListener('click', () => toSettings('huddles-card'));
+function drawSlack() {
+  for (const tell of slackRows) tell(huddleFace(), 'Slack', ...huddlesAre());
+  write(setUp, isSetUp() ? t('See how it is') : t('Set up'));
 }
 
 // ---- the call's tab, while Meet's page is not in it
@@ -146,13 +157,14 @@ export const chosen = () => Number($('call-as').value) || null;
 $('call-as').addEventListener('change', () => { picked = chosen(); });
 
 function drawAccounts() {
-  put($('side'), each(beside, book.accounts, (account) => account.id, side));
-  put($('accounts'), [...each(kept, book.accounts, (account) => account.id, inSettings), ...workspaces()]);
+  drawSlack();
+  put($('side'), [...each(beside, book.accounts, (account) => account.id, side), ...(huddles.wanted() ? [slackBeside] : [])]);
+  put($('accounts'), [...each(kept, book.accounts, (account) => account.id, inSettings), slackKept, ...workspaces()]);
   const busy = book.signing_in !== null && !accountOf(book.signing_in);
   for (const b of document.querySelectorAll('[data-connect]')) b.lastChild.data = busy ? t('Waiting for you to sign in…') : t('Connect a Google account');
   drawCall();
 }
 document.addEventListener('sending', drawAccounts);
+document.addEventListener('huddles', drawAccounts);
 for (const b of document.querySelectorAll('[data-connect]')) b.addEventListener('click', connect);
-$('connect-slack').addEventListener('click', () => { toSettings('channels-card'); $('add-slack').click(); });
 $('call-in').addEventListener('click', () => { const account = accountOf(book.waits_for); if (account) signInAgain(account); else connect(); });

@@ -4,9 +4,10 @@
 import { chosen, readAccounts } from './accounts.js';
 import { ask, srcOf } from './bridge.js';
 import { day, readDay } from './day.js';
+import { huddles, isHuddle, readHuddles, showHuddles } from './huddles.js';
 import { many, speak, t } from './language.js';
 import { Mosaic } from './mosaic.js';
-import { toSettings, write } from './parts.js';
+import { redraw, toSettings, write } from './parts.js';
 import { closePost, doingNow, hearPost, openPost, readSending } from './sending.js';
 import { drawFilm, fill, filming, hearVideo, paintTake, remember, take, tryAgain } from './video.js';
 import { $, av, avs, cap, clock, dayName, dayOf, el, hour, hue, ICON, inWords, isMe, listNames, longDay, low, ME, number, paintText, segs, span, weight } from './words.js';
@@ -57,7 +58,7 @@ function show(tab, fromApp) {
   if (tab !== 'library') readDay();
   if (tab === 'agenda' || tab === 'settings') readSending();
   if (tab === 'agenda') $('today-2').textContent = longDay(new Date());
-  if (tab === 'settings') drawSettings();
+  if (tab === 'settings') { drawSettings(); readHuddles(); }
 }
 for (const b of tabs) b.addEventListener('click', () => { if (b.dataset.tab === 'library' && state.tab === 'library') closeRec(); show(b.dataset.tab); });
 document.querySelector('.shell nav').addEventListener('keydown', (e) => {
@@ -161,6 +162,13 @@ const HEARD = {
     if (state.current?.id === e.id && state.view === 'rec') drawBackup(e.backup);
   },
   deliveries: (e) => { hearPost(e); followSending(e); },
+  huddles: () => readHuddles(),
+  huddle: ({ id }) => {
+    readHuddles();
+    // Whoever is in a call has other things to look at.
+    if (state.rec === 'idle') { state.fresh = id; say(t('A Slack huddle came in'), '', ...seeing(id)); }
+    refresh();
+  },
   video: ({ id, video }) => { heard.set(id, { video }); const item = itemOf(id); if (item) hearVideo(item, video); },
 };
 /** Every sending that was seen waiting. What becomes of one is said once, whatever screen is in sight. */
@@ -206,15 +214,17 @@ async function read() {
     enrich();
   }
 }
+/** What it is called on its page. A huddle without a title has the name of its kind, as it has where it is sent to. */
+const called = (item) => item.title || (isHuddle(item) ? t('Slack huddle') : '');
 const prune = () => { for (const [k, a] of rows) rows.set(k, a.filter((b) => b.isConnected)); };
 function row(item, short) {
-  const d = began(item), r = el('div', 'ri'), b = el('button', 'rc'), get = el('button', 'get'), th = el('canvas', 'th'), mid = el('div'), l1 = el('div', 'l1'), bar = el('span', 'load');
+  const d = began(item), r = el('div', 'ri'), b = el('button', 'rc'), get = el('button', 'get'), th = el('canvas', 'th'), faces = el('span', 'avs'), mid = el('div'), l1 = el('div', 'l1'), bar = el('span', 'load');
   th.width = 224; th.height = 126;
   const when = short ? hour(d) : dayName(d) + ', ' + hour(d);
-  l1.append(el('b', '', item.title ? item.title : when), el('em', 'tag', t('New')), el('span'));
+  l1.append(el('b', '', item.title || when), el('em', 'tag', t('New')), el('span'));
   bar.append(el('i'));
   mid.append(l1, el('p'), el('span', 'strip'), bar);
-  b.append(th, mid, el('span', 'dur'));
+  b.append(th, faces, mid, el('span', 'dur'));
   r.append(b, get);
   r.dataset.when = item.title ? when : '';
   b.addEventListener('click', () => { if (state.tab !== 'library') show('library'); openRec(item, state.hits?.get(item.id)); });
@@ -228,7 +238,7 @@ function paintRow(item, r) {
   const { people, seg } = talk(item), p = r.querySelector('p'), strip = r.querySelector('.strip'), hit = state.hits?.get(item.id), film = filming(item.video);
   const names = people.length ? people.map((x) => x.name) : item.people;
   r.querySelector('.tag').hidden = item.id !== state.fresh;
-  write(r.querySelector('.l1 span'), [r.dataset.when, names.length ? listNames(names) : ''].filter(Boolean).join(' · '));
+  write(r.querySelector('.l1 span'), [isHuddle(item) ? t('Slack huddle') : '', r.dataset.when, names.length ? listNames(names) : ''].filter(Boolean).join(' · '));
   if (!hit) write(p, film?.says ?? (item.first_words || t('No transcript')));
   else if (p.textContent !== hit.text) { p.textContent = ''; paintText(p, hit.text, low($('q-list').value.trim())); }
   p.classList.toggle('none', !item.first_words && !film);
@@ -238,6 +248,10 @@ function paintRow(item, r) {
   write(r.querySelector('.dur'), span(seconds(item)));
   const c = thumbs.get(item.id), th = r.querySelector('.th');
   if (c) th.getContext('2d').drawImage(c, 0, 0, th.width, th.height);
+  // Without a camera there is no picture, and who spoke is in its place. Their names are in the words beside it.
+  const faces = avs(item.cover ? [] : names, 3);
+  faces.setAttribute('aria-hidden', 'true');
+  redraw(r.querySelector('.avs'), faces);
 }
 const repaint = (item) => { for (const r of rows.get(item.id) || []) paintRow(item, r); };
 
@@ -312,7 +326,8 @@ function drawHome() {
 
 // ---- what the day's lists ask of these screens
 Object.assign(day, {
-  recordingOf: (meeting) => state.items.find((i) => (meeting.code ? i.code === meeting.code : i.title === meeting.title) && i.started_at > meeting.start - 18e5 && i.started_at < meeting.end),
+  // A meeting without a name is not the huddle without a name that was held meanwhile.
+  recordingOf: (meeting) => state.items.find((i) => (meeting.code ? i.code === meeting.code : i.title === meeting.title && (i.title || !isHuddle(i))) && i.started_at > meeting.start - 18e5 && i.started_at < meeting.end),
   records: () => state.settings?.record_automatically !== false,
   open: (item) => { show('library'); openRec(item); },
   toCall: () => show('call', true),
@@ -363,6 +378,7 @@ async function openRec(item, hit) {
   drawRec();
   openPost(item, opened.deliveries, opened.transcript.lines.length > 0);
   player.open(opened.recording, opened.files.map(srcOf));
+  $('mosaic').querySelector('.none')?.prepend(avs(talk(item).people.map((p) => p.name), 6));
   if (hit) player.currentTime = hit.at;
 }
 function closeRec() { player.close(); closePost(); state.view = 'list'; state.current = null; $('lib-rec').hidden = true; $('lib-list').hidden = false; }
@@ -374,11 +390,14 @@ function drawBackup(backup) {
 function drawRec() {
   const item = state.current, d = began(item), { lines, seg, people, D } = talk(item), names = people.map((p) => p.name), any = lines.length > 0;
   state.lines = lines; state.D = Math.max(1, seconds(item));
-  $('rec-title').textContent = item.title || longDay(d) + ', ' + hour(d);
-  $('rec-when').textContent = item.title ? dayName(d) + ', ' + hour(d) : '';
+  $('rec-title').textContent = called(item) || longDay(d) + ', ' + hour(d);
+  $('rec-kind').textContent = item.title && isHuddle(item) ? t('Slack huddle') : '';
+  $('rec-when').textContent = called(item) ? dayName(d) + ', ' + hour(d) : '';
   $('rec-len').textContent = span(seconds(item));
   const who = $('rec-who'); who.textContent = '';
-  if (names.length) who.append(avs(names, 6), el('span', 'cnt', many(names.length, '{n} person spoke', '{n} people spoke')));
+  if (names.length) who.append(avs(names, 6));
+  // Nobody saw the names of some in a huddle. They are all “Others” there, and can be many.
+  if (names.length && !isHuddle(item)) who.append(el('span', 'cnt', many(names.length, '{n} person spoke', '{n} people spoke')));
   drawBackup('');
   $('who').hidden = $('whoc').hidden = !any;
   segs($('whoc-trk'), seg);
@@ -410,6 +429,12 @@ const NOTES = [
   [/could not be recorded/, t('A camera could not be recorded.')],
   [/recorder did not start/, t('The call’s page did not let the recording start.')],
   [/^Recording stopped/, t('The recording stopped, because the app could not write in its folder any more.')],
+  [/^Slack did not show/, t('What you said while Slack did not show you as speaking is left out of what you download, copy or send, because you may have been muted. Here it is all there. If you were not muted, leave the huddle’s window in sight, and allow hex in System Settings, Privacy & Security, Accessibility.')],
+  [/^hex heard nothing of the others/, t('Nothing was heard of the others for a while. If they did speak, allow hex to record the Mac’s sound in System Settings.')],
+  [/^hex heard nothing of the microphone/, t('Nothing was heard of your microphone for a while. If you did speak, allow hex to use it in System Settings.')],
+  [/^hex did not finish/, t('hex did not finish this huddle. Its end, or some of its text, may be missing.')],
+  [/^hex could not turn/, t('hex could not turn all of the sound into text. What is missing there can still be heard.')],
+  [/^Another call was recorded/, t('Another call was recorded at the same time, and may be in this sound too.')],
 ];
 const note = (what) => NOTES.find(([known]) => known.test(what))?.[1] ?? what;
 function drawLines() {
@@ -427,6 +452,7 @@ function drawLines() {
   });
   const any = state.lines.length > 0;
   $('no-lines').hidden = any;
+  write($('no-lines'), isHuddle(state.current) ? t('This huddle has no transcript: hex wrote down nothing of what was said.') : t('This recording has no transcript: none of Meet’s captions were read in this call.'));
   $('no-match').hidden = !(any && drawn === 0);
   $('find').disabled = !any; $('copy').disabled = !any;
   state.now = -1;
@@ -466,9 +492,13 @@ const title = $('rec-title');
 title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); } if (e.key === 'Escape') { title.textContent = title.dataset.was; title.blur(); } e.stopPropagation(); });
 title.addEventListener('focus', () => { title.dataset.was = title.textContent; });
 title.addEventListener('blur', async () => {
-  const text = title.textContent.trim(), item = state.current;
-  if (!item || !text || text === title.dataset.was) { title.textContent = title.dataset.was; return; }
-  try { await ask('rename', { id: item.id, title: text }); item.title = text; drawRec(); readText(item.id); } catch { title.textContent = title.dataset.was; }
+  const text = title.textContent.trim(), item = state.current, was = title.dataset.was;
+  if (!item || !text || text === was) { title.textContent = was; return; }
+  const kept = await ask('rename', { id: item.id, title: text }).then(() => true, () => false);
+  if (kept) { item.title = text; refresh(); }
+  // Whoever leaves the page with a click can be gone before the answer is here.
+  if (state.current !== item) return;
+  if (kept) { drawRec(); readText(item.id); } else title.textContent = was;
 });
 $('reveal').addEventListener('click', () => { ask('reveal', { id: state.current.id }).catch(() => {}); });
 // Read before the click: WebKit lets a page write the clipboard only in the click itself.
@@ -548,6 +578,7 @@ async function save(change) { state.settings = { ...state.settings, ...change };
 async function drawSettings() {
   state.settings = await ask('settings');
   $('auto').setAttribute('aria-checked', String(state.settings.record_automatically));
+  showHuddles();
   $('language').value = state.settings.caption_language;
   $('look').value = state.settings.look;
   $('tongue').value = state.settings.language ?? '';
@@ -578,6 +609,8 @@ $('agenda-do').addEventListener('click', async () => {
   button.disabled = false;
 });
 $('auto').addEventListener('click', () => save({ record_automatically: !state.settings.record_automatically }));
+Object.assign(huddles, { wanted: () => state.settings?.huddles !== false });
+$('huddles-on').addEventListener('click', () => save({ huddles: !huddles.wanted() }));
 $('language').addEventListener('change', () => save({ caption_language: $('language').value }));
 $('look').addEventListener('change', () => save({ look: $('look').value }));
 $('tongue').addEventListener('change', async () => { await save({ language: $('tongue').value || null }); speak(await ask('language')); });
@@ -593,3 +626,4 @@ shape(windowState.wide, windowState.pad, windowState.seq);
 if (desk.now?.kind === 'recording') setRec('recording', desk.now.since); else setRec(desk.now ? 'saving' : 'idle');
 show(windowState.tab, true);
 readSending();
+readHuddles();

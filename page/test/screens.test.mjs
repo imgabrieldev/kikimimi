@@ -17,8 +17,9 @@ const missed = { channel: DAILY.id, name: "daily", transcript: false, asked_at: 
 const answers = {
   state: { now: null, in_call: false, goes_to: null },
   window: { wide: true, pad: 0, seq: 1, tab: "library" },
-  settings: { own_name: "", record_automatically: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null },
+  settings: { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null },
   agenda: { state: "not_connected" },
+  huddles: { there: false, open: false, records: false, ends: false, stuck: 0, failed: 0, why: null },
   recordings: [{ id: ID, title: "Weekly", code: "abc-defg-hij", started_at: Date.now(), duration: 26_000, people: ["Ana Lima"], first_words: "Hello.", bytes: 30, cover: null, video: { is: "none" } }],
   recording: { recording, transcript: { lines: [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }] }, files: ["a", "b", "c"], deliveries: [] },
   sending: { can_make: true, channels: [DAILY], meetings: [] },

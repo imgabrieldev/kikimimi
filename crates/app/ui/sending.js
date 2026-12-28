@@ -1,5 +1,6 @@
 // Where recordings go: the channels, the meetings that repeat, and how each sending went.
 import { ask } from './bridge.js';
+import { isHuddle } from './huddles.js';
 import { t } from './language.js';
 import { each, inTurn, options, put, redraw, toSettings, twice, write } from './parts.js';
 import { $, el, inWords, low, moment, onDay, together, two } from './words.js';
@@ -315,7 +316,9 @@ function drawForm() {
   if (!post) return;
   const { item, hasLines, form: { to, text, when, goes } } = post, always = sending.meetings.find((m) => m.code === item.code && m.channel);
   const any = sending.channels.length > 0;
-  $('post-none').hidden = any; $('post-now').hidden = $('post-then').hidden = !any;
+  $('post-none').hidden = any; $('post-now').hidden = !any;
+  // Nothing tells which huddle is held again.
+  $('post-then').hidden = !any || isHuddle(item);
   if (!any) return;
   // What is in sight does not change by itself: the button beside it would send something else.
   if (!sending.channels.some((c) => c.id === post.to)) post.to = always?.channel ?? sending.channels[0].id;

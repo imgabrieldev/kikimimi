@@ -109,6 +109,7 @@ export class Mosaic extends EventTarget {
     });
     for (const cell of this.#cells) {
       cell.box.append(cell.label);
+      cell.box.title = t('Click on a person to see them larger');
       cell.box.addEventListener('click', () => { this.#main = this.#main === cell ? null : cell; this.#shape = ''; this.#sync(); });
     }
     if (this.#cells.length === 0) {

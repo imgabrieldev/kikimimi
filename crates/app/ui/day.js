@@ -56,7 +56,7 @@ function join(meeting) {
   const { code, ways = [] } = meeting, account = joiner(meeting)?.id;
   // By its card a meeting opens only on the page of the account whose card it is.
   const way = ways.find((w) => w.account === account) ?? ways[0];
-  (code ? ask('open', { link: code, account: way?.account }) : ask('join', way)).then(() => day.toCall(), () => {});
+  (code ? ask('open', { link: code, account }) : ask('join', way)).then(() => day.toCall(), () => {});
 }
 /** What stands beside a meeting: nothing with one account, whose it is, or a choice while it can still be joined. */
 function owners() {

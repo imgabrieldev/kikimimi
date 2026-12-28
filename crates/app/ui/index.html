@@ -80,14 +80,14 @@
     <div id="lib-rec" hidden>
       <header class="rh">
         <div><button class="back" id="back" data-ic="chevL">Recordings</button><h1 id="rec-title" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Title of the recording" title="Click to change the title"></h1>
-          <div class="meta"><span id="rec-when"></span><span id="rec-len"></span><span id="rec-who"></span></div></div>
+          <div class="meta"><span id="rec-kind"></span><span id="rec-when"></span><span id="rec-len"></span><span id="rec-who"></span></div></div>
         <div class="acts"><span class="drive" data-ic="screen" title="Kept on this computer"><span id="rec-size"></span></span><button class="gbtn" id="download"><span></span></button><button class="gbtn" id="reveal" data-ic="folder" title="Open the folder"><span>Open the folder</span></button><button class="gbtn" id="send" data-ic="send" title="Send to a channel"><span>Send</span></button><button class="gbtn" id="copy" data-ic="copy" title="Copy the transcript"><span id="copy-t">Copy the transcript</span></button><button class="gbtn" id="erase" data-ic="trash" title="Delete the recording"><span id="erase-t">Delete</span></button></div>
       </header>
       <div class="film" id="film" hidden><span id="film-t"></span><span class="load" id="film-bar" role="progressbar" aria-labelledby="film-t"><i></i></span><button class="lk" id="film-again">Try again</button></div>
       <div class="rgrid">
         <div>
           <section class="player">
-            <div class="video" id="mosaic" title="Click on a person to see them larger"></div>
+            <div class="video" id="mosaic"></div>
             <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Place in the recording"><i></i><b></b></div>
             <div class="ctl">
               <button class="pp" id="pp"></button><button id="rw" data-ic="back" title="Back 15 s"></button><button id="ff" data-ic="fwd" title="Forward 15 s"></button>
@@ -113,7 +113,7 @@
         <div class="trw"><section class="card tr">
           <label class="find" data-ic="search"><input id="find" type="search" placeholder="Search in this recording" aria-label="Search in this recording" autocomplete="off" spellcheck="false"></label>
           <div class="lines" id="lines"></div>
-          <p class="quiet" id="no-lines" hidden>This recording has no transcript: none of Meet’s captions were read in this call.</p>
+          <p class="quiet" id="no-lines" hidden></p>
           <p class="quiet" id="no-match" hidden>Nobody said that.</p>
         </section></div>
       </div>
@@ -138,10 +138,24 @@
     <header class="top"><div><h1>Settings</h1></div></header>
     <div class="set">
       <section class="card" id="accounts-card"><h2>Accounts</h2>
-        <p>The app reads the day’s meetings of every account by itself, where you do not see it, and opens each meeting with the account that has it. An account’s session is kept on this computer. It gives access to the whole account, and any program that runs as your user can read it.</p>
+        <p>The app reads the day’s meetings of every Google account by itself, where you do not see it, and opens each meeting with the account that has it. An account’s session is kept on this computer. It gives access to the whole account, and any program that runs as your user can read it.</p>
         <div id="accounts"></div>
-        <div class="line"><button class="gbtn" data-connect data-ic="plus">Connect a Google account</button><button class="gbtn" id="connect-slack">Connect Slack</button></div>
+        <div class="line"><button class="gbtn" data-connect data-ic="plus">Connect a Google account</button></div>
         <p class="state">Removing an account ends its session at Google and erases what it left here. Its recordings stay. Removing the last one also disconnects Google Calendar.</p>
+      </section>
+      <section class="card" id="huddles-card"><h2>Slack huddles</h2>
+        <p>Huddles run in Slack’s own app, where Kikimimi hears nothing. You answer them there, as always. A free app called hex records every huddle by itself, and Kikimimi brings each one in when it ends, with its sound and its text.</p>
+        <ol id="huddles-steps" role="list">
+          <li data-step="there"><i data-ic="done" role="img" aria-label="Done" hidden></i><div>Get hex and open it. It needs macOS 15 and an Apple processor. <button class="gbtn" id="get-hex">Open hex’s page</button></div></li>
+          <li data-step="records"><i data-ic="done" role="img" aria-label="Done" hidden></i><div>In hex, turn on “Meetings”, and set Slack to “Always record”.</div></li>
+          <li data-step="ends"><i data-ic="done" role="img" aria-label="Done" hidden></i><div>In hex, turn on “Stop when the call ends”. Without it, hex goes on recording after the huddle.</div></li>
+        </ol>
+        <p id="huddles-ready" hidden></p>
+        <p class="state">Two things in hex Kikimimi cannot see. Allow it the microphone, the Mac’s sound and Accessibility: without them huddles are lost, or have no names. And choose a model that knows the language you speak, for example Parakeet v3 for Portuguese: with another one, the text comes out wrong.</p>
+        <button class="switch" id="huddles-on" role="switch" aria-checked="true"><i></i>Bring in the huddles that hex records</button>
+        <p class="error" id="huddles-stuck" hidden></p>
+        <div class="line" id="huddles-failed" hidden><p class="error" id="huddles-why"></p><button class="gbtn" id="huddles-again">Try again</button></div>
+        <p class="state">Leave the huddle’s window in sight and use headphones, so that hex knows who is speaking. A huddle has no pictures, and probably not its first 20 seconds. While it lasts, hex records everything the Mac plays. Kikimimi tells nobody in the huddle: telling the other people is up to you. A huddle deleted here is still in hex.</p>
       </section>
       <section class="card"><h2>Recording calls</h2>
         <p>The sound, each camera and Meet’s captions are recorded on this computer. The app tells nobody in the call: telling the other people is up to you.</p>

@@ -21,9 +21,11 @@ if (keep) await mkdir(keep, { recursive: true });
 const failures = [];
 const expect = (ok, what) => ok || (failures.push(what), console.log("WRONG", what));
 
-/** Meet's button says that I was muted for these seconds, and my microphone went on being recorded. */
+/** Meet's button says that I was muted for these seconds, and my microphone went on being recorded. The simulation may have
+ * made the video already, out of what the button really said. */
 const MUTED = { from: 9, to: 19 };
 async function mute(id) {
+  await rm(join(folder, id, "video.mp4"), { force: true });
   const [log, started] = [join(folder, id, "events.jsonl"), JSON.parse(await readFile(join(folder, id, "recording.json"), "utf8")).started_at];
   const events = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.kind !== "microphone");
   for (const [second, muted] of [[0, false], [MUTED.from, true], [MUTED.to, false]]) events.push({ kind: "microphone", t: started + second * 1000, muted });

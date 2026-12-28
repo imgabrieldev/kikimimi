@@ -55,8 +55,10 @@ page.on("pageerror", (error) => expect(false, `page error: ${error.message}`));
 page.on("console", (message) => message.type() === "error" && expect(false, `console: ${message.text()} ${message.location().url}`));
 const shot = async (name) => shots && (await page.screenshot({ path: join(shots, `${name}.png`) }));
 const text = (selector) => page.locator(selector).innerText();
-const until = async (what, check) => {
-  for (let i = 0; i < 100; i += 1) {
+/** How long a video may take, in seconds. A computer that is busy with something else is slow at it. */
+const TO_MAKE_IT = 60;
+const until = async (what, check, seconds = 10) => {
+  for (let i = 0; i < seconds * 10; i += 1) {
     if (await check()) return true;
     await page.waitForTimeout(100);
   }
@@ -91,8 +93,8 @@ const fits = async (width, wide) => {
         const box = document.querySelector(name), { right } = box.getBoundingClientRect();
         return [...box.querySelectorAll("*")].filter((e) => e.checkVisibility() && !e.closest("svg, .strip, .trk, option") && e.getBoundingClientRect().right > right + 1);
       });
-      // What is said of the recording and of the next meeting is there to its last word.
-      const said = [...document.querySelectorAll("#lamp-s, .m.nx small")].filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth);
+      // What is said of the recording, of the next meeting and of Slack is there to its last word.
+      const said = [...document.querySelectorAll("#lamp-s, .m.nx small, .slack small")].filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth);
       out.push(...said);
       return out.map((e) => e.id || e.className || e.tagName).slice(0, 3);
     });
@@ -123,11 +125,11 @@ await shot("home");
 const downloads = () => readdir(join(folder, "downloads")).catch(() => []);
 const newest = page.locator("#recent .ri").first();
 await newest.locator(".get").click();
-await until("a bar says how far the video is", async () => (await newest.locator(".load").isVisible()) && /^Gerando o vídeo, \d+%$/.test(await newest.locator("p").innerText()));
+await until("a bar says how far the video is", async () => (await newest.locator(".load").isVisible()) && /^Gerando o vídeo, \d+%$/.test(await newest.locator("p").innerText()), TO_MAKE_IT);
 expect(await newest.locator(".get").isDisabled(), "and it is asked for once");
 await until("which is said beside the button that records too", async () => /^Gerando o vídeo, \d+%$/.test(await text("#lamp-s")) && (await page.isVisible("#lamp-bar")));
 await shot("making");
-await until("it is saved in Downloads", async () => (await text("#lamp-b")) === "Salvo em Downloads");
+await until("it is saved in Downloads", async () => (await text("#lamp-b")) === "Salvo em Downloads", TO_MAKE_IT);
 expect((await downloads()).length === 1 && (await downloads())[0].endsWith(".mp4"), `under the recording's name: ${await downloads()}`);
 await shot("downloaded");
 await newest.locator(".get").click();
@@ -227,9 +229,9 @@ await page.fill("#find", "second");
 expect((await page.locator("#lines .ln").count()) === 1, "a search in the recording keeps the line that matches");
 
 await page.click("#download");
-await until("the line under the title says how far its video is", async () => /^Gerando o vídeo, \d+%\. Ele vai para Downloads/.test(await text("#film")));
+await until("the line under the title says how far its video is", async () => /^Gerando o vídeo, \d+%\. Ele vai para Downloads/.test(await text("#film")), TO_MAKE_IT);
 await shot("recording-making");
-await until("until the button leads to it", async () => (await text("#download")) === "Mostrar no Finder" && !(await page.isVisible("#film")));
+await until("and then the button leads to it", async () => (await text("#download")) === "Mostrar no Finder" && !(await page.isVisible("#film")), TO_MAKE_IT);
 expect((await downloads()).some((name) => name.startsWith("orcamento-de-marco")), `named by the title it has now: ${await downloads()}`);
 
 // A recording is sent by hand, and its meeting from now on by itself.
@@ -325,7 +327,25 @@ if (kept.length > 1) {
 
 await tab("settings");
 await until("the settings show the account's name", async () => (await page.inputValue("#own-name")) === "Davi Melo");
-expect((await page.locator("#accounts .acc b").allInnerTexts()).join() === "Davi Melo,Time", "every account is listed, and the workspaces of Slack");
+expect((await page.locator("#accounts .acc b").allInnerTexts()).join() === "Davi Melo,Slack,Time", "every account is listed, and Slack, and its workspaces");
+
+// Slack is one click away from what is left to do before its huddles are recorded. hex, which records them, is not on
+// this computer: first nothing of it is here, and then its settings alone.
+await tab("home");
+await page.click("#side .slack");
+const topOf = async (selector) => (await page.locator(selector).boundingBox())?.y;
+await until("Slack leads to what is left to do", async () => (await page.isVisible("#get-hex")) && (await topOf("#huddles-card")) >= 0 && (await topOf("#huddles-card")) < 60);
+expect((await text("#side .slack")).includes("Huddles ainda não são gravados"), "and says that its huddles are not recorded");
+await shot("huddles");
+await mkdir(join(folder, "hex"));
+await writeFile(join(folder, "hex/settings.json"), JSON.stringify({ meetings: { enabled: true, stop_when_call_ends: true, providers: [{ key: "com.tinyspeck.slackmacgap", policy: "always_record" }] } }));
+await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+await until("and that nothing is left to do, when the user comes back from hex", async () => !(await text("#side .slack")).includes("ainda") && !(await page.isVisible("#huddles-steps")));
+await shot("huddles-ready");
+await page.click("#huddles-on");
+await until("they can be kept out", async () => (await desk("settings")).huddles === false && (await text("#accounts .slack")).includes("Huddles ficam no hex") && !(await page.isVisible("#side .slack")));
+await page.click("#huddles-on");
+await until("and in again", async () => (await desk("settings")).huddles === true);
 await page.click("#auto");
 await until("the switch is saved", async () => (await desk("settings")).record_automatically === false);
 expect((await page.inputValue("#language")) === "pt-BR", "the captions are in the language of where the computer is, unless another is chosen");
@@ -370,10 +390,12 @@ const one = { id: 1, service: "google", name: "Davi Melo", address: "davi@exampl
 const three = [one, { ...one, id: 2, address: `davi@${LONG}.example`, is: "signed_out" }, { ...one, id: 3, address: "davi@example.org", is: "silent" }];
 const ways = three.map(({ id }) => ({ account: id, card: `d_${id}` }));
 const theirs = (title, from, to, ...ways) => ({ title, start: now + from * HOUR, end: now + to * HOUR, code: null, people: [], ways });
+/** Whoever has everything still to do for huddles, and some that did not come in. */
+const noHuddles = { there: false, open: false, records: false, ends: false, stuck: 2, failed: 3, why: { kind: "no_tool" } };
 const oneDay = { state: "read", from: "meet", at: now, meetings: [theirs("Weekly", -2, -1, ways[0]), theirs(`Planejamento${LONG}`, 0.2, 1, ...ways), theirs("Almoço", 2, 3, ways[1])] };
 const fitsEverywhere = async () => {
-  Object.assign(windowAnswers, { accounts: () => ({ accounts: three, signing_in: null, waits_for: 2, call: null }), agenda: () => oneDay });
-  await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
+  Object.assign(windowAnswers, { accounts: () => ({ accounts: three, signing_in: null, waits_for: 2, call: null }), agenda: () => oneDay, huddles: () => noHuddles });
+  await page.evaluate(() => { for (const kind of ["accounts", "huddles"]) window.__shell.on({ kind }); });
   await until("three accounts have one day", async () => (await page.locator("#home .day .foot").count()) === 2);
   await fits(1180, true);
   await fits(960, true);
@@ -385,6 +407,7 @@ const fitsEverywhere = async () => {
     expect(inOrder, `at ${width} points the bar has room for all of it: ${JSON.stringify(boxes)}`);
   }
   delete windowAnswers.accounts;
+  delete windowAnswers.huddles;
   windowAnswers.agenda = () => agenda ?? desk("agenda");
   await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
 };
