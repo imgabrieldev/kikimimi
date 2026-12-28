@@ -64,7 +64,7 @@ function drawCard() {
   $('get-hex').hidden = huddles.there;
   // Nobody waits for what they do not want here.
   $('huddles-stuck').hidden = !on || !stuck; $('huddles-failed').hidden = !on || !failed;
-  write($('huddles-stuck'), many(stuck, 'hex did not finish {n} huddle, or wrote it in a way that Kikimimi cannot read. What it did not finish comes in after a day, as it is, if it has any sound and hex is open. The rest stays in hex, which throws it away after a week.', 'hex did not finish {n} huddles, or wrote them in a way that Kikimimi cannot read. What it did not finish comes in after a day, as it is, if it has any sound and hex is open. The rest stays in hex, which throws it away after a week.'));
+  write($('huddles-stuck'), many(stuck, 'hex did not finish {n} huddle, or wrote it in a way that Kikimimi cannot read. What it did not finish comes in after a day, as it is, if it has any sound and hex is open. The rest stays in hex, which throws it away after a week unless you change that in its settings.', 'hex did not finish {n} huddles, or wrote them in a way that Kikimimi cannot read. What it did not finish comes in after a day, as it is, if it has any sound and hex is open. The rest stays in hex, which throws it away after a week unless you change that in its settings.'));
   write($('huddles-why'), many(failed, '{n} huddle could not be brought in.', '{n} huddles could not be brought in.') + (why ? ' ' + inWords(why) : ''));
 }
 $('get-hex').addEventListener('click', () => { ask('get-hex').catch(() => {}); });

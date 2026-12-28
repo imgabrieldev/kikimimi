@@ -232,7 +232,7 @@ it("says how many huddles did not come in and why, and tries them again", async 
   await tab("settings");
   assert.deepEqual(says(), [false, false]);
   await shown({ ...SET_UP, stuck: 1, failed: 1, why: { kind: "no_tool" } });
-  const later = " O que ele não terminou chega depois de um dia, do jeito que está, se tiver algum som e o hex estiver aberto. O resto fica no hex, que joga fora depois de uma semana.";
+  const later = " O que ele não terminou chega depois de um dia, do jeito que está, se tiver algum som e o hex estiver aberto. O resto fica no hex, que joga fora depois de uma semana, se você não mudar isso nos ajustes dele.";
   assert.deepEqual(says(), ["O hex não terminou 1 huddle, ou escreveu de um jeito que o Kikimimi não entende." + later, "Não foi possível trazer 1 huddle. Falta o ffmpeg. No Terminal: brew install ffmpeg."]);
   await shown({ ...SET_UP, stuck: 2, failed: 3, why: { kind: "other", said: "hex wrote its text in a way that is not known here" } });
   assert.deepEqual(says(), ["O hex não terminou 2 huddles, ou escreveu de um jeito que o Kikimimi não entende." + later, "Não foi possível trazer 3 huddles. O hex escreveu o texto de um jeito que o Kikimimi não entende."]);
