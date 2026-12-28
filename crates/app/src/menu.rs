@@ -5,10 +5,11 @@ use std::thread;
 
 use recorder_core::adapters::driving::desk::Desk;
 use recorder_core::domain::language::Language;
+use serde_json::{json, Value};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Manager};
 
-use crate::{call, shell};
+use crate::shell;
 
 /// Puts the bar there, in place of the one there was.
 pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
@@ -58,7 +59,16 @@ pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
                 .text("record", say("Record", "Gravar"))
                 .text("stop", say("Stop Recording", "Parar de gravar"))
                 .separator()
-                .text("meet", say("Back to Meet’s Home", "Voltar ao início do Meet"))
+                .text("new-call", say("New Meeting", "Nova reunião"))
+                .text("meet-page", say("Open Meet’s Own Page", "Abrir a página do Meet"))
+                .build()?,
+        )
+        .item(
+            &SubmenuBuilder::new(app, say("Accounts", "Contas"))
+                .text("connect-account", say("Connect a Google Account…", "Conectar uma conta do Google…"))
+                .text("read-accounts", say("Look for Meetings Now", "Procurar reuniões agora"))
+                .separator()
+                .text("accounts", say("Manage Accounts…", "Gerenciar contas…"))
                 .build()?,
         )
         .item(
@@ -80,9 +90,15 @@ pub fn listen(app: &AppHandle) {
             "quit" => shell::quit(&app),
             "record" => app.state::<Arc<Desk>>().record(true),
             "stop" => app.state::<Arc<Desk>>().record(false),
-            "meet" => {
-                call::go(&app, &call::MEET.parse().expect("Meet's address"));
+            // What the screens ask too.
+            "new-call" | "meet-page" => {
+                let _ = app.state::<Arc<Desk>>().ask(&id, &Value::Null);
                 shell::set_tab(&app, "call", true);
+            }
+            "connect-account" | "read-accounts" => drop(app.state::<Arc<Desk>>().ask(&id, &Value::Null)),
+            "accounts" => {
+                shell::set_tab(&app, "settings", true);
+                shell::tell(&app, &json!({ "kind": "show_accounts" }));
             }
             other => {
                 if let Some(tab) = other.strip_prefix("tab-") {

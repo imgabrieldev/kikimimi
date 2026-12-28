@@ -82,7 +82,7 @@ describe("the page, before a call", () => {
     const { window, document } = home(body);
     const told: FeedEvent[] = [];
     const app = { tell: async (event: FeedEvent) => void told.push(event), piece: async () => {} };
-    const page = new MeetPage(document, app, { connected: () => false }, () => ({}) as Recorder, window.MutationObserver);
+    const page = new MeetPage(document, app, { connected: () => false, any: () => false }, () => ({}) as Recorder, window.MutationObserver);
     const seconds = (n: number) => {
       for (let i = 0; i < n; i += 1) (t.mock.timers.tick(1000), page.look());
     };
@@ -98,6 +98,15 @@ describe("the page, before a call", () => {
     b.document.querySelector("ul")!.insertAdjacentHTML("beforeend", card(instance("b", time(12)), "Lunch", "12:00 – 13:00"));
     b.seconds(5);
     assert.deepEqual(b.agendas(), [["Weekly", "Lunch"]]);
+  });
+
+  it("says that there are none once more when it is known whose page it is", (t) => {
+    const b = bench(t, "");
+    b.seconds(14);
+    assert.deepEqual(b.agendas(), [[]]);
+    b.document.body.insertAdjacentHTML("beforeend", '<a aria-label="Google Account: Davi Melo (davi@example.com)"></a>');
+    b.seconds(3);
+    assert.deepEqual(b.agendas(), [[]], "and once");
   });
 
   it("says there are none only after the page had time to draw them", (t) => {

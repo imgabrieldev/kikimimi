@@ -1,8 +1,9 @@
-//! The app: one window with Meet in one web view and the screens in another, over the recorder's core.
+//! The app: one window with its own screens in one web view and Meet in others, over the recorder's core.
 //! This file only builds the parts and joins them.
 
-mod call;
+mod inbox;
 mod menu;
+mod pages;
 mod screens;
 mod shell;
 
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use recorder_core::adapters::driven::account_store::FileAccounts;
 use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
@@ -31,7 +33,7 @@ const AGENDA_EVERY: Duration = Duration::from_secs(5 * 60);
 /// A backup folder that was not there may be back.
 const BACKUP_EVERY: Duration = Duration::from_secs(10 * 60);
 
-fn desk(app: &AppHandle, data: &Path) -> Result<Arc<Desk>, String> {
+fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path) -> Result<Arc<Desk>, String> {
     let recordings = data.join("recordings");
     let schedule = GoogleSchedule::new(
         data.join("google-client.json"),
@@ -46,10 +48,12 @@ fn desk(app: &AppHandle, data: &Path) -> Result<Arc<Desk>, String> {
     Desk::open(DeskPorts {
         store: Arc::new(FolderRecordingStore::open(&recordings).map_err(|e| e.to_string())?),
         catalog: Arc::new(SqliteCatalog::open(&data.join("catalog.db")).map_err(|e| e.to_string())?),
-        feed: Arc::new(call::PageFeed(app.clone())),
+        feed: pages.clone(),
         clock: Arc::new(SystemClock),
         finisher: Arc::new(CommandFinisher::new(&recordings)),
         schedule: Arc::new(schedule),
+        accounts: Arc::new(FileAccounts(data.join("accounts.json"))),
+        pages: pages.clone(),
         settings: Arc::new(FileSettings(data.join("settings.json"))),
         outbox: Arc::new(FileOutbox(data.join("sending.json"))),
         maker: Arc::new(FfmpegVideoMaker::new(&recordings, data.join("sending"))),
@@ -75,10 +79,12 @@ fn every(wait: Duration, act: impl Fn() + Send + 'static) {
 fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let data = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data)?;
-    let desk = desk(app, &data)?;
+    let pages = Arc::new(pages::WebPages::new(app.clone()));
+    let desk = desk(app, &pages, &data)?;
     app.asset_protocol_scope().allow_directory(data.join("recordings"), true)?;
+    app.manage(pages);
     app.manage(desk.clone());
-    app.manage(call::Inbox::open(desk.clone()));
+    app.manage(inbox::Inbox::open(desk.clone()));
     shell::open(app)?;
     menu::set(app, desk.language())?;
     menu::listen(app);
@@ -92,16 +98,9 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() {
     let app = tauri::Builder::default();
-    // The engine ended the page's process, for want of memory for one. The recording is closed or goes on in a new
-    // generation of files, as after a reload.
     #[cfg(target_os = "macos")]
-    let app = app.on_web_content_process_terminate(|webview| {
-        if webview.label() == call::LABEL {
-            call::lost(webview);
-        }
-        let _ = webview.reload();
-    });
-    app.invoke_handler(tauri::generate_handler![call::feed_event, call::feed_piece, screens::ui])
+    let app = app.on_web_content_process_terminate(pages::lost);
+    app.invoke_handler(tauri::generate_handler![inbox::feed_event, inbox::feed_piece, screens::ui])
         .setup(|app| start(app.handle()))
         .run(tauri::generate_context!())
         .expect("the app could not start");

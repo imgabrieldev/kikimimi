@@ -42,13 +42,15 @@ it("writes each text in English where it is said", () => {
 const now = Date.now(), HOUR = 3_600_000;
 const channel = { id: "discord-1", service: "discord", name: "daily", team: "", private: false, limit: 20 * 1024 * 1024 };
 const id = "20261223T143000Z-abc-defg-hij";
+const account = (id, is) => ({ id, service: "google", name: "Bia Souza", address: `bia${id}@example.com`, is, read_at: now });
 const answers = {
+  accounts: { accounts: ["connected", "reading", "signing_in", "signed_out", "silent", "leaving"].map((is, i) => account(i + 1, is)), signing_in: 3, waits_for: 3, call: null },
   state: { now: null, in_call: false, goes_to: null },
   window: { wide: true, pad: 0, seq: 1, tab: "home" },
   settings: { own_name: "Bia", record_automatically: true, backup_folder: "", caption_language: "en-US", look: "system", language: null },
-  agenda: { state: "read", from: "calendar", meetings: [
-    { title: "Weekly", start: now - HOUR / 60, end: now + HOUR / 60, code: "abc-defg-hij", people: ["Ana Lima", "Caio Reis"] },
-    { title: "", start: now + HOUR / 30, end: now + HOUR / 20, code: null, card: null, people: [] },
+  agenda: { state: "read", from: "meet", at: now, can_connect: true, meetings: [
+    { title: "Weekly", start: now - HOUR / 60, end: now + HOUR / 60, code: "abc-defg-hij", people: ["Ana Lima", "Caio Reis"], ways: [{ account: 1, card: null }, { account: 4, card: null }] },
+    { title: "", start: now + HOUR / 30, end: now + HOUR / 20, code: null, people: [], ways: [{ account: 1, card: null }] },
   ] },
   recordings: [
     { id, title: "", code: "abc-defg-hij", started_at: now, duration: 1_560_000, people: ["Ana Lima"], first_words: "", bytes: 1_250_000_000, cover: null, video: { is: "making", share: 42 } },
@@ -80,11 +82,17 @@ it("is all in English when it is opened in English", async () => {
   assert.equal($("recent").querySelectorAll(".l1 b")[1].textContent, "Monthly");
   assert.equal($("recent").querySelectorAll(".l1 span")[1].textContent, "December 21, 2024, 10:15 · Ana, Bia, Caio and 1 more");
   assert.match($("recent").querySelector(".l1 b").textContent, /^Today, \d\d:\d\d$/);
-  for (const tab of ["agenda", "settings", "library"]) {
+  for (const tab of ["call", "agenda", "settings", "library"]) {
     document.querySelector(`[role=tab][data-tab=${tab}]`).click();
     await settled();
   }
   assert.equal($("series").querySelector("small").textContent, "Every weekday at 11:30 · last one today");
+  assert.deepEqual([...document.querySelectorAll("#agenda .foot")].map((e) => e.textContent), [
+    "bia3@example.com is waiting for you to sign in, and its meetings may be missing here. Show the window",
+    "bia4@example.com is signed out, and its meetings may be missing here. Sign in again",
+    "bia5@example.com did not answer, and its meetings may be missing here. Try again",
+  ]);
+  assert.match(text("accounts"), /meetings read today at \d\d:\d\d.*looking for meetings….*Waiting for you to sign in….*Show the window.*Signed out.*It did not answer.*Signing out…/);
   assert.equal(text("lib-sum"), "2 recordings, 27 min in all");
   document.querySelector("#days .rc").click();
   await settled();

@@ -19,6 +19,11 @@
     <button role="tab" data-tab="agenda" data-ic="cal" aria-selected="false" tabindex="-1" title="Meetings"><span>Meetings</span><kbd>⌘4</kbd></button>
     <button role="tab" data-tab="settings" data-ic="gear" aria-selected="false" tabindex="-1" title="Settings"><span>Settings</span><kbd>⌘,</kbd></button>
   </nav>
+  <section class="accs" aria-label="Accounts">
+    <h2>Accounts</h2>
+    <div id="side"></div>
+    <button class="add" data-connect data-ic="plus">Connect a Google account</button>
+  </section>
   <div class="lamp" id="lamp">
     <i class="dot"></i>
     <div class="txt"><div role="status"><b id="lamp-b"></b><small id="lamp-s"></small></div><span class="load" id="lamp-bar" role="progressbar" aria-labelledby="lamp-s" hidden><i></i></span><button class="lk" id="lamp-k" hidden></button></div>
@@ -43,6 +48,22 @@
         <div id="recent"></div>
         <p class="foot" id="no-recent" hidden>No recordings yet. Join a call in the Call tab, and it shows up here when it ends.</p>
       </section>
+    </div>
+  </section>
+
+  <section id="call" hidden>
+    <header class="top"><div><h1>Call</h1><p>Meetings open here.</p></div></header>
+    <section class="card oncall" id="call-now" role="status" hidden><p id="call-says"></p><button class="btn" id="call-in">Sign in</button></section>
+    <div class="grid">
+      <section class="card"><h2>Next meeting<button class="more" data-go="agenda">Open Meetings</button></h2>
+        <div class="day" data-only="next"></div>
+      </section>
+      <form class="card" id="join"><h2>Join by link</h2>
+        <p class="hint">Paste the link or the code of a Meet meeting.</p>
+        <div class="field"><input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="meet.google.com/abc-defg-hij" aria-label="Link or code of the meeting"><button class="btn" type="submit">Open</button></div>
+        <p class="error" id="link-error" role="alert" hidden>That is not a Google Meet link. Paste one that starts with meet.google.com.</p>
+        <div class="line"><button class="gbtn" type="button" id="new-call">New meeting</button><button class="gbtn" type="button" id="meet-page">Open Meet’s page</button><select id="call-as" aria-label="Account to open it with" hidden></select></div>
+      </form>
     </div>
   </section>
 
@@ -102,12 +123,7 @@
   <section id="agenda" hidden>
     <header class="top"><div><h1>Meetings</h1><p id="today-2"></p></div></header>
     <div class="grid">
-      <form class="card" id="join"><h2>Join by link</h2>
-        <p class="hint">Paste the link or the code of a Meet meeting. It opens in the Call tab.</p>
-        <div class="field"><input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="meet.google.com/abc-defg-hij" aria-label="Link or code of the meeting"><button class="btn" type="submit">Open</button></div>
-        <p class="error" id="link-error" role="alert" hidden>That is not a Google Meet link. Paste one that starts with meet.google.com.</p>
-      </form>
-      <section class="card"><h2>Today’s meetings</h2>
+      <section class="card wide"><h2>Today’s meetings<span id="read-at"></span><button class="more" id="read-now">Look again</button></h2>
         <div class="day"></div>
       </section>
       <section class="card wide"><h2>Meetings that repeat</h2>
@@ -121,6 +137,12 @@
   <section id="settings" hidden>
     <header class="top"><div><h1>Settings</h1></div></header>
     <div class="set">
+      <section class="card" id="accounts-card"><h2>Accounts</h2>
+        <p>The app reads the day’s meetings of every account by itself, where you do not see it, and opens each meeting with the account that has it. An account’s session is kept on this computer. It gives access to the whole account, and any program that runs as your user can read it.</p>
+        <div id="accounts"></div>
+        <div class="line"><button class="gbtn" data-connect data-ic="plus">Connect a Google account</button><button class="gbtn" id="connect-slack">Connect Slack</button></div>
+        <p class="state">Removing an account ends its session at Google and erases what it left here. Its recordings stay. Removing the last one also disconnects Google Calendar.</p>
+      </section>
       <section class="card"><h2>Recording calls</h2>
         <p>The sound, each camera and Meet’s captions are recorded on this computer. The app tells nobody in the call: telling the other people is up to you.</p>
         <button class="switch" id="auto" role="switch" aria-checked="true"><i></i>Record every call automatically</button>
@@ -194,13 +216,9 @@
           <p class="state">A private channel only shows up here after somebody writes /invite @Kikimimi in it. <button class="lk" type="button" id="other-slack">Use another workspace</button></p>
         </form>
       </section>
-      <section class="card"><h2>Google Calendar</h2>
+      <section class="card" id="calendar-card" hidden><h2>Google Calendar</h2>
         <p id="agenda-says"></p>
         <div class="line"><button class="gbtn" id="agenda-do"></button></div>
-      </section>
-      <section class="card"><h2>Google account</h2>
-        <p>Your account’s session is kept on this computer, so that Meet opens signed in. It gives access to the whole account, and any program that runs as your user can read it. Signing out ends the session at Google, erases what it left here and disconnects the calendar. The recordings stay.</p>
-        <div class="line"><button class="gbtn" id="sign-out">Sign out</button></div>
       </section>
     </div>
   </section>

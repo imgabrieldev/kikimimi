@@ -32,12 +32,13 @@ export function redraw(before, now) {
   before.replaceWith(now);
   return now;
 }
-/** Puts these in a box, when they are not what it has. */
+/** Puts these in a box, and leaves alone what is there already: a line that comes or goes takes nobody's click. */
 export function put(box, all) {
-  if (all.length === box.children.length && all.every((one, i) => one === box.children[i])) return;
   const focused = document.activeElement;
-  box.replaceChildren(...all);
-  if (box.contains(focused)) focused.focus();
+  for (const one of [...box.children]) if (!all.includes(one)) one.remove();
+  all.forEach((one, i) => { if (one !== box.children[i]) box.insertBefore(one, box.children[i] ?? null); });
+  // What had to change its place has lost the keyboard.
+  if (document.activeElement !== focused && box.contains(focused)) focused.focus({ preventScroll: true });
 }
 /** The row of each thing in a list. It is made once for each key, and shown again each time. */
 export function each(rows, things, keyOf, make) {
@@ -60,9 +61,11 @@ export function options(menu, all, chosen) {
   if (menu.value !== String(chosen)) menu.value = chosen;
 }
 
+/** Goes to a screen, as the user does. */
+export const toTab = (tab) => document.querySelector(`[role=tab][data-tab=${tab}]`).click();
 /** Goes to a card of the settings. */
 export function toSettings(card) {
-  document.querySelector('[role=tab][data-tab=settings]').click();
+  toTab('settings');
   $(card).scrollIntoView({ block: 'start' });
 }
 
@@ -83,10 +86,15 @@ export function twice(button, sure, act) {
 export function inTurn(read) {
   let going = null, again = false;
   const go = async () => {
-    do {
-      again = false;
-      try { await read(); } catch (e) { if (!again) throw e; }
-    } while (again);
+    try {
+      do {
+        again = false;
+        try { await read(); } catch (e) { if (!again) throw e; }
+      } while (again);
+    } finally {
+      // Here and not when the promise is kept: who asks in between would wait for one that is over.
+      going = null;
+    }
   };
-  return () => { again = true; return (going ??= go().finally(() => { going = null; })); };
+  return () => { again = true; return (going ??= go()); };
 }

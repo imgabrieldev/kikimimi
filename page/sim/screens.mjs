@@ -31,17 +31,18 @@ const windowAnswers = {
   window: () => ({ wide: true, pad: 0, seq: 1, tab: inFront }),
   tab: (to) => { inFront = to.tab; },
   viewport: () => null,
-  join: () => null,
-  home: () => null,
   reveal: () => null,
   "show-download": () => null,
   drives: () => ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
-  open: ({ link }) => {
-    if (!/[a-z]{3}-[a-z]{4}-[a-z]{3}/.test(link)) throw new Error("that is not a Meet call");
-    return null;
-  },
   agenda: () => agenda ?? desk("agenda"),
 };
+// Whatever opens Meet's page brings the call's tab to the front.
+for (const what of ["open", "join", "new-call", "meet-page"])
+  windowAnswers[what] = async (data) => {
+    await desk(what, data);
+    void page.evaluate(() => window.__shell.on({ kind: "tab", tab: "call" }));
+    return null;
+  };
 const service = await channels({ pause: 1500 });
 const { page, origin, asked, tell, desk, close } = await openApp(folder, {
   answers: windowAnswers,
@@ -62,7 +63,16 @@ const until = async (what, check) => {
   return expect(false, what);
 };
 const tab = (name) => page.click(`[role=tab][data-tab=${name}]`);
-const TABS = ["home", "library", "agenda", "settings"];
+const TABS = ["home", "call", "library", "agenda", "settings"];
+/** As Meet's page says where it is: before a call, or back at the day's meetings. */
+const stands = (code) => tell({ event: { kind: "presence", t: Date.now(), code, title: "Meet", in_call: false } });
+const ofMeet = async () => (await page.getAttribute("body", "class"))?.includes("onpage") ?? false;
+/** Meet's page goes, and the call's tab is the app's own screen again. */
+const left = async () => {
+  stands("abc-defg-hij");
+  stands(null);
+  await until("the call's tab is the app's again", async () => !(await ofMeet()));
+};
 /** As the app tells how far the video of the newest recording is. */
 const film = (video) => page.evaluate((e) => window.__shell.on(e), { kind: "video", id: kept[0].id, video });
 const openFirst = async () => {
@@ -77,8 +87,10 @@ const fits = async (width, wide) => {
     // With a video being made, which has more to show than one that is there.
     await film({ is: "making", share: 42 });
     const over = await page.evaluate(() => {
-      const { right } = document.getElementById("main").getBoundingClientRect();
-      const out = [...document.querySelectorAll("#main *")].filter((e) => e.checkVisibility() && !e.closest("svg, .strip, .trk, option") && e.getBoundingClientRect().right > right + 1);
+      const out = ["#main", ".accs"].flatMap((name) => {
+        const box = document.querySelector(name), { right } = box.getBoundingClientRect();
+        return [...box.querySelectorAll("*")].filter((e) => e.checkVisibility() && !e.closest("svg, .strip, .trk, option") && e.getBoundingClientRect().right > right + 1);
+      });
       // What is said of the recording and of the next meeting is there to its last word.
       const said = [...document.querySelectorAll("#lamp-s, .m.nx small")].filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth);
       out.push(...said);
@@ -102,7 +114,8 @@ const fits = async (width, wide) => {
 const kept = await desk("recordings");
 await page.goto(`${origin}/?lang=pt-BR`);
 await until("the home screen lists the recordings", async () => (await page.locator("#recent .rc").count()) === kept.length);
-expect((await text("#home .day")).includes("página inicial do Meet"), "the home screen says where the meetings come from");
+expect((await text("#home .day")).includes("Procurando as reuniões de hoje"), "and says that the day's meetings are being looked for");
+expect((await text("#side")).includes("Davi Melo"), "the account that was there before is beside them");
 await page.waitForTimeout(2500);
 await shot("home");
 
@@ -127,13 +140,20 @@ const seen = async (meetings) => {
   await desk("state");
   await page.evaluate(() => window.__shell.on({ kind: "agenda" }));
 };
+tell({ event: { kind: "account", t: now, name: "Davi Melo", address: "davi@example.com" } });
 await seen([]);
 await until("a page without meetings is not called a free day", async () => (await text("#home .day")).includes("Não encontrei"));
 await seen([{ title: "Do Meet", start: now - 60_000, end: now + HOUR, code: null, card: "abc_20261223T143000Z" }]);
 await until("what Meet's page shows is on the home screen", async () => (await text("#home .day")).includes("Do Meet"));
 await shot("home-meetings");
 await page.click("#home .day .btn");
-await until("and is joined by its card", async () => hasAsked("join", { card: "abc_20261223T143000Z" }));
+await until("and is joined by its card, with the account that has it", async () => hasAsked("join", { account: 1, card: "abc_20261223T143000Z" }));
+await until("which the call's tab says until the call is there", async () => (await text("#call-now")).includes("Abrindo a reunião"));
+await shot("call-opening");
+stands("abc-defg-hij");
+await until("and then it is Meet's page that shows", ofMeet);
+await shot("call-of-meet");
+await left();
 await tab("home");
 
 agenda = {
@@ -145,14 +165,17 @@ agenda = {
 };
 await tab("agenda");
 await until("the agenda shows the day", async () => (await text("#agenda .day")).includes("Planejamento"));
+await shot("agenda");
+await tab("call");
+await until("the call's tab has the next meeting alone", async () => (await text("#call .day")).includes("Planejamento") && !(await text("#call .day")).includes("Weekly"));
 await page.fill("#link", "https://example.com/call");
 await page.click("#join button");
 await until("a link that is not Meet's is refused", () => page.isVisible("#link-error"));
-await shot("agenda");
+await shot("call");
 await page.fill("#link", "https://meet.google.com/abc-defg-hij");
 await page.click("#join button");
-await until("a Meet link opens the call's tab", async () => (await page.getAttribute("body", "data-tab")) === "call");
-await shot("call");
+await until("a Meet link opens Meet's page there", ofMeet);
+await left();
 
 await tab("library");
 await page.fill("#q-list", "amanha");
@@ -302,6 +325,7 @@ if (kept.length > 1) {
 
 await tab("settings");
 await until("the settings show the account's name", async () => (await page.inputValue("#own-name")) === "Davi Melo");
+expect((await page.locator("#accounts .acc b").allInnerTexts()).join() === "Davi Melo,Time", "every account is listed, and the workspaces of Slack");
 await page.click("#auto");
 await until("the switch is saved", async () => (await desk("settings")).record_automatically === false);
 expect((await page.inputValue("#language")) === "pt-BR", "the captions are in the language of where the computer is, unless another is chosen");
@@ -341,7 +365,16 @@ windowAnswers.state = () => ({ now: { kind: "recording", id: "x", since }, in_ca
 await page.evaluate((t) => window.__shell.on({ kind: "recording", id: "x", since: t, title: "" }), since);
 await until("the control says it records", async () => (await text("#lamp-b")).startsWith("Gravando 01:"));
 await until("and where it goes", async () => (await text("#lamp-s")).includes("Vai para daily"));
+// Three accounts, of which two need the user, and a day that they were read for.
+const one = { id: 1, service: "google", name: "Davi Melo", address: "davi@example.com", is: "connected", read_at: now };
+const three = [one, { ...one, id: 2, address: `davi@${LONG}.example`, is: "signed_out" }, { ...one, id: 3, address: "davi@example.org", is: "silent" }];
+const ways = three.map(({ id }) => ({ account: id, card: `d_${id}` }));
+const theirs = (title, from, to, ...ways) => ({ title, start: now + from * HOUR, end: now + to * HOUR, code: null, people: [], ways });
+const oneDay = { state: "read", from: "meet", at: now, meetings: [theirs("Weekly", -2, -1, ways[0]), theirs(`Planejamento${LONG}`, 0.2, 1, ...ways), theirs("Almoço", 2, 3, ways[1])] };
 const fitsEverywhere = async () => {
+  Object.assign(windowAnswers, { accounts: () => ({ accounts: three, signing_in: null, waits_for: 2, call: null }), agenda: () => oneDay });
+  await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
+  await until("three accounts have one day", async () => (await page.locator("#home .day .foot").count()) === 2);
   await fits(1180, true);
   await fits(960, true);
   for (const width of [959, 760, 380]) {
@@ -351,6 +384,9 @@ const fitsEverywhere = async () => {
     const inOrder = boxes.every((box, i) => box && box.x >= (i ? boxes[i - 1].x + boxes[i - 1].width : 0) && box.x + box.width <= width);
     expect(inOrder, `at ${width} points the bar has room for all of it: ${JSON.stringify(boxes)}`);
   }
+  delete windowAnswers.accounts;
+  windowAnswers.agenda = () => agenda ?? desk("agenda");
+  await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
 };
 await fitsEverywhere();
 
@@ -363,6 +399,18 @@ await until("where it was", () => page.isVisible("#settings"));
 expect((await page.locator("[role=tab] span").allInnerTexts()).join() === "Home,Call,Recordings,Meetings,Settings", "with its tabs in English");
 await until("and what it records is said in English", async () => (await text("#lamp-b")).startsWith("Recording 01:") && /^Goes to daily.* when it ends\.$/.test(await text("#lamp-s")));
 await fitsEverywhere();
+
+await page.setViewportSize({ width: 1360, height: 860 });
+await tab("settings");
+const gone = page.locator("#accounts .acc", { hasText: "Davi Melo" }).locator("button").last();
+await gone.click();
+expect((await desk("accounts")).accounts.length === 1, "one click does not remove an account");
+await gone.click();
+await until("the second click does", async () => (await desk("accounts")).accounts.length === 0);
+agenda = undefined;
+await tab("home");
+await until("and the day asks for one", async () => (await text("#home .day")).includes("Connect your Google account"));
+await shot("no-account");
 
 await close();
 service.close();

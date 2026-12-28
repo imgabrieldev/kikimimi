@@ -1,6 +1,8 @@
 //! The rules, with no I/O. Times are integer milliseconds: since 1970 when they come from a clock,
 //! since the start of the recording when they are inside one.
 
+pub mod account;
+pub mod agenda;
 pub mod caption;
 pub mod civil;
 pub mod export;
@@ -11,6 +13,7 @@ pub mod meeting;
 pub mod message;
 pub mod mosaic;
 pub mod outbox;
+pub mod pages;
 pub mod presence;
 pub mod recording;
 pub mod schedule;

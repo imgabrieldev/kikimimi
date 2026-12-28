@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use recorder_core::adapters::driven::account_pages::MemoryPages;
+use recorder_core::adapters::driven::account_store::FileAccounts;
 use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
@@ -32,6 +34,8 @@ fn desk(folder: &Path) -> Result<Arc<Desk>, String> {
         clock: Arc::new(SystemClock),
         finisher: Arc::new(CommandFinisher::new(folder)),
         schedule: Arc::new(MemorySchedule::default()),
+        accounts: Arc::new(FileAccounts(folder.join("accounts.json"))),
+        pages: Arc::new(MemoryPages::default()),
         settings: Arc::new(FileSettings(folder.join("settings.json"))),
         outbox: Arc::new(FileOutbox(folder.join("sending.json"))),
         maker: Arc::new(FfmpegVideoMaker::new(folder, folder.join("sending"))),

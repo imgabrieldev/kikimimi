@@ -1,7 +1,7 @@
 {
   "identifier": "meet",
-  "description": "Meet's own pages may say what they see and give what they recorded, and nothing else. No other site shown in the call's web view, the sign-in's included, may call the app.",
-  "webviews": ["meet"],
+  "description": "Meet's own pages may say what they see and give what they recorded, and nothing else. No other site shown in an account's web view, the sign-in's included, may call the app.",
+  "webviews": ["account-*", "sign-in-*"],
   "local": false,
   "remote": { "urls": ["https://meet.google.com/*"] },
   "permissions": ["allow-feed-event", "allow-feed-piece"]

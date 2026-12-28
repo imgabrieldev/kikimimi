@@ -1,3 +1,5 @@
+pub mod account_pages;
+pub mod account_store;
 pub mod backup;
 pub mod catalog;
 pub mod clock;

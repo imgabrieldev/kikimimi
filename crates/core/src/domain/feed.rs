@@ -63,10 +63,12 @@ pub enum FeedEvent {
         t: EpochMs,
         meetings: Vec<ScheduledMeeting>,
     },
-    /// The name on the Google account, when the page shows it.
+    /// The name and the address of the account the page is of, when it shows them.
     Account {
         t: EpochMs,
         name: String,
+        #[serde(default)]
+        address: String,
     },
     /// Something the page could not do. Written down in the recording, and shown with it.
     Problem {

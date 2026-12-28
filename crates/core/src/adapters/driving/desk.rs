@@ -9,18 +9,21 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::accounts::{Reception, ReceptionPorts};
 use super::sending::{Sending, SendingPorts};
 use super::videos::{Videos, VideosPorts};
 use crate::application::complete::{complete, finished, BackupState};
 use crate::application::live::{LivePorts, LiveRecorder, Notice};
 use crate::application::{library, recover};
+use crate::domain::account::AccountId;
 use crate::domain::feed::{FeedEvent, TrackMedia};
 use crate::domain::language::Language;
-use crate::domain::meeting::MeetingCode;
+use crate::domain::pages::{Landed, Page};
 use crate::domain::recording::{Recording, RecordingId};
 use crate::domain::schedule::ScheduledMeeting;
 use crate::domain::settings::{Look, Settings};
-use crate::domain::EpochMs;
+use crate::ports::driven::account_pages::AccountPages;
+use crate::ports::driven::account_store::AccountStore;
 use crate::ports::driven::backup::Backup;
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::clock::Clock;
@@ -47,6 +50,8 @@ pub struct DeskPorts {
     pub clock: Arc<dyn Clock>,
     pub finisher: Arc<dyn MediaFinisher>,
     pub schedule: Arc<dyn Schedule>,
+    pub accounts: Arc<dyn AccountStore>,
+    pub pages: Arc<dyn AccountPages>,
     pub settings: Arc<dyn SettingsStore>,
     pub outbox: Arc<dyn OutboxStore>,
     pub maker: Arc<dyn VideoMaker>,
@@ -72,12 +77,11 @@ pub struct Desk {
     recorder: Mutex<LiveRecorder>,
     settings: Mutex<Settings>,
     work: Mutex<Option<Sender<RecordingId>>>,
+    reception: Reception,
     videos: Videos,
     sending: Sending,
     /// Wakes the thread that makes videos and sends them.
     bell: Mutex<Option<Sender<()>>>,
-    /// The meetings Meet's own page showed, and when: the agenda of whoever connected no calendar.
-    on_page: Mutex<Option<(EpochMs, Vec<ScheduledMeeting>)>>,
 }
 
 fn text(error: impl ToString) -> String {
@@ -102,6 +106,12 @@ impl Desk {
         if kept != indexed {
             recover::rebuild_catalog(ports.store.as_ref(), ports.catalog.as_ref()).map_err(text)?;
         }
+        let reception = ReceptionPorts {
+            pages: ports.pages.clone(),
+            store: ports.accounts.clone(),
+            clock: ports.clock.clone(),
+            tell: ports.tell.clone(),
+        };
         let videos = Videos::new(VideosPorts {
             store: ports.store.clone(),
             clock: ports.clock.clone(),
@@ -121,12 +131,12 @@ impl Desk {
         });
         let desk = Arc::new(Self {
             recorder: Mutex::new(LiveRecorder::new(live, settings.clone())),
+            reception: Reception::new(reception, &settings.own_name),
             settings: Mutex::new(settings),
             work: Mutex::new(None),
             videos,
             sending,
             bell: Mutex::new(None),
-            on_page: Mutex::new(None),
             ports,
         });
         // Oldest first, and all of them before anything is made: the call that ended last is the next.
@@ -251,24 +261,57 @@ impl Desk {
         }
     }
 
-    pub fn event(&self, event: FeedEvent) {
-        if let FeedEvent::Agenda { t, meetings } = event {
-            return self.page_agenda(Some((t, meetings)));
+    pub fn event(&self, from: Page, event: FeedEvent) {
+        let of_the_call = self.reception.hears(from, &event);
+        if matches!(event, FeedEvent::Agenda { .. }) {
+            self.new_agenda();
+        } else if of_the_call {
+            self.with_recorder(|recorder| recorder.event(event));
         }
-        self.with_recorder(|recorder| recorder.event(event));
     }
 
-    pub fn piece(&self, track: &str, seq: u64, bytes: &[u8]) {
-        self.with_recorder(|recorder| recorder.piece(track, seq, bytes));
+    pub fn piece(&self, from: AccountId, track: &str, seq: u64, bytes: &[u8]) {
+        if self.reception.is_calling(from) {
+            self.with_recorder(|recorder| recorder.piece(track, seq, bytes));
+        }
     }
 
-    pub fn page_lost(&self) {
-        self.with_recorder(LiveRecorder::page_lost);
+    /// The page of an account went away, or another one came in its place.
+    pub fn page_lost(&self, from: AccountId) {
+        if self.reception.is_calling(from) {
+            self.with_recorder(LiveRecorder::page_lost);
+        }
+        self.page_came(from);
+    }
+
+    /// What the page of an account says is of the place it was sent to.
+    pub fn page_came(&self, from: AccountId) {
+        self.reception.came(from);
+    }
+
+    pub fn landed(&self, page: Page, landed: Landed) {
+        self.reception.landed(page, landed);
+    }
+
+    pub fn sign_in_closed(&self, id: AccountId) {
+        self.reception.sign_in_closed(id);
+    }
+
+    /// Whether the user looks at the call's tab.
+    pub fn look_at_call(&self, at_call: bool) {
+        self.reception.look(at_call);
     }
 
     /// Once a second.
     pub fn tick(&self) {
         self.with_recorder(LiveRecorder::tick);
+        self.reception.tick(self.is_busy());
+    }
+
+    /// A call is on, or its recording still gets its last pieces.
+    fn is_busy(&self) -> bool {
+        let recorder = self.recorder.lock().expect("the recorder's lock");
+        recorder.in_call() || recorder.current().is_some()
     }
 
     pub fn record(&self, on: bool) {
@@ -279,28 +322,48 @@ impl Desk {
         self.recorder.lock().expect("the recorder's lock").current().is_some()
     }
 
-    fn page_agenda(&self, read: Option<(EpochMs, Vec<ScheduledMeeting>)>) {
+    /// The accounts' pages showed other meetings than before.
+    fn new_agenda(&self) {
         if !self.ports.schedule.connected() {
-            let meetings = read.as_ref().map(|(_, meetings)| meetings.clone()).unwrap_or_default();
+            let meetings = self.reception.meetings().into_iter().map(|shared| shared.meeting).collect();
             self.recorder.lock().expect("the recorder's lock").set_agenda(meetings);
         }
-        *self.on_page.lock().expect("the page's agenda's lock") = read;
         (self.ports.tell)(json!({ "kind": "agenda" }));
     }
 
-    /// Nothing of the account that left stays.
-    pub fn signed_out(&self) -> Result<(), String> {
-        let left = self.ports.schedule.disconnect().map_err(text);
-        self.page_agenda(None);
-        left
+    /// Nothing of an account that leaves stays but its recordings. Nobody here knows whose a calendar is, so it goes with
+    /// the last one.
+    fn remove_account(&self, data: &Value) -> Result<Value, String> {
+        if self.is_busy() {
+            return Err("the call has to end first".into());
+        }
+        let nobody_left = self.reception.remove(data)?;
+        let left = if nobody_left { self.ports.schedule.disconnect().map_err(text) } else { Ok(()) };
+        self.new_agenda();
+        left.map(|()| Value::Null)
+    }
+
+    /// The accounts' questions, and what opens in the call's tab.
+    fn at_reception(&self, what: &str, data: &Value) -> Option<Result<Value, String>> {
+        // Whoever asks for another meeting leaves the call they are in for it. These two do not say so clearly enough.
+        if matches!(what, "new-call" | "meet-page") && self.reception.is_in_call() {
+            return Some(Ok(Value::Null));
+        }
+        let caller = self.reception.calling();
+        let answer = self.reception.ask(what, data)?;
+        // The page of the call there was is gone, and it says nothing of that.
+        if caller.is_some() && caller != self.reception.calling() {
+            self.with_recorder(LiveRecorder::page_lost);
+        }
+        Some(answer)
     }
 
     /// Reads the day's meetings, for the screens and for the name of the next recording.
-    pub fn read_agenda(&self) -> Result<Value, ScheduleError> {
+    pub fn read_agenda(&self) -> Result<Vec<ScheduledMeeting>, ScheduleError> {
         let now = self.ports.clock.now();
         let meetings = self.ports.schedule.between(now - 12 * HOUR_MS, now + 36 * HOUR_MS)?;
         self.recorder.lock().expect("the recorder's lock").set_agenda(meetings.clone());
-        Ok(json!(meetings))
+        Ok(meetings)
     }
 
     /// Answers a screen. `None` for a question that is not the desk's.
@@ -340,7 +403,11 @@ impl Desk {
                 (self.ports.show)(&page);
                 Value::Null
             }),
+            "remove-account" => self.remove_account(data),
             _ => {
+                if let Some(answer) = self.at_reception(what, data) {
+                    return Some(answer);
+                }
                 let of_a_video = self.videos.ask(what, data);
                 let answer = of_a_video.or_else(|| self.sending.ask(what, data, self.language()))?;
                 self.ring();
@@ -414,15 +481,13 @@ impl Desk {
     /// Never an empty day in place of a calendar that did not answer.
     fn agenda(&self) -> Value {
         match self.read_agenda() {
-            Ok(meetings) => json!({ "state": "read", "from": "calendar", "meetings": meetings }),
+            Ok(meetings) => {
+                json!({ "state": "read", "from": "calendar", "meetings": self.reception.whose(meetings) })
+            }
             Err(ScheduleError::NotConnected) => {
-                let can_connect = self.ports.schedule.can_connect();
-                match &*self.on_page.lock().expect("the page's agenda's lock") {
-                    Some((at, meetings)) => json!({
-                        "state": "read", "from": "meet", "at": at, "meetings": meetings, "can_connect": can_connect
-                    }),
-                    None => json!({ "state": "not_connected", "can_connect": can_connect }),
-                }
+                let mut of_the_accounts = self.reception.agenda();
+                of_the_accounts["can_connect"] = json!(self.ports.schedule.can_connect());
+                of_the_accounts
             }
             Err(ScheduleError::Refused) => json!({ "state": "refused" }),
             Err(ScheduleError::Unreachable(why)) => json!({ "state": "unreachable", "why": why }),
@@ -432,9 +497,4 @@ impl Desk {
 
 fn id(data: &Value) -> Result<RecordingId, String> {
     data["id"].as_str().and_then(RecordingId::parse).ok_or_else(|| "that is not a recording".to_string())
-}
-
-/// The address to open for what a person pasted, and nothing that is not a Meet call.
-pub fn meet_address(pasted: &str) -> Option<String> {
-    MeetingCode::parse(pasted).map(|code| code.link())
 }

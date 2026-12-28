@@ -45,7 +45,9 @@ export interface MeetOptions {
   settingsIcons?: boolean;
   /** Whether the list of languages waits for its tab to be opened. */
   lazyTab?: boolean;
+  /** Whose session it is. */
   me?: string;
+  address?: string;
 }
 
 export interface Person {
@@ -82,6 +84,7 @@ export class FakeMeet {
       settingsIcons: true,
       lazyTab: false,
       me: "Davi Melo",
+      address: "davi@example.com",
       ...options,
     };
     this.words = WORDS[this.#options.language];
@@ -89,7 +92,7 @@ export class FakeMeet {
     this.captionsOn = this.#options.captionsOn;
     this.spoken = this.#options.spoken;
     document.documentElement.lang = this.#options.language;
-    const account = this.#el("a", { "aria-label": `${this.words.account}: ${this.me.name} \n(someone@example.com)` });
+    const account = this.#el("a", { "aria-label": `${this.words.account}: ${this.me.name} \n(${this.#options.address})` });
     this.#tiles = this.#el("main");
     this.#toolbar = this.#el("div", { "data-sim": "toolbar" });
     document.body.append(account, this.#tiles);

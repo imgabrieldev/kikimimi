@@ -69,12 +69,12 @@ const CALLS = [
   { title: "Product weekly", code: PRODUCT, start: at("10", "16:00"), minutes: 47, people: [EVA, ANA, BIA, ME], first: "Three things today: the release, the survey and the visit.", seed: 31 },
   { title: "Product weekly", code: PRODUCT, start: at("03", "16:02"), minutes: 44, people: [EVA, ANA, BIA, ME], first: "The numbers of November are in.", seed: 60 },
 ];
-const DAY = [
-  { title: "Team daily", start: at("17", "09:30"), end: at("17", "09:45"), code: DAILY, people: [ANA, BIA, CAIO] },
-  { title: "Interview with Eva", start: at("17", "14:00"), end: at("17", "14:30"), code: "int-evie-wab", people: [EVA] },
-  { title: "Product weekly", start: at("17", "16:00"), end: at("17", "17:00"), code: PRODUCT, people: [ANA, BIA, EVA] },
-  { title: "One on one with Ana", start: at("17", "17:30"), end: at("17", "18:00"), code: "one-onon-ana", people: [ANA] },
-];
+const READ = { service: "google", name: ME, is: "connected", read_at: NOW - 4 * 60_000 };
+const ACCOUNTS = [{ ...READ, id: 1, address: "davi@readingroom.example" }, { ...READ, id: 2, address: "davi.melo@example.com" }];
+const [WORK, HOME] = ACCOUNTS.map(({ id }) => id);
+/** As Meet's page gives it: no code, and nobody's name. */
+const met = (title, from, to, account) => ({ title, start: at("17", from), end: at("17", to), code: null, people: [], ways: [{ account, card: title }] });
+const DAY = [met("Team daily", "09:30", "09:45", WORK), met("Interview with Eva", "14:00", "14:30", WORK), met("Product weekly", "16:00", "17:00", WORK), met("Book club", "19:00", "20:00", HOME)];
 
 // ---- the recordings, as the app leaves them on the disk
 const ffmpeg = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
@@ -128,7 +128,8 @@ const nothing = () => null;
 const { page, origin, desk, close } = await openApp(folder, {
   answers: {
     window: () => ({ wide: true, pad: 0, seq: 1, tab: "home" }), tab: nothing, viewport: nothing, drives: () => [],
-    agenda: () => ({ state: "read", from: "calendar", meetings: DAY }),
+    accounts: () => ({ accounts: ACCOUNTS, signing_in: null, waits_for: null, call: null }),
+    agenda: () => ({ state: "read", from: "meet", at: NOW - 4 * 60_000, meetings: DAY }),
   },
   env: { ...service.env, LANG: "en_US.UTF-8", TZ: "America/Sao_Paulo" },
   look: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "America/Sao_Paulo", colorScheme: "light" },

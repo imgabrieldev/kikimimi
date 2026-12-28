@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { InCall, meetingCode, readAccountName, readMuted, readTiles } from "../src/meet/call.ts";
+import { InCall, meetingCode, readAccount, readMuted, readTiles } from "../src/meet/call.ts";
 import { CaptionReader, findRegion, setHidden } from "../src/meet/captions.ts";
 import { CaptionsSwitch } from "../src/meet/captionsSwitch.ts";
 import { ANA, BIA, meet, named, PAGES } from "./helpers.ts";
 
 const CODE = "abc-defg-hij";
+/** The call's connections: one that is up, one that broke, and none. */
+const UP = { connected: () => true, any: () => true };
+const BROKEN = { connected: () => false, any: () => true };
+const NONE = { connected: () => false, any: () => false };
 
 for (const options of PAGES) {
   describe(`Meet in ${named(options)}`, () => {
@@ -14,9 +18,9 @@ for (const options of PAGES) {
         const { fake, document } = meet({ ...options, captionsOn });
         const inCall = new InCall();
         fake.lobby();
-        assert.equal(inCall.read(document, CODE, true), false);
+        assert.equal(inCall.read(document, CODE, UP, 0), false);
         fake.join();
-        assert.equal(inCall.read(document, CODE, true), true);
+        assert.equal(inCall.read(document, CODE, UP, 1), true);
       }
     });
 
@@ -186,15 +190,31 @@ describe("the call", () => {
     const { fake, document } = meet();
     const inCall = new InCall();
     fake.join();
-    assert.equal(inCall.read(document, CODE, true), true);
+    assert.equal(inCall.read(document, CODE, UP, 1_000), true);
     fake.setToolbar(false);
-    assert.equal(inCall.read(document, CODE, true), true);
-    assert.equal(inCall.read(document, "zzz-zzzz-zzz", true), false, "another call was not seen yet");
+    assert.equal(inCall.read(document, CODE, UP, 2_000), true);
+    assert.equal(inCall.read(document, "zzz-zzzz-zzz", UP, 3_000), false, "another call was not seen yet");
     fake.setToolbar(true);
-    inCall.read(document, CODE, true);
+    inCall.read(document, CODE, UP, 4_000);
     fake.leave();
-    assert.equal(inCall.read(document, CODE, false), false);
-    assert.equal(inCall.read(document, CODE, true), false, "the address alone does not bring it back");
+    assert.equal(inCall.read(document, CODE, NONE, 5_000), false);
+    assert.equal(inCall.read(document, CODE, NONE, 24_000), false);
+    assert.equal(inCall.read(document, CODE, UP, 25_000), false, "the address alone does not bring it back");
+  });
+
+  it("is still the same one when a connection that broke is back, while the toolbar is away", () => {
+    const { fake, document } = meet();
+    const inCall = new InCall();
+    fake.join();
+    inCall.read(document, CODE, UP, 1_000);
+    fake.setToolbar(false);
+    assert.equal(inCall.read(document, CODE, BROKEN, 2_000), false);
+    assert.equal(inCall.read(document, CODE, BROKEN, 300_000), false, "however long that takes");
+    assert.equal(inCall.read(document, CODE, UP, 301_000), true);
+    // The broken one is closed before the next is made.
+    assert.equal(inCall.read(document, CODE, NONE, 302_000), false);
+    assert.equal(inCall.read(document, CODE, NONE, 320_999), false);
+    assert.equal(inCall.read(document, CODE, UP, 320_999), true);
   });
 
   it("has its code in the address, and other pages have none", () => {
@@ -220,11 +240,18 @@ describe("the call", () => {
     assert.equal(readMuted(document), true);
   });
 
-  it("learns the account's name in either language, and nothing from another label", () => {
+  it("learns whose account it is in either language, and nothing from another label", () => {
     for (const language of ["en", "pt"] as const)
-      assert.equal(readAccountName(meet({ language }).document), "Davi Melo");
+      assert.deepEqual(readAccount(meet({ language }).document), { name: "Davi Melo", address: "davi@example.com" });
+    assert.deepEqual(
+      readAccount(meet({ me: "Bia (RH) Reis", address: "Bia.Reis@Example.com" }).document),
+      { name: "Bia (RH) Reis", address: "bia.reis@example.com" },
+    );
+    const wide = meet().document;
+    wide.body.innerHTML = '<a aria-label="Google 账号\uFF1ACaio Lima (caio@example.com)"></a>';
+    assert.deepEqual(readAccount(wide), { name: "Caio Lima", address: "caio@example.com" }, "some languages have a wide colon");
     const { document } = meet();
     document.body.innerHTML = '<a aria-label="Write to help@example.com"></a>';
-    assert.equal(readAccountName(document), null);
+    assert.equal(readAccount(document), null);
   });
 });

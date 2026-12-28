@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Opens the app on a virtual screen, on Linux, over a folder of recordings, and takes pictures of the tabs.
-# It shows that the window, the two web views and the commands work together. The app itself is for macOS.
+# It shows that the window, its web views and the commands work together. The app itself is for macOS.
 #   scripts/linux-app.sh <folder of recordings> <folder for the pictures>
 set -euo pipefail
 cd "$(dirname "$0")/.."

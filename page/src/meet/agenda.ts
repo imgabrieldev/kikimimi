@@ -16,8 +16,8 @@ export function isHome(path: string): boolean {
 }
 
 /**
- * The meetings Meet shows for today, with the account the user signed in to for the calls. `null` when the page
- * has none, still draws itself, or shows another day: none of these is a free day.
+ * The meetings Meet shows for today to the account whose page this is. `null` when the page has none, still draws
+ * itself, or shows another day: none of these is a free day.
  *
  * The cards of both layouts were read in the source of MeetCat, and adapted from it; see NOTICE.
  */

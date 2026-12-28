@@ -1,5 +1,6 @@
 //! One suite for each port, run against every implementation of it.
 
+mod account_store;
 mod backup;
 mod catalog;
 mod downloads;

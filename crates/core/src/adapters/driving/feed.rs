@@ -1,5 +1,5 @@
-//! The app without its window: a call and the screens' questions over standard input and output, one JSON
-//! a line. The simulated call uses it.
+//! The app without its window: a call and the screens' questions over standard input and output, one JSON a line. The
+//! simulated call uses it. It is all of the first account.
 //!
 //! In: `{"event": …}`, `{"piece": {"track", "seq", "data"}}`, `{"lost": null}`,
 //! `{"question": {"number", "what", "data"}}`.
@@ -15,7 +15,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::desk::Desk;
+use crate::domain::account::AccountId;
 use crate::domain::feed::FeedEvent;
+use crate::domain::pages::Page;
 use crate::ports::driven::meeting_feed::MeetingFeed;
 
 #[derive(Deserialize)]
@@ -81,11 +83,15 @@ pub fn run(desk: Arc<Desk>, input: impl BufRead) -> Result<(), String> {
     });
     for line in input.lines() {
         match serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())? {
-            Said::Event(event) => desk.event(event),
-            Said::Piece { track, seq, data } => {
-                desk.piece(&track, seq, &STANDARD.decode(data).map_err(|e| e.to_string())?);
+            Said::Event(event) => {
+                // The one page there is here never goes anywhere, whatever the desk asks of it.
+                desk.page_came(AccountId::FIRST);
+                desk.event(Page::Own(AccountId::FIRST), event);
             }
-            Said::Lost(()) => desk.page_lost(),
+            Said::Piece { track, seq, data } => {
+                desk.piece(AccountId::FIRST, &track, seq, &STANDARD.decode(data).map_err(|e| e.to_string())?);
+            }
+            Said::Lost(()) => desk.page_lost(AccountId::FIRST),
             Said::Question { number, what, data } => {
                 let answer = desk.ask(&what, &data).unwrap_or_else(|| Err(format!("nobody answers {what}")));
                 print(&match answer {
@@ -95,6 +101,6 @@ pub fn run(desk: Arc<Desk>, input: impl BufRead) -> Result<(), String> {
             }
         }
     }
-    desk.page_lost();
+    desk.page_lost(AccountId::FIRST);
     Ok(())
 }

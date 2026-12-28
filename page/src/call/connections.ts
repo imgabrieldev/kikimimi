@@ -12,8 +12,10 @@ export class Connections {
   onTrack: () => void = () => {};
 
   /** Puts itself between the page and `RTCPeerConnection`. It has to run before the page's scripts. */
-  install(window: { RTCPeerConnection: typeof RTCPeerConnection }): void {
+  install(window: { RTCPeerConnection?: typeof RTCPeerConnection }): void {
     const Original = window.RTCPeerConnection;
+    // An engine that makes no calls still shows the day's meetings.
+    if (Original === undefined) return;
     const keep = (connection: RTCPeerConnection) => this.#keep(connection);
     // A subclass by `Reflect.construct` and not a wrapper object, so `instanceof` and statics still hold.
     window.RTCPeerConnection = new Proxy(Original, {
@@ -37,6 +39,11 @@ export class Connections {
     // `close()` tells nobody, so the closed ones are found by looking.
     for (const connection of this.#open) if (connection.connectionState === "closed") this.#open.delete(connection);
     return [...this.#open];
+  }
+
+  /** Whether there is any, be it one that broke. Whoever leaves a call closes them all. */
+  any(): boolean {
+    return this.#alive().length > 0;
   }
 
   connected(): boolean {

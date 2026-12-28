@@ -3,21 +3,13 @@
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
 
-use recorder_core::adapters::driving::desk::{meet_address, Desk};
+use recorder_core::adapters::driving::desk::Desk;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
+use crate::menu;
 use crate::shell::{self, Shell};
-use crate::{call, menu};
-
-const SIGN_OUT: &str = "https://accounts.google.com/Logout";
-/// How long Google's sign-out page has to end the session before what it left here is erased.
-const SIGNING_OUT: Duration = Duration::from_secs(5);
-
-const ERASING: Duration = Duration::from_secs(2);
 
 /// Opens a page or a folder with the program the user has for it.
 pub fn open_outside(what: &str) {
@@ -52,41 +44,14 @@ fn drives(home: &Path) -> Vec<String> {
     found
 }
 
-fn sign_out(app: &AppHandle, desk: &Desk) -> Result<(), String> {
-    if desk.is_recording() {
-        return Err("the recording has to end first".into());
-    }
-    let page = app.get_webview(call::LABEL).ok_or("the call's web view is gone")?;
-    call::go(app, &SIGN_OUT.parse().expect("Google's sign-out"));
-    thread::sleep(SIGNING_OUT);
-    page.clear_all_browsing_data().map_err(|e| e.to_string())?;
-    // The engine erases in the background and does not say when it ends.
-    thread::sleep(ERASING);
-    let agenda = desk.signed_out();
-    call::go(app, &call::MEET.parse().expect("Meet's address"));
-    agenda
-}
-
 fn answer(app: &AppHandle, what: &str, data: &Value) -> Result<Value, String> {
     let (desk, shell) = (app.state::<Arc<Desk>>(), app.state::<Shell>());
     match what {
         "window" => return Ok(shell.state()),
         "tab" => shell::set_tab(app, data["tab"].as_str().unwrap_or(""), false),
         "viewport" => shell.measured(data["seq"].as_u64().unwrap_or(0), data["h"].as_f64().unwrap_or(0.0)),
-        "open" => {
-            let address = meet_address(data["link"].as_str().unwrap_or("")).ok_or("that is not a Meet call")?;
-            call::go(app, &address.parse().map_err(|_| "that is not an address")?);
-            shell::set_tab(app, "call", true);
-        }
-        "join" => {
-            call::PageFeed(app.clone()).join(data["card"].as_str().ok_or("that is not a meeting")?);
-            shell::set_tab(app, "call", true);
-        }
-        // Meet's first page. A call that is open stays open.
-        "home" => {
-            if desk.ask("state", &Value::Null).ok_or("nobody answers")??["in_call"] != true && !desk.is_recording() {
-                call::go(app, &call::MEET.parse().expect("Meet's address"));
-            }
+        "open" | "join" | "new-call" | "meet-page" => {
+            desk.ask(what, data).ok_or("nobody answers")??;
             shell::set_tab(app, "call", true);
         }
         "reveal" => {
@@ -102,7 +67,6 @@ fn answer(app: &AppHandle, what: &str, data: &Value) -> Result<Value, String> {
             show_in_folder(file);
         }
         "drives" => return Ok(json!(drives(&app.path().home_dir().map_err(|e| e.to_string())?))),
-        "sign-out" => sign_out(app, &desk)?,
         "save-settings" => {
             let before = desk.language();
             desk.ask(what, data).ok_or("nobody answers")??;

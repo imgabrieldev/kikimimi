@@ -19,6 +19,9 @@ export function openScreens(language, answers) {
     },
   };
   window.HTMLElement.prototype.scrollIntoView = () => {};
+  // What the screens do again and again must not keep a test open that is over.
+  const every = globalThis.setInterval;
+  globalThis.setInterval = (act, ms) => every(act, ms).unref();
   // jsdom goes nowhere. Where the screens want to go stays in `search`.
   const location = { search: window.location.search };
   for (const [name, value] of Object.entries({ window, document, location, Event, EventTarget, navigator, innerHeight }))

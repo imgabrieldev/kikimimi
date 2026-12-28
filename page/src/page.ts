@@ -4,7 +4,7 @@ import { cardOf, hasCards, isHome, readAgenda } from "./meet/agenda.ts";
 import { CaptionReader, findRegion, setHidden } from "./meet/captions.ts";
 import { chooseLanguage } from "./meet/captionLanguage.ts";
 import { CaptionsSwitch } from "./meet/captionsSwitch.ts";
-import { InCall, meetingCode, readAccountName, readMuted, readTiles } from "./meet/call.ts";
+import { InCall, meetingCode, readAccount, readMuted, readTiles } from "./meet/call.ts";
 
 /** What the recorder of one call does for the page. */
 export interface Recorder {
@@ -33,7 +33,7 @@ const JOINING = "recorder-joining";
 export class MeetPage {
   readonly #document: Document;
   readonly #app: App;
-  readonly #connections: Pick<Connections, "connected">;
+  readonly #connections: Pick<Connections, "connected" | "any">;
   readonly #makeRecorder: (onBeat: () => void) => Recorder;
   readonly #inCall = new InCall();
   readonly #captions = new CaptionReader();
@@ -58,7 +58,7 @@ export class MeetPage {
   constructor(
     document: Document,
     app: App,
-    connections: Pick<Connections, "connected">,
+    connections: Pick<Connections, "connected" | "any">,
     makeRecorder: (onBeat: () => void) => Recorder,
     Observer: typeof MutationObserver = MutationObserver,
   ) {
@@ -126,8 +126,9 @@ export class MeetPage {
     if (now - this.#lastLook < LOOK_MS) return;
     this.#lastLook = now;
     this.#readPresence(now);
-    const name = readAccountName(this.#document);
-    if (name !== null) this.#tellOnce("account", { kind: "account", t: now, name });
+    const account = readAccount(this.#document);
+    // A day without meetings counts only once it is known whose it is, so it is told again after that.
+    if (account !== null && this.#tellOnce("account", { kind: "account", t: now, ...account })) this.#told.delete("agenda");
     if (isHome(this.#document.location.pathname)) {
       this.#joinIfAsked(now);
       this.#readAgenda(now);
@@ -143,7 +144,7 @@ export class MeetPage {
   #readPresence(now: number): void {
     const { location, title } = this.#document;
     const code = meetingCode(location.pathname);
-    const in_call = this.#inCall.read(this.#document, code, this.#connections.connected());
+    const in_call = this.#inCall.read(this.#document, code, this.#connections, now);
     this.#isInCall = in_call;
     const changed = this.#changed("presence", JSON.stringify([code, title, in_call]));
     if (!changed && now - this.#lastPresence < SIGN_OF_LIFE_MS) return;
@@ -232,8 +233,11 @@ export class MeetPage {
     this.#tellOnce("microphone", { kind: "microphone", t: now, muted: readMuted(this.#document) });
   }
 
-  #tellOnce(about: string, event: FeedEvent): void {
-    if (this.#changed(about, JSON.stringify({ ...event, t: 0 }))) this.#tell(event);
+  /** `true` when it was news. */
+  #tellOnce(about: string, event: FeedEvent): boolean {
+    const isNew = this.#changed(about, JSON.stringify({ ...event, t: 0 }));
+    if (isNew) this.#tell(event);
+    return isNew;
   }
 
   #changed(about: string, now: string): boolean {

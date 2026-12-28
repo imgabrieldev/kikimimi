@@ -1,5 +1,7 @@
 //! Grouped by resource, so the second implementation lands beside the first.
 
+pub mod account_pages;
+pub mod account_store;
 pub mod backup;
 pub mod catalog;
 pub mod clock;

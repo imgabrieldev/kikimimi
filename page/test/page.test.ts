@@ -9,7 +9,7 @@ function bench(t: TestContext, options: MeetOptions = {}) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
   const { fake, document, window } = meet(options);
   const told: FeedEvent[] = [];
-  const call = { connected: false, doubted: [] as string[], stopped: 0, scans: 0 };
+  const call = { connected: false, broken: false, doubted: [] as string[], stopped: 0, scans: 0 };
   const recorder: Recorder = {
     scan: () => void (call.scans += 1),
     settleDoubts: async () => {},
@@ -18,7 +18,8 @@ function bench(t: TestContext, options: MeetOptions = {}) {
     stop: async () => void (call.stopped += 1),
   };
   const app = { tell: async (event: FeedEvent) => void told.push(event), piece: async () => {} };
-  const page = new MeetPage(document, app, { connected: () => call.connected }, () => recorder, window.MutationObserver);
+  const connections = { connected: () => call.connected, any: () => call.connected || call.broken };
+  const page = new MeetPage(document, app, connections, () => recorder, window.MutationObserver);
   const seconds = (n: number) => {
     for (let i = 0; i < n; i += 1) {
       t.mock.timers.tick(1000);
@@ -48,6 +49,20 @@ describe("the page", () => {
     b.seconds(1);
     const [left] = b.take("presence");
     assert.equal(left?.kind === "presence" && left.in_call, false);
+  });
+
+  it("is back in the call when the connection is, with the toolbar still away", (t) => {
+    const b = bench(t);
+    b.call.connected = true;
+    b.fake.join();
+    b.seconds(1);
+    b.fake.setToolbar(false);
+    Object.assign(b.call, { connected: false, broken: true });
+    b.seconds(60);
+    b.call.connected = true;
+    b.seconds(1);
+    const states = b.take("presence").map((e) => e.kind === "presence" && e.in_call);
+    assert.deepEqual([states[0], states[1], states.at(-1)], [true, false, true]);
   });
 
   it("records nothing and reads no captions until the app asks", async (t) => {

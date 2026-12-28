@@ -1,7 +1,8 @@
-//! The window: where its two web views go, which tab is in front, and how the app ends.
+//! The window: where its web views go, which tab is in front, and how the app ends.
 //!
-//! In a wide window the call is beside the sidebar, in a narrow one under the bar of tabs. The screens' web view
-//! covers the call on every other tab. It is moved and never hidden, so the engine keeps the call going.
+//! In a wide window the call's page is beside the sidebar, in a narrow one under the bar of tabs, and the app's own screens
+//! have the rest. Every other page, and the call's own on another tab, is beside the window, where nobody sees it. It is
+//! moved and never hidden, so the engine keeps it going, and a page that is opened later never covers the screens.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -13,9 +14,9 @@ use recorder_core::adapters::driving::desk::Desk;
 use recorder_core::domain::settings::Look;
 use serde_json::{json, Value};
 use tauri::webview::{Color, WebviewBuilder};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Theme, WebviewUrl, WindowEvent};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Theme, WebviewUrl, WindowEvent, Wry};
 
-use crate::call;
+use crate::pages::WebPages;
 
 pub const SCREENS: &str = "ui";
 const WINDOW: &str = "main";
@@ -25,6 +26,8 @@ const SIDEBAR: f64 = 236.0;
 const TAB_BAR: f64 = 44.0;
 const WIDE: f64 = 960.0;
 const TITLE_BAR: f64 = 32.0;
+/// How far to the left of the window a page nobody should see begins: further than any window is wide.
+const OUT_OF_SIGHT: f64 = 10_000.0;
 /// How long the last pieces and the transcript may take when the app is closed in the middle of a call.
 const LAST_PIECES: Duration = Duration::from_secs(10);
 
@@ -40,11 +43,19 @@ struct Shape {
 /// Where each web view goes, in points: x, y, width, height.
 #[derive(Debug, PartialEq)]
 struct Layout {
+    /// The page in the call's tab. The others are as large.
     call: (f64, f64, f64, f64),
     screens: (f64, f64),
     wide: bool,
     /// The room the screens leave at the top for the title bar drawn over them.
     pad: f64,
+}
+
+impl Layout {
+    /// Where the page in the call's tab begins, or one that nobody should see.
+    fn corner(&self, in_sight: bool) -> (f64, f64) {
+        (if in_sight { self.call.0 } else { -OUT_OF_SIGHT }, self.call.1)
+    }
 }
 
 /// `covered` is what the engine already took off the top of the page for the title bar.
@@ -94,16 +105,25 @@ impl Shell {
     }
 
     fn lay_out(&self, app: &AppHandle, focus: bool) {
-        let (Some(call), Some(screens)) = (app.get_webview(call::LABEL), app.get_webview(SCREENS)) else { return };
+        let Some(screens) = app.get_webview(SCREENS) else { return };
         let window = screens.window();
         let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
         let size = size.to_logical::<f64>(scale);
-        let on_call = self.tab.lock().expect("the tab's lock").as_str() == "call";
+        let pages = app.state::<Arc<WebPages>>();
+        let in_call_tab = self.tab.lock().expect("the tab's lock").as_str() == "call";
+        // Without a page there, the call's tab is a screen like the others.
+        let shown = pages.shown().filter(|_| in_call_tab);
+        let views = pages.views();
+        let call = views.iter().find(|(id, _)| Some(*id) == shown).map(|(_, view)| view);
+        let on_call = call.is_some();
         let overlay = cfg!(target_os = "macos") && !window.is_fullscreen().unwrap_or(false);
         let covered = *self.covered.lock().expect("the cover's lock");
         let Some(to) = layout(size.width, size.height, covered, overlay, on_call) else { return };
-        let _ = call.set_position(LogicalPosition::new(to.call.0, to.call.1));
-        let _ = call.set_size(LogicalSize::new(to.call.2, to.call.3));
+        for (id, view) in &views {
+            let (left, top) = to.corner(Some(*id) == shown);
+            let _ = view.set_position(LogicalPosition::new(left, top));
+            let _ = view.set_size(LogicalSize::new(to.call.2, to.call.3));
+        }
         let _ = screens.set_position(LogicalPosition::new(0.0, 0.0));
         let _ = screens.set_size(LogicalSize::new(to.screens.0, to.screens.1));
         let seq = {
@@ -113,7 +133,7 @@ impl Shell {
         };
         tell(app, &json!({ "kind": "shape", "wide": to.wide, "pad": to.pad, "seq": seq }));
         if focus {
-            let _ = if on_call { call.set_focus() } else { screens.set_focus() };
+            let _ = call.unwrap_or(&screens).set_focus();
         }
     }
 }
@@ -130,12 +150,30 @@ pub fn set_tab(app: &AppHandle, tab: &str, from_app: bool) {
     if !TABS.contains(&tab) {
         return;
     }
-    let shell = app.state::<Shell>();
-    *shell.tab.lock().expect("the tab's lock") = tab.to_string();
-    let _ = shell.again.send(true);
+    *app.state::<Shell>().tab.lock().expect("the tab's lock") = tab.to_string();
+    lay_out_again(app, true);
     if from_app {
         tell(app, &json!({ "kind": "tab", "tab": tab }));
     }
+    app.state::<Arc<Desk>>().look_at_call(tab == "call");
+}
+
+/// Puts every web view where it goes now. `focus` gives the keys to whatever is in front.
+pub fn lay_out_again(app: &AppHandle, focus: bool) {
+    // A page can be asked for before there is a window.
+    if let Some(shell) = app.try_state::<Shell>() {
+        let _ = shell.again.send(focus);
+    }
+}
+
+/// Puts a web view in the window without anybody seeing it. The next layout gives it its size.
+pub fn add_out_of_sight(app: &AppHandle, view: WebviewBuilder<Wry>) -> tauri::Result<()> {
+    let window = app.get_window(WINDOW).ok_or(tauri::Error::WindowNotFound)?;
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    let beside = LogicalPosition::new(-OUT_OF_SIGHT, 0.0);
+    window.add_child(view, beside, LogicalSize::new(size.width, size.height))?;
+    lay_out_again(app, false);
+    Ok(())
 }
 
 /// The sidebar's colour, `--rail` in `ui/style.css`. The window's ground is seen in the strip under the title bar, above
@@ -179,10 +217,9 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
     let window = window.build()?;
     dress(app, app.state::<Arc<Desk>>().look());
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
-    let (corner, full) = (LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height));
-    window.add_child(call::webview(app), corner, full)?;
     let screens = format!("index.html?lang={}", app.state::<Arc<Desk>>().language().tag());
-    window.add_child(WebviewBuilder::new(SCREENS, WebviewUrl::App(screens.into())), corner, full)?;
+    let screens = WebviewBuilder::new(SCREENS, WebviewUrl::App(screens.into()));
+    window.add_child(screens, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height))?;
 
     // Off the main thread, where the window's events arrive, and once for a burst of them.
     let for_layout = app.clone();
@@ -251,10 +288,19 @@ mod tests {
     }
 
     #[test]
-    fn another_tab_covers_the_call_without_moving_it() {
+    fn another_tab_has_the_whole_window_and_the_call_keeps_its_size() {
         let (on, off) = (layout(1180.0, 780.0, 0.0, false, true), layout(1180.0, 780.0, 0.0, false, false));
         assert_eq!(on.unwrap().call, off.as_ref().unwrap().call);
         assert_eq!(off.unwrap().screens, (1180.0, 780.0));
+    }
+
+    #[test]
+    fn a_page_nobody_should_see_is_past_the_windows_edge() {
+        for width in [380.0, 1180.0, 5120.0] {
+            let to = layout(width, 780.0, 0.0, true, true).unwrap();
+            assert_eq!(to.corner(true), (to.call.0, to.call.1));
+            assert!(to.corner(false).0 + to.call.2 < 0.0, "{to:?}");
+        }
     }
 
     #[test]

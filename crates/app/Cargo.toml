@@ -12,5 +12,5 @@ recorder-core = { path = "../core" }
 base64 = "0.22"
 serde_json = "1"
 sys-locale = "0.3"
-# `unstable` is what lets one window hold two web views. `custom-protocol` puts the screens inside the program.
+# `unstable` is what lets one window hold several web views. `custom-protocol` puts the screens inside the program.
 tauri = { version = "2.13", features = ["custom-protocol", "protocol-asset", "unstable"] }

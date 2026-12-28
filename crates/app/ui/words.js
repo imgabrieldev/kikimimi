@@ -29,6 +29,7 @@ export const ICON = {
   gear: I('<circle cx="10" cy="10" r="2.6"/><path d="M10 2.75v2M10 15.25v2M2.75 10h2M15.25 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M15.1 4.9l-1.4 1.4M6.3 13.7l-1.4 1.4"/>'),
   trash: I('<path d="M4 6h12M8 6V4.25h4V6M5.5 6l.75 10.25h7.5L14.5 6M8.5 9v4.5M11.5 9v4.5"/>'),
   screen: I('<rect x="2.75" y="4" width="14.5" height="10" rx="1.8"/><path d="M7 17h6M10 14v3"/>'),
+  plus: I('<path d="M10 4.5v11M4.5 10h11"/>'),
 };
 
 export const two = (n) => String(n).padStart(2, '0');
@@ -42,6 +43,7 @@ export const weight = (b) => (b >= 1e9 ? number(b / 1e9, 1) + ' GB' : number(b /
 export const dayOf = (d) => d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
 const isAgo = (d, days) => dayOf(d) === dayOf(new Date(Date.now() - days * 864e5));
 const dateOf = (d) => d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+export const isToday = (ms) => isAgo(new Date(ms), 0);
 export const dayName = (d) => (isAgo(d, 0) ? t('Today') : isAgo(d, 1) ? t('Yesterday') : dateOf(d));
 /** The same inside a sentence. */
 export const onDay = (d) => (isAgo(d, 0) ? t('today') : isAgo(d, 1) ? t('yesterday') : t('on {day}', { day: dateOf(d) }));
@@ -64,7 +66,7 @@ const WAYS = {
 const SAID = [
   [/disk is full/, WAYS.disk_full],
   [/still being recorded/, t('It is still being recorded.')],
-  [/has to end first/, t('Stop the recording first.')],
+  [/has to end first/, t('Leave the call first, or wait until its recording is saved.')],
   [/is not there/, t('It is not in the app’s folder any more.')],
   [/not permitted|permission denied/i, t('macOS did not allow it. Allow Kikimimi in System Settings, Privacy & Security, Files and Folders.')],
 ];

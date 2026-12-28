@@ -1,18 +1,20 @@
 // The app's own page. The call's page is another web view: beside the sidebar in a wide window, under the bar of
-// tabs in a narrow one. The app places both and says which of the two shapes the window has, since on the call's tab
-// this page is only as wide as the sidebar.
+// tabs in a narrow one. The app places both and says which of the two shapes the window has, since with a call in
+// the call's tab this page is only as wide as the sidebar.
+import { chosen, readAccounts } from './accounts.js';
 import { ask, srcOf } from './bridge.js';
+import { day, readDay } from './day.js';
 import { many, speak, t } from './language.js';
 import { Mosaic } from './mosaic.js';
-import { write } from './parts.js';
-import { closePost, doingNow, goesTo, hearPost, openPost, readSending } from './sending.js';
+import { toSettings, write } from './parts.js';
+import { closePost, doingNow, hearPost, openPost, readSending } from './sending.js';
 import { drawFilm, fill, filming, hearVideo, paintTake, remember, take, tryAgain } from './video.js';
 import { $, av, avs, cap, clock, dayName, dayOf, el, hour, hue, ICON, inWords, isMe, listNames, longDay, low, ME, number, paintText, segs, span, weight } from './words.js';
 
 const state = {
   tab: 'home', view: 'list', wide: true, seq: 0,
   items: [], current: null, opened: null, lines: [], D: 1, now: -1,
-  hits: null, fresh: '', rec: 'idle', since: 0, settings: null, agenda: null,
+  hits: null, fresh: '', rec: 'idle', since: 0, settings: null,
   /** The channel the call being recorded goes to, what is said of a recording on its way, and of one that stopped by itself. */
   goes: null, going: null, broke: null,
 };
@@ -41,10 +43,10 @@ function talk(item) {
 }
 
 // ---- tabs, and the window's shape as the app tells it
-const SCREENS = ['home', 'library', 'agenda', 'settings'], TABS = ['home', 'call', 'library', 'agenda', 'settings'];
+const SCREENS = ['home', 'call', 'library', 'agenda', 'settings'];
 const tabs = Array.from(document.querySelectorAll('[role=tab]'));
 function show(tab, fromApp) {
-  if (!TABS.includes(tab)) return;
+  if (!SCREENS.includes(tab)) return;
   state.tab = tab;
   document.body.dataset.tab = tab;
   for (const b of tabs) { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
@@ -52,7 +54,7 @@ function show(tab, fromApp) {
   if (tab !== 'library') player.pause();
   if (!fromApp) ask('tab', { tab }).catch(() => {});
   if (tab === 'home' || tab === 'library') refresh();
-  if (tab === 'home' || tab === 'agenda' || tab === 'settings') readAgenda();
+  if (tab !== 'library') readDay();
   if (tab === 'agenda' || tab === 'settings') readSending();
   if (tab === 'agenda') $('today-2').textContent = longDay(new Date());
   if (tab === 'settings') drawSettings();
@@ -148,7 +150,9 @@ const HEARD = {
   // It stays said until there is another recording: whoever is in a call has other things to look at.
   failed: (e) => { state.broke = [t('The recording stopped'), /disk is full/.test(e.what) ? t('The disk is full. What was recorded so far is saved.') : inWords({ said: e.what })]; setRec('idle'); say(...state.broke); },
   no_captions: () => say(t('Recording without a transcript'), t('Meet’s captions could not be turned on. Turn them on in the call.')),
-  agenda: () => readAgenda(),
+  agenda: () => readDay(),
+  accounts: () => readAccounts(),
+  show_accounts: () => toSettings('accounts-card'),
   other_language: () => say(t('Captions in another language'), t('It could not be changed. In Meet: Settings, Captions, Language of the meeting.')),
   no_call: () => say(t('No call is open'), t('Join a call to record it.')),
   account_name: (e) => { if (state.settings) state.settings.own_name = e.name; if (state.tab === 'settings') drawSettings(); },
@@ -306,59 +310,13 @@ function drawHome() {
   drawWeek();
 }
 
-// ---- the agenda, on the home screen and on its own
-async function readAgenda() {
-  try { state.agenda = await ask('agenda'); } catch (e) { state.agenda = { state: 'unreachable', why: String(e) }; }
-  for (const box of document.querySelectorAll('.day')) drawDay(box);
-  if (state.tab === 'settings') drawAgendaSettings();
-}
-const AGENDA_SAYS = {
-  not_connected: [t('Today’s meetings come from Meet’s first page. If you have not signed in to your Google account yet, do it in the Call tab.'), t('Open Meet')],
-  none: [t('No meetings for today were found on Meet’s page.'), t('Check in Meet')],
-  refused: [t('Google asks you to connect the calendar again.'), t('Open Settings')],
-  unreachable: [t('The calendar did not answer. That does not mean that the day is free.'), t('Try again')],
-};
-function drawDay(box) {
-  const { agenda } = state, now = Date.now(), today = dayOf(new Date());
-  box.textContent = '';
-  // What Meet showed on another day says nothing of this one.
-  const ofMeet = agenda.from === 'meet', old = ofMeet && dayOf(new Date(agenda.at)) !== today;
-  const says = old ? 'not_connected' : ofMeet && !agenda.meetings.length ? 'none' : agenda.state;
-  if (says !== 'read') {
-    const [text, act] = AGENDA_SAYS[says], line = el('div', 'line'), go = el('button', 'gbtn', act);
-    go.addEventListener('click', () => (says === 'unreachable' ? readAgenda() : says === 'refused' ? show('settings') : ask('home').catch(() => {})));
-    line.style.padding = '0 0 16px'; line.appendChild(go);
-    box.append(el('p', 'quiet', text), line);
-    return;
-  }
-  const day = agenda.meetings.filter((m) => dayOf(new Date(m.start)) === today);
-  const next = day.find((m) => m.end > now);
-  if (!day.length) box.append(el('p', 'quiet', t('No meetings today.')));
-  for (const meeting of day) {
-    const m = el('div', 'm' + (meeting === next ? ' nx' : meeting.end <= now ? ' past' : '')), mid = el('div');
-    m.appendChild(el('time', '', hour(new Date(meeting.start))));
-    mid.appendChild(el('b', '', meeting.title || t('Untitled')));
-    const joins = meeting.code || meeting.card;
-    const open = () => { (meeting.code ? ask('open', { link: meeting.code }) : ask('join', { card: meeting.card })).then(() => show('call', true)).catch(() => {}); };
-    if (meeting === next) {
-      const minutes = Math.ceil((meeting.start - now) / 60000), wait = span(minutes * 60), end = hour(new Date(meeting.end));
-      mid.appendChild(el('small', '', minutes > 0 ? t('In {wait}, until {end}', { wait, end }) : t('Now, until {end}', { end })));
-      const to = meeting.code && goesTo(meeting.code);
-      if (joins && state.settings?.record_automatically !== false) { const rec = el('small'); rec.append(el('i', 'ring'), to ? t('Goes to {name}', to) : t('Will be recorded')); mid.appendChild(rec); }
-      m.append(mid, avs(meeting.people, 4));
-      if (joins) { const go = el('button', 'btn'); go.innerHTML = ICON.call; go.append(t('Join')); go.addEventListener('click', open); m.append(go); }
-    } else {
-      mid.appendChild(el('small', '', meeting.people.length ? listNames(meeting.people) : t('Until {end}', { end: hour(new Date(meeting.end)) })));
-      const done = state.items.find((i) => (meeting.code ? i.code === meeting.code : i.title === meeting.title) && i.started_at > meeting.start - 18e5 && i.started_at < meeting.end);
-      if (done) {
-        const p = el('button', 'pill'); p.innerHTML = ICON.play; p.append(t('Recorded, {length}', { length: span(seconds(done)) }));
-        p.addEventListener('click', () => { show('library'); openRec(done); });
-        m.append(mid, p);
-      } else m.append(mid, avs(meeting.people, 3));
-    }
-    box.appendChild(m);
-  }
-}
+// ---- what the day's lists ask of these screens
+Object.assign(day, {
+  recordingOf: (meeting) => state.items.find((i) => (meeting.code ? i.code === meeting.code : i.title === meeting.title) && i.started_at > meeting.start - 18e5 && i.started_at < meeting.end),
+  records: () => state.settings?.record_automatically !== false,
+  open: (item) => { show('library'); openRec(item); },
+  toCall: () => show('call', true),
+});
 
 // ---- search across everything that was said
 let searching = 0;
@@ -577,11 +535,12 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === '/' && (state.tab === 'home' || state.tab === 'library')) { e.preventDefault(); $(state.tab === 'home' ? 'q-home' : 'q-list').focus(); }
 });
 
-// ---- a meeting opened by its link, in the call's tab
+// ---- a meeting opened by its link, a new one, and the service's own page
 $('join').addEventListener('submit', async (e) => {
   e.preventDefault();
-  try { await ask('open', { link: $('link').value }); $('link-error').hidden = true; $('link').value = ''; show('call', true); } catch { $('link-error').hidden = false; }
+  try { await ask('open', { link: $('link').value, account: chosen() }); $('link-error').hidden = true; $('link').value = ''; } catch { $('link-error').hidden = false; }
 });
+for (const id of ['new-call', 'meet-page']) $(id).addEventListener('click', () => { ask(id, { account: chosen() }).catch(() => {}); });
 $('link').addEventListener('input', () => { $('link-error').hidden = true; });
 
 // ---- settings
@@ -601,18 +560,19 @@ async function drawSettings() {
     return b;
   }));
 }
-const connected = () => state.agenda.from === 'calendar' || state.agenda.state === 'unreachable';
+const connected = () => day.agenda.from === 'calendar' || day.agenda.state === 'unreachable';
 function drawAgendaSettings() {
   const on = connected();
-  $('agenda-says').textContent = on ? t('Connected, only for reading.') : t('Today’s meetings come from Meet’s first page, with the account you signed in to in the Call tab. There is nothing to set up.');
-  $('agenda-do').hidden = !on && state.agenda.state !== 'refused' && !state.agenda.can_connect;
+  $('agenda-says').textContent = on ? t('Connected, only for reading. It stays when an account is removed, and goes with the last one.') : t('With it the meetings come with their guests, and do not depend on how Meet’s page looks.');
+  // It takes a file that few people have.
+  $('calendar-card').hidden = !on && day.agenda.state !== 'refused' && !day.agenda.can_connect;
   $('agenda-do').textContent = on ? t('Disconnect') : t('Connect');
 }
 $('agenda-do').addEventListener('click', async () => {
   const button = $('agenda-do'), on = connected();
   button.disabled = true;
   if (!on) $('agenda-says').textContent = t('Answer in the browser that has just opened.');
-  try { state.agenda = await ask(on ? 'disconnect-agenda' : 'connect-agenda'); drawAgendaSettings(); } catch (e) {
+  try { day.agenda = await ask(on ? 'disconnect-agenda' : 'connect-agenda'); drawAgendaSettings(); } catch (e) {
     $('agenda-says').textContent = /no calendar/.test(String(e)) ? t('The file google-client.json is missing in the app’s folder. The README says how to make it.') : t('It did not connect. Try again.');
   }
   button.disabled = false;
@@ -623,14 +583,11 @@ $('look').addEventListener('change', () => save({ look: $('look').value }));
 $('tongue').addEventListener('change', async () => { await save({ language: $('tongue').value || null }); speak(await ask('language')); });
 $('name-form').addEventListener('submit', (e) => { e.preventDefault(); save({ own_name: $('own-name').value.trim() }); });
 $('backup-form').addEventListener('submit', (e) => { e.preventDefault(); save({ backup_folder: $('backup').value.trim() }); });
-$('sign-out').addEventListener('click', async () => {
-  $('sign-out').disabled = true;
-  try { await ask('sign-out'); show('call', true); } catch (e) { say(t('It did not sign out'), inWords({ said: e })); }
-  $('sign-out').disabled = false;
-});
 
-document.addEventListener('sending', () => { if (state.agenda) for (const box of document.querySelectorAll('.day')) drawDay(box); if (state.rec === 'recording') readGoes(); });
-const [desk, windowState, settings] = await Promise.all([ask('state'), ask('window'), ask('settings')]);
+document.addEventListener('sending', () => { if (state.rec === 'recording') readGoes(); });
+document.addEventListener('day', drawAgendaSettings);
+document.addEventListener('trouble', ({ said: [b, s] }) => say(b, s));
+const [desk, windowState, settings] = await Promise.all([ask('state'), ask('window'), ask('settings'), readAccounts()]);
 state.settings = settings;
 shape(windowState.wide, windowState.pad, windowState.seq);
 if (desk.now?.kind === 'recording') setRec('recording', desk.now.since); else setRec(desk.now ? 'saving' : 'idle');

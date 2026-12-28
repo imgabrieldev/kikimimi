@@ -15,7 +15,7 @@ export type FeedEvent =
   | { kind: "track_started"; t: number; track: string; media: Media; mime: string; width: number; height: number }
   | { kind: "track_ended"; t: number; track: string }
   | { kind: "agenda"; t: number; meetings: Meeting[] }
-  | { kind: "account"; t: number; name: string }
+  | { kind: "account"; t: number; name: string; address: string }
   | { kind: "problem"; t: number; what: string };
 
 export interface App {
