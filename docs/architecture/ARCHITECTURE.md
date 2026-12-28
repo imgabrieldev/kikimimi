@@ -80,6 +80,9 @@ The catalog can be deleted and is made again. The transcript is made from the lo
 prints what was said from there once more. A recording that a crash cut is closed at the next launch from what is on the
 disk.
 
+A recording is kept until the user deletes it. The app never does that by itself, however old it is and however full
+the disk.
+
 ### D7: the backup is a folder
 
 The folder that Google Drive for desktop keeps in step. It needs no permission from Google, and only finished

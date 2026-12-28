@@ -79,7 +79,9 @@ program that runs as the same user. "Remove", in Settings, ends it at Google and
 
 After each call the app makes one `.mp4` with everybody in it, and shows how far it is. It stops during another call,
 and goes on after it. "Download" puts a copy in Downloads. Where no camera is on, the picture has the day and the hour.
-An hour of call takes up to about 560 MB for the video alone.
+
+**A recording is kept until you delete it.** The app never does that by itself. An hour of call takes up to about 560 MB
+for the video alone.
 
 While Meet has you muted, your microphone is silent in the video. Meet hides its buttons when the pointer rests, and the
 app cannot see then whether you are muted. Of those moments the video has only what you said that got a caption. A guest
@@ -124,8 +126,9 @@ it lasts, hex records everything the Mac plays. No huddle goes to a channel by i
 you send, download or copy has your voice and your words only where Slack showed you speaking, since hex hears you while
 you are muted too. The recording has all of it, and so has its copy in Drive.
 
-hex keeps a copy of its own of each huddle, for seven days unless you tell it otherwise, and an hour takes up to 1.4 GB.
-Deleting a huddle here leaves that copy where it is.
+A huddle is kept until you delete it, like any other recording. hex has a copy of its own, which takes up to 1.4 GB an
+hour and goes to the Trash after seven days, unless hex's settings say otherwise. Kikimimi has to be open at some time
+before then, to bring the huddle in. Deleting a huddle here leaves hex's copy where it is.
 
 ## The calendar
 
