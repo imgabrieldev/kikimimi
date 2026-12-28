@@ -1,0 +1,34 @@
+use super::Content;
+use crate::domain::outbox::Trouble;
+use crate::domain::recording::{Recording, RecordingId};
+use crate::domain::video::{Plan, Stretch};
+
+/// Everything a video is made from.
+pub struct VideoOrder<'a> {
+    pub recording: &'a Recording,
+    /// What the user's own tile is called.
+    pub own_name: &'a str,
+    /// When the call was. It stands where no camera is on.
+    pub when: &'a str,
+    /// When their microphone may be heard. It is silent the rest of the time.
+    pub own_voice: &'a [Stretch],
+    pub plan: &'a Plan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoError {
+    Failed(Trouble),
+    /// The caller stopped it.
+    Stopped,
+}
+
+/// Makes one video of a recording's sound and cameras.
+pub trait VideoMaker: Send + Sync {
+    /// Whether this computer has what it takes.
+    fn can_make(&self) -> bool;
+    /// One file for each part of the plan, none of them over its limit. `go_on` hears how much is done, in hundredths,
+    /// and its `false` ends the work. The files stay until [`keep_only`](Self::keep_only).
+    fn make(&self, order: &VideoOrder, go_on: &dyn Fn(u32) -> bool) -> Result<Vec<Content>, VideoError>;
+    /// Erases the files of every other recording.
+    fn keep_only(&self, ids: &[RecordingId]);
+}

@@ -3,11 +3,15 @@
 pub mod backup;
 pub mod catalog;
 pub mod clock;
+pub mod downloads;
 pub mod media_finisher;
 pub mod meeting_feed;
+pub mod messenger;
+pub mod outbox_store;
 pub mod recording_store;
 pub mod schedule;
 pub mod settings_store;
+pub mod video_maker;
 
 use std::io;
 

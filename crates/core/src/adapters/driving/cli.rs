@@ -27,7 +27,7 @@ fn replay(events: &str, own_name: &str) -> Result<String, String> {
             changes.push(change);
         }
     }
-    let transcript = Transcript::from_changes(&changes, start.unwrap_or(0), own_name);
+    let transcript = Transcript::from_changes(&changes, start.unwrap_or(0), own_name, &|_| false);
     let line =
         |l: &crate::domain::transcript::Line| format!("{:>7.1} {}: {}\n", l.start as f64 / 1000.0, l.speaker, l.text);
     Ok(transcript.lines.iter().map(line).collect())

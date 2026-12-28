@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="pt-BR">
+<!-- In English. `language.js` puts it in the user's language, says which one it is in `lang`, and only then is it seen. -->
+<html>
 <head>
 <meta charset="utf-8">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <title>Kikimimi</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -11,36 +12,36 @@
 <body data-tab="home">
 <div class="drag" data-tauri-drag-region></div>
 <aside class="shell">
-  <nav role="tablist" aria-label="Telas do app">
-    <button role="tab" data-tab="home" data-ic="home" aria-selected="true" title="Início"><span>Início</span><kbd>⌘1</kbd></button>
-    <button role="tab" data-tab="call" data-ic="call" aria-selected="false" tabindex="-1" title="Chamada"><span>Chamada</span><kbd>⌘2</kbd></button>
-    <button role="tab" data-tab="library" data-ic="recs" aria-selected="false" tabindex="-1" title="Gravações"><span>Gravações</span><kbd>⌘3</kbd></button>
-    <button role="tab" data-tab="agenda" data-ic="cal" aria-selected="false" tabindex="-1" title="Agenda"><span>Agenda</span><kbd>⌘4</kbd></button>
-    <button role="tab" data-tab="settings" data-ic="gear" aria-selected="false" tabindex="-1" title="Ajustes"><span>Ajustes</span><kbd>⌘,</kbd></button>
+  <nav role="tablist" aria-label="The app’s screens">
+    <button role="tab" data-tab="home" data-ic="home" aria-selected="true" title="Home"><span>Home</span><kbd>⌘1</kbd></button>
+    <button role="tab" data-tab="call" data-ic="call" aria-selected="false" tabindex="-1" title="Call"><span>Call</span><kbd>⌘2</kbd></button>
+    <button role="tab" data-tab="library" data-ic="recs" aria-selected="false" tabindex="-1" title="Recordings"><span>Recordings</span><kbd>⌘3</kbd></button>
+    <button role="tab" data-tab="agenda" data-ic="cal" aria-selected="false" tabindex="-1" title="Meetings"><span>Meetings</span><kbd>⌘4</kbd></button>
+    <button role="tab" data-tab="settings" data-ic="gear" aria-selected="false" tabindex="-1" title="Settings"><span>Settings</span><kbd>⌘,</kbd></button>
   </nav>
   <div class="lamp" id="lamp">
     <i class="dot"></i>
-    <div class="txt" role="status"><b id="lamp-b"></b><small id="lamp-s"></small><button class="lk" id="lamp-k" hidden>Ver em Gravações</button></div>
-    <button class="go" id="go">Gravar</button>
+    <div class="txt"><div role="status"><b id="lamp-b"></b><small id="lamp-s"></small></div><span class="load" id="lamp-bar" role="progressbar" aria-labelledby="lamp-s" hidden><i></i></span><button class="lk" id="lamp-k" hidden></button></div>
+    <button class="go" id="go">Record</button>
   </div>
 </aside>
 
 <main id="main">
   <section id="home">
     <header class="top">
-      <div><h1 id="hello">Bom dia</h1><p id="today"></p></div>
-      <form class="search" id="seek" data-ic="search" role="search"><input id="q-home" type="search" placeholder="Buscar no que foi dito" aria-label="Buscar no que foi dito" autocomplete="off" spellcheck="false"></form>
+      <div><h1 id="hello"></h1><p id="today"></p></div>
+      <form class="search" id="seek" data-ic="search" role="search"><input id="q-home" type="search" placeholder="Search what was said" aria-label="Search what was said" autocomplete="off" spellcheck="false"></form>
     </header>
     <div class="grid">
       <div class="col">
-        <section class="card"><h2>Reuniões de hoje<button class="more" data-go="agenda">Ver agenda</button></h2>
+        <section class="card"><h2>Today’s meetings<button class="more" data-go="agenda">Open Meetings</button></h2>
           <div class="day"></div>
         </section>
-        <section class="card wkc"><h2>Esta semana<span id="week-sum"></span></h2><div class="wk" id="week"></div></section>
+        <section class="card wkc"><h2>This week<span id="week-sum"></span></h2><div class="wk" id="week"></div></section>
       </div>
-      <section class="card"><h2>Gravações recentes<button class="more" data-go="library">Ver todas</button></h2>
+      <section class="card"><h2>Recent recordings<button class="more" data-go="library">See all</button></h2>
         <div id="recent"></div>
-        <p class="foot" id="no-recent" hidden>Nenhuma gravação ainda. Entre numa chamada na aba Chamada e ela aparece aqui quando terminar.</p>
+        <p class="foot" id="no-recent" hidden>No recordings yet. Join a call in the Call tab, and it shows up here when it ends.</p>
       </section>
     </div>
   </section>
@@ -48,100 +49,158 @@
   <section id="library" hidden>
     <div id="lib-list">
       <header class="top">
-        <div><h1>Gravações</h1><p id="lib-sum"></p></div>
-        <form class="search" id="seek-list" data-ic="search" role="search"><input id="q-list" type="search" placeholder="Buscar no que foi dito" aria-label="Buscar no que foi dito" autocomplete="off" spellcheck="false"></form>
+        <div><h1>Recordings</h1><p id="lib-sum"></p></div>
+        <form class="search" id="seek-list" data-ic="search" role="search"><input id="q-list" type="search" placeholder="Search what was said" aria-label="Search what was said" autocomplete="off" spellcheck="false"></form>
       </header>
       <div class="days" id="days"></div>
-      <p class="quiet" id="no-list" hidden>Nenhuma gravação ainda. Entre numa chamada na aba Chamada e ela aparece aqui quando terminar.</p>
-      <p class="quiet" id="no-hit" hidden>Nenhuma gravação tem essa fala.</p>
+      <p class="quiet" id="no-list" hidden>No recordings yet. Join a call in the Call tab, and it shows up here when it ends.</p>
+      <p class="quiet" id="no-hit" hidden>Nobody said that in any recording.</p>
     </div>
     <div id="lib-rec" hidden>
       <header class="rh">
-        <div><button class="back" id="back" data-ic="chevL">Gravações</button><h1 id="rec-title" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Título da gravação" title="Clique para mudar o título"></h1>
+        <div><button class="back" id="back" data-ic="chevL">Recordings</button><h1 id="rec-title" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Title of the recording" title="Click to change the title"></h1>
           <div class="meta"><span id="rec-when"></span><span id="rec-len"></span><span id="rec-who"></span></div></div>
-        <div class="acts"><span class="drive" data-ic="screen" title="Guardada neste Mac"><span id="rec-size"></span></span><button class="gbtn" id="reveal" data-ic="folder" title="Abrir pasta"><span>Abrir pasta</span></button><button class="gbtn" id="copy" data-ic="copy" title="Copiar transcrição"><span id="copy-t">Copiar transcrição</span></button><button class="gbtn" id="erase" data-ic="trash" title="Apagar gravação"><span id="erase-t">Apagar</span></button></div>
+        <div class="acts"><span class="drive" data-ic="screen" title="Kept on this computer"><span id="rec-size"></span></span><button class="gbtn" id="download"><span></span></button><button class="gbtn" id="reveal" data-ic="folder" title="Open the folder"><span>Open the folder</span></button><button class="gbtn" id="send" data-ic="send" title="Send to a channel"><span>Send</span></button><button class="gbtn" id="copy" data-ic="copy" title="Copy the transcript"><span id="copy-t">Copy the transcript</span></button><button class="gbtn" id="erase" data-ic="trash" title="Delete the recording"><span id="erase-t">Delete</span></button></div>
       </header>
+      <div class="film" id="film" hidden><span id="film-t"></span><span class="load" id="film-bar" role="progressbar" aria-labelledby="film-t"><i></i></span><button class="lk" id="film-again">Try again</button></div>
       <div class="rgrid">
         <div>
           <section class="player">
-            <div class="video" id="mosaic" title="Clique numa pessoa para ver só ela em destaque"></div>
-            <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Posição na gravação"><i></i><b></b></div>
+            <div class="video" id="mosaic" title="Click on a person to see them larger"></div>
+            <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Place in the recording"><i></i><b></b></div>
             <div class="ctl">
-              <button class="pp" id="pp" title="Tocar"></button><button id="rw" data-ic="back" title="Voltar 15 s"></button><button id="ff" data-ic="fwd" title="Avançar 15 s"></button>
-              <span class="t"><b id="t-now">0:00</b> de <span id="t-all">0:00</span></span>
-              <button class="sp" id="speed" title="Velocidade">1×</button><button id="mute" title="Som"></button><button id="full" data-ic="full" title="Tela cheia"></button>
+              <button class="pp" id="pp"></button><button id="rw" data-ic="back" title="Back 15 s"></button><button id="ff" data-ic="fwd" title="Forward 15 s"></button>
+              <span class="t"><b id="t-now">0:00</b> of <span id="t-all">0:00</span></span>
+              <button class="sp" id="speed" title="Speed">1×</button><button id="mute"></button><button id="full" data-ic="full" title="Full screen"></button>
             </div>
-            <div class="whoc" id="whoc"><span class="trk" id="whoc-trk" title="Quem falou, ao longo da gravação"></span><div class="lg" id="legend"></div></div>
+            <div class="whoc" id="whoc"><span class="trk" id="whoc-trk" title="Who spoke, along the recording"></span><div class="lg" id="legend"></div></div>
           </section>
-          <section class="card who" id="who"><h2>Quem falou<span>tempo de fala de cada pessoa ao longo da gravação</span></h2>
+          <section class="card post" id="post" hidden><h2>Send to a channel</h2>
+            <div id="post-list"></div>
+            <p class="hint" id="post-stay" hidden>You can leave this screen. The sending goes on while the app is open, and starts again when it is opened again.</p>
+            <div class="line" id="post-now"></div>
+            <div class="line then" id="post-then"></div>
+            <div id="post-none"><p class="hint">No Discord or Slack channel was added yet.</p><button class="gbtn">Add a channel</button></div>
+            <p class="error" id="post-error" role="alert" hidden></p>
+          </section>
+          <section class="card who" id="who"><h2>Who spoke<span>how long each person spoke, along the recording</span></h2>
             <div id="who-rows"></div>
             <div class="wr rl"><span></span><span></span><span class="trk" id="ruler"></span></div>
           </section>
-          <section class="card notes" id="notes" hidden><b>Avisos desta gravação</b><div id="notes-list"></div></section>
+          <section class="card notes" id="notes" hidden><b>Notes on this recording</b><div id="notes-list"></div></section>
         </div>
         <div class="trw"><section class="card tr">
-          <label class="find" data-ic="search"><input id="find" type="search" placeholder="Buscar nesta gravação" aria-label="Buscar nesta gravação" autocomplete="off" spellcheck="false"></label>
+          <label class="find" data-ic="search"><input id="find" type="search" placeholder="Search in this recording" aria-label="Search in this recording" autocomplete="off" spellcheck="false"></label>
           <div class="lines" id="lines"></div>
-          <p class="quiet" id="no-lines" hidden>Esta gravação não tem transcrição: nenhuma legenda do Meet foi lida nesta chamada.</p>
-          <p class="quiet" id="no-match" hidden>Nenhuma fala com esse texto.</p>
+          <p class="quiet" id="no-lines" hidden>This recording has no transcript: none of Meet’s captions were read in this call.</p>
+          <p class="quiet" id="no-match" hidden>Nobody said that.</p>
         </section></div>
       </div>
     </div>
   </section>
 
   <section id="agenda" hidden>
-    <header class="top"><div><h1>Agenda</h1><p id="today-2"></p></div></header>
+    <header class="top"><div><h1>Meetings</h1><p id="today-2"></p></div></header>
     <div class="grid">
-      <form class="card join" id="join"><h2>Entrar por link</h2>
-        <p class="hint">Cole o link ou o código de uma reunião do Meet. Ela abre na aba Chamada.</p>
-        <div class="field"><input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="meet.google.com/abc-defg-hij" aria-label="Link ou código da reunião"><button class="btn" type="submit">Abrir</button></div>
-        <p class="error" id="link-error" role="alert" hidden>Esse link não é do Google Meet. Cole um link que comece com meet.google.com.</p>
+      <form class="card" id="join"><h2>Join by link</h2>
+        <p class="hint">Paste the link or the code of a Meet meeting. It opens in the Call tab.</p>
+        <div class="field"><input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="meet.google.com/abc-defg-hij" aria-label="Link or code of the meeting"><button class="btn" type="submit">Open</button></div>
+        <p class="error" id="link-error" role="alert" hidden>That is not a Google Meet link. Paste one that starts with meet.google.com.</p>
       </form>
-      <section class="card"><h2>Reuniões de hoje</h2>
+      <section class="card"><h2>Today’s meetings</h2>
         <div class="day"></div>
+      </section>
+      <section class="card wide"><h2>Meetings that repeat</h2>
+        <p class="hint">Choose a channel and, each time the meeting ends, its recording goes there as one video. Everybody in the channel can see it.</p>
+        <div id="series"></div>
+        <p class="quiet" id="no-series" hidden>No meeting has repeated yet. When the same Meet meeting is recorded on two days, it shows up here. If you do not want to wait, open a recording and click Send.</p>
       </section>
     </div>
   </section>
 
   <section id="settings" hidden>
-    <header class="top"><div><h1>Ajustes</h1></div></header>
+    <header class="top"><div><h1>Settings</h1></div></header>
     <div class="set">
-      <section class="card"><h2>Gravação</h2>
-        <p>O som, cada câmera e as legendas do Meet ficam gravados neste computador. O app não avisa ninguém na chamada: avisar as outras pessoas é com você.</p>
-        <button class="switch" id="auto" role="switch" aria-checked="true"><i></i>Gravar toda chamada sozinho</button>
+      <section class="card"><h2>Recording calls</h2>
+        <p>The sound, each camera and Meet’s captions are recorded on this computer. The app tells nobody in the call: telling the other people is up to you.</p>
+        <button class="switch" id="auto" role="switch" aria-checked="true"><i></i>Record every call automatically</button>
+        <p class="error" id="no-tool" hidden>After each call the app makes one video of it. For that it needs ffmpeg, which is missing here. Open Terminal and run: <code translate="no">brew install ffmpeg</code></p>
       </section>
-      <section class="card"><h2>Idioma da transcrição</h2>
-        <p>O app liga as legendas do Meet sozinho e troca o idioma delas para este no começo de cada chamada. Escolha o idioma falado: com outro, a transcrição sai errada.</p>
-        <div class="field"><select id="language" aria-label="Idioma da transcrição">
-          <option value="pt-BR">Português (Brasil)</option>
-          <option value="pt-PT">Português (Portugal)</option>
-          <option value="en-US">Inglês (Estados Unidos)</option>
-          <option value="en-GB">Inglês (Reino Unido)</option>
-          <option value="es-ES">Espanhol (Espanha)</option>
-          <option value="es-MX">Espanhol (México)</option>
-          <option value="fr-FR">Francês</option>
-          <option value="de-DE">Alemão</option>
-          <option value="it-IT">Italiano</option>
-          <option value="ja-JP">Japonês</option>
-          <option value="">Deixar como está no Meet</option>
+      <section class="card"><h2>Language of the transcript</h2>
+        <p>The app turns Meet’s captions on by itself and sets them to this language at the start of each call. Choose the language people speak: with another one, the transcript comes out wrong.</p>
+        <div class="field"><select id="language" aria-label="Language of the transcript">
+          <option value="pt-BR">Portuguese (Brazil)</option>
+          <option value="pt-PT">Portuguese (Portugal)</option>
+          <option value="en-US">English (United States)</option>
+          <option value="en-GB">English (United Kingdom)</option>
+          <option value="es-ES">Spanish (Spain)</option>
+          <option value="es-MX">Spanish (Mexico)</option>
+          <option value="fr-FR">French</option>
+          <option value="de-DE">German</option>
+          <option value="it-IT">Italian</option>
+          <option value="ja-JP">Japanese</option>
+          <option value="">Leave it as it is in Meet</option>
         </select></div>
       </section>
-      <section class="card"><h2>Seu nome</h2>
-        <p>Aparece na transcrição no lugar de “Você”. O app lê da sua conta do Google quando a página mostra.</p>
-        <form class="field" id="name-form"><input id="own-name" type="text" autocomplete="off" spellcheck="false" aria-label="Seu nome"><button class="btn" type="submit">Salvar</button></form>
+      <section class="card"><h2>Your name</h2>
+        <p>Shown in the transcript in place of “You”. The app reads it from your Google account when the page shows it.</p>
+        <form class="field" id="name-form"><input id="own-name" type="text" autocomplete="off" spellcheck="false" aria-label="Your name"><button class="btn" type="submit">Save</button></form>
       </section>
-      <section class="card"><h2>Cópia no Google Drive</h2>
-        <p>Cada gravação terminada é copiada para esta pasta. Escolha uma pasta que o Google Drive para computador mantém sincronizada. Apagar aqui não apaga a cópia.</p>
-        <form class="field" id="backup-form"><input id="backup" type="text" autocomplete="off" spellcheck="false" placeholder="Sem cópia" aria-label="Pasta da cópia"><button class="btn" type="submit">Salvar</button></form>
+      <section class="card"><h2>Language of the app</h2>
+        <div class="field"><select id="tongue" aria-label="Language of the app">
+          <option value="">The same as the computer</option>
+          <option value="en" translate="no">English</option>
+          <option value="pt-BR" translate="no">Português (Brasil)</option>
+        </select></div>
+      </section>
+      <section class="card"><h2>Appearance</h2>
+        <div class="field"><select id="look" aria-label="Appearance">
+          <option value="system">Light or dark, as the computer is</option>
+          <option value="light">Always light</option>
+          <option value="dark">Always dark</option>
+        </select></div>
+      </section>
+      <section class="card"><h2>Copy in Google Drive</h2>
+        <p>The sound, the cameras and the transcript of each finished recording are copied to this folder. Choose one that Google Drive for desktop keeps in step. Deleting here does not delete the copy.</p>
+        <form class="field" id="backup-form"><input id="backup" type="text" autocomplete="off" spellcheck="false" placeholder="No copy" aria-label="Folder of the copy"><button class="btn" type="submit">Save</button></form>
         <div class="line" id="drives"></div>
       </section>
-      <section class="card"><h2>Agenda do Google</h2>
+      <section class="card" id="channels-card"><h2>Discord and Slack channels</h2>
+        <p>Where the app sends recordings. In Meetings you choose the channel of each meeting that repeats, and from a recording’s page you send just that one. Everybody in the channel can see and download the video.</p>
+        <div id="channels"></div>
+        <div class="line"><button class="gbtn" id="add-discord">Add a Discord channel</button><button class="gbtn" id="add-slack">Add a Slack channel</button></div>
+        <form class="way" id="discord-form" hidden>
+          <ol>
+            <li>In Discord, open the channel’s settings, with the gear beside its name, and go to Integrations, Webhooks. <button class="lk" type="button" data-page="discord">See Discord’s help</button></li>
+            <li>Create a webhook, click Copy Webhook URL and paste it here.</li>
+          </ol>
+          <div class="field"><input class="key" id="webhook" type="text" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-label="Address of the webhook"><input id="webhook-name" type="text" autocomplete="off" spellcheck="false" placeholder="Name of the channel" aria-label="Name of the channel"><button class="btn" type="submit">Add</button></div>
+          <p class="error" id="discord-error" role="alert" hidden></p>
+        </form>
+        <form class="way" id="slack-form" hidden>
+          <ol>
+            <li><button class="lk" type="button" data-page="slack">Open Slack’s page</button>, which comes filled in. Choose the workspace and click Next, then Create.</li>
+            <li>Click Install to Workspace, then Allow. In some workspaces an administrator has to approve it.</li>
+            <li>In OAuth &amp; Permissions, copy the Bot User OAuth Token, which starts with xoxb-, and paste it here.</li>
+          </ol>
+          <div class="field"><input class="key" id="token" type="text" autocomplete="off" spellcheck="false" placeholder="xoxb-…" aria-label="Slack’s token"><button class="btn" type="submit">See the channels</button></div>
+          <p class="error" id="slack-error" role="alert" hidden></p>
+        </form>
+        <form class="way" id="pick" hidden>
+          <label class="find" data-ic="search"><input id="pick-q" type="search" placeholder="Find a channel" aria-label="Find a channel" autocomplete="off" spellcheck="false"></label>
+          <div id="pick-list"></div>
+          <p class="state" id="pick-more"></p>
+          <p class="error" id="pick-error" role="alert" hidden></p>
+          <p class="state">A private channel only shows up here after somebody writes /invite @Kikimimi in it. <button class="lk" type="button" id="other-slack">Use another workspace</button></p>
+        </form>
+      </section>
+      <section class="card"><h2>Google Calendar</h2>
         <p id="agenda-says"></p>
         <div class="line"><button class="gbtn" id="agenda-do"></button></div>
       </section>
-      <section class="card"><h2>Conta do Google</h2>
-        <p>A sessão da sua conta fica guardada neste computador para o Meet abrir já conectado. Ela dá acesso à conta inteira, e qualquer programa aberto no seu usuário consegue ler. Sair encerra a sessão no Google, apaga o que ela deixou aqui e desconecta a agenda. As gravações ficam.</p>
-        <div class="line"><button class="gbtn" id="sign-out">Sair da conta</button></div>
+      <section class="card"><h2>Google account</h2>
+        <p>Your account’s session is kept on this computer, so that Meet opens signed in. It gives access to the whole account, and any program that runs as your user can read it. Signing out ends the session at Google, erases what it left here and disconnects the calendar. The recordings stay.</p>
+        <div class="line"><button class="gbtn" id="sign-out">Sign out</button></div>
       </section>
     </div>
   </section>

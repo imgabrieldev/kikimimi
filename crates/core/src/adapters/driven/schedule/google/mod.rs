@@ -14,6 +14,7 @@ use serde::Deserialize;
 
 use crate::adapters::driven::recording_store::folder::replace_private;
 use crate::adapters::driven::storage_error;
+use crate::domain::language::Language;
 use crate::domain::schedule::ScheduledMeeting;
 use crate::domain::EpochMs;
 use crate::ports::driven::clock::Clock;
@@ -171,11 +172,11 @@ impl<C: Clock> Schedule for GoogleSchedule<C> {
         self.refresh_token().is_some()
     }
 
-    fn connect(&self, show: &dyn Fn(&str)) -> Result<(), ScheduleError> {
+    fn connect(&self, show: &dyn Fn(&str), language: Language) -> Result<(), ScheduleError> {
         let client = self.client()?;
         let asking = consent::Asking::open(&self.endpoints.authorize, &client.client_id)?;
         show(&asking.address);
-        let code = asking.answer(Duration::from_secs(300))?;
+        let code = asking.answer(Duration::from_secs(300), language)?;
         self.grant(&[
             ("code", &code),
             ("client_id", &client.client_id),

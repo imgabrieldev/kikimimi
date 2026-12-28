@@ -10,13 +10,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use recorder_core::adapters::driving::desk::Desk;
+use recorder_core::domain::settings::Look;
 use serde_json::{json, Value};
 use tauri::webview::{Color, WebviewBuilder};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WindowEvent};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Theme, WebviewUrl, WindowEvent};
 
 use crate::call;
 
 pub const SCREENS: &str = "ui";
+const WINDOW: &str = "main";
 const TABS: [&str; 5] = ["home", "call", "library", "agenda", "settings"];
 
 const SIDEBAR: f64 = 236.0;
@@ -136,6 +138,28 @@ pub fn set_tab(app: &AppHandle, tab: &str, from_app: bool) {
     }
 }
 
+/// The sidebar's colour, `--rail` in `ui/style.css`. The window's ground is seen in the strip under the title bar, above
+/// the call.
+fn ground(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => Color(29, 24, 59, 255),
+        _ => Color(224, 223, 255, 255),
+    }
+}
+
+/// Makes the window light or dark, and with it what its pages are told: as the user chose, or as the computer is.
+pub fn dress(app: &AppHandle, look: Look) {
+    let Some(window) = app.get_window(WINDOW) else { return };
+    let _ = window.set_theme(match look {
+        Look::System => None,
+        Look::Light => Some(Theme::Light),
+        Look::Dark => Some(Theme::Dark),
+    });
+    if let Ok(theme) = window.theme() {
+        let _ = window.set_background_color(Some(ground(theme)));
+    }
+}
+
 pub fn open(app: &AppHandle) -> tauri::Result<()> {
     let (again, asked) = channel::<bool>();
     app.manage(Shell {
@@ -145,19 +169,20 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         again: again.clone(),
         ending: AtomicBool::new(false),
     });
-    // The window's ground is the sidebar's colour, so the strip under the title bar matches the page below it.
-    let window = tauri::window::WindowBuilder::new(app, "main")
+    let window = tauri::window::WindowBuilder::new(app, WINDOW)
         .title("Kikimimi")
         .inner_size(1180.0, 780.0)
         .min_inner_size(380.0, 320.0)
-        .background_color(Color(8, 9, 15, 255));
+        .background_color(ground(Theme::Light));
     #[cfg(target_os = "macos")]
     let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     let window = window.build()?;
+    dress(app, app.state::<Arc<Desk>>().look());
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let (corner, full) = (LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height));
     window.add_child(call::webview(app), corner, full)?;
-    window.add_child(WebviewBuilder::new(SCREENS, WebviewUrl::App("index.html".into())), corner, full)?;
+    let screens = format!("index.html?lang={}", app.state::<Arc<Desk>>().language().tag());
+    window.add_child(WebviewBuilder::new(SCREENS, WebviewUrl::App(screens.into())), corner, full)?;
 
     // Off the main thread, where the window's events arrive, and once for a burst of them.
     let for_layout = app.clone();
@@ -170,8 +195,12 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         }
     });
     let _ = again.send(true);
-    let for_events = app.clone();
+    let (for_events, dressed) = (app.clone(), window.clone());
     window.on_window_event(move |event| match event {
+        // The computer went from light to dark, or back.
+        WindowEvent::ThemeChanged(theme) => {
+            let _ = dressed.set_background_color(Some(ground(*theme)));
+        }
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             let _ = again.send(false);
         }

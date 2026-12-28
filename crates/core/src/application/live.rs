@@ -120,6 +120,13 @@ impl LiveRecorder {
         })
     }
 
+    /// The recording under way, which call it is of, and when the user left that call, if they did.
+    pub fn current_call(&self) -> Option<(&RecordingId, &MeetingCode, Option<EpochMs>)> {
+        let live = self.live.as_ref()?;
+        let left = live.closing.map(|(_, ended_at)| ended_at).or(self.presence.left_at());
+        Some((&live.recording.id, &live.recording.code, left))
+    }
+
     pub fn event(&mut self, event: FeedEvent) -> Vec<Notice> {
         let mut notices = Vec::new();
         match &event {

@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Breaks a rule on purpose and says which tests notice. Run it from the repository."""
+"""Breaks a rule on purpose and says which tests notice. Run it from the repository.
+
+    scripts/mutants.py [words...]    only in files with one of the words in their path
+"""
+import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 
 CORE = pathlib.Path("crates/core/src")
 PAGE = pathlib.Path("page/src")
+SCREENS = pathlib.Path("crates/app/ui")
 MUTANTS = [
     ("application/live.rs", "if another && self.live.is_some() {", "if self.live.is_some() {"),
     ("application/live.rs", "if another && self.live.is_some() {", "if another {"),
@@ -17,7 +23,10 @@ MUTANTS = [
     ("application/live.rs", "(ended_at - live.recording.started_at).max(0)", "(self.ports.clock.now() - live.recording.started_at).max(0)"),
     ("application/live.rs", "self.settings.own_name.is_empty() && ", ""),
     ("application/live.rs", "self.presence.lost(now);", "self.presence = CallPresence::default();"),
-    ("application/recover.rs", "recording.duration = recording.duration.max(last_event);", ""),
+    ("application/live.rs", "live.closing.map(|(_, ended_at)| ended_at).or(self.presence.left_at())", "self.presence.left_at()"),
+    ("application/live.rs", "live.closing.map(|(_, ended_at)| ended_at).or(self.presence.left_at())", "live.closing.map(|(_, ended_at)| ended_at)"),
+    ("application/recover.rs", "recording.duration = recording.duration.max(last);", ""),
+    ("application/recover.rs", "last_event.max(store.last_piece(&id)?)", "last_event"),
     ("application/complete.rs", "if !recording.seekable {", "if true {"),
     ("application/library.rs", "if store.load(id)?.state == RecordingState::Open {", "if false {"),
     ("adapters/driven/recording_store/folder.rs", "if whole < length {", "if false {"),
@@ -29,6 +38,188 @@ MUTANTS = [
     ("adapters/driven/schedule/google/consent.rs", 'if value("state").as_deref() != Some(state) {', "if false {"),
     ("adapters/driven/backup/folder.rs", "if self.target.is_dir() {", "if true {"),
     ("domain/fragments.rs", 'if &kind != b"moof" {', "if true {"),
+    ("domain/speaker.rs", "name: label, is_self: true }", "name: String::new(), is_self: true }"),
+    ("domain/transcript.rs", "if !own_name.is_empty() => own_name", "=> own_name"),
+    ("domain/transcript.rs", "speaker.is_self &= !is_of_another(&row.speaker);", ""),
+    ("domain/transcript.rs", "line.is_self && is_self_label(&line.speaker)", "line.is_self"),
+    ("domain/transcript.rs", "line.is_self && is_self_label(&line.speaker)", "is_self_label(&line.speaker)"),
+    ("domain/message.rs", "_ if !own_name.is_empty() => own_name,", "_ if own_name.is_empty() => own_name,"),
+    ("application/send.rs", "    let transcript = transcript.told_by(who_recorded(errand.own_name, errand.language));\n", ""),
+    ("application/finish.rs", "|name: &str| recording.is_of_another(name)", "|_: &str| false"),
+    ("domain/recording.rs", "track.tile() == tile.tile && track.media == TrackMedia::Camera", "track.tile() == tile.tile"),
+    ("domain/recording.rs", "&& next.is_none_or(|next| next.at - tile.at >= SETTLED_MS)", ""),
+    ("domain/series.rs", "series.days > 1 ||", "true ||"),
+    ("domain/series.rs", "|| chose.contains(&series.code)", ""),
+    ("domain/series.rs", "last - day <= LOOK_BACK_DAYS", "last - day <= 100 * LOOK_BACK_DAYS"),
+    ("domain/series.rs", ".rev().take(LAST_STARTS)", ""),
+    ("domain/series.rs", "(1..=3).contains(&regular.len())", "!regular.is_empty()"),
+    ("domain/series.rs", "&& strays * 3 <= days.len()", ""),
+    ("domain/series.rs", "filter(works)", "filter(|_| true)"),
+    ("domain/series.rs", "!(pair[0] + 1..pair[1]).any(|day| works(&day))", "true"),
+    ("domain/series.rs", ".any(|day| works(&day))", ".any(|_| true)"),
+    ("domain/series.rs", "punctual * 3 >= minutes.len() * 2", "true"),
+    ("domain/outbox.rs", "&& recording.started_at + recording.duration >= rule.since", ""),
+    ("domain/outbox.rs", "&& !self.is_settled(&recording.id)", ""),
+    ("domain/outbox.rs", "&& !self.is_settled(&recording.id)", "&& self.delivery(&recording.id, &rule.channel).is_none()"),
+    ("domain/outbox.rs", "all.iter().any(Delivery::is_cancelled) && ", ""),
+    ("domain/outbox.rs", "all(|d| d.is_cancelled() || d.by_hand)", "all(|_| true)"),
+    ("domain/outbox.rs", "all(|d| d.is_cancelled() || d.by_hand)", "all(|d| d.is_cancelled())"),
+    ("domain/outbox.rs", "all.iter().rfind(|d| d.is_cancelled())", "all.last()"),
+    ("domain/outbox.rs", "rule.is_some_and(|(_, rule)| rule.transcript)", "false"),
+    ("domain/outbox.rs", "id.is_of(code) && rule.channel == *to", "rule.channel == *to"),
+    ("domain/outbox.rs", "recording.state == RecordingState::Finished", "true"),
+    ("domain/outbox.rs", "if recording.duration < LEAST_CALL_MS {", "if false {"),
+    ("domain/outbox.rs", "} else if !company {", "} else if false {"),
+    ("domain/outbox.rs", "seen || heard || there.len() > 1", "heard || there.len() > 1"),
+    ("domain/outbox.rs", "seen || heard || there.len() > 1", "seen || there.len() > 1"),
+    ("domain/outbox.rs", "seen || heard || there.len() > 1", "seen || heard"),
+    ("domain/outbox.rs", "any(|line| !line.is_self)", "any(|_| true)"),
+    ("domain/outbox.rs", "name, .. } if !name.is_empty() =>", "name: _, .. } =>"),
+    ("domain/outbox.rs", "delivery.is_waiting() && !delivery.by_hand)", "delivery.is_waiting())"),
+    ("domain/outbox.rs", "going.transcript = had_transcript && transcript;", "going.transcript = transcript;"),
+    ("domain/outbox.rs", "let transcript = had_transcript && transcript;", ""),
+    ("domain/outbox.rs", "Some(known) if known.is_cancelled() =>", "Some(known) if known.is_waiting() =>"),
+    ("domain/outbox.rs", "map_or(now, |rule| rule.since)", "map_or(now, |_| now)"),
+    ("domain/outbox.rs", "<= SAME_CALL_MS", "<= 100 * SAME_CALL_MS"),
+    ("domain/outbox.rs", "known.key = one.key.clone();", ""),
+    ("domain/outbox.rs", "why.passes() && delivery.tries < MOST_TRIES", "why.passes()"),
+    ("domain/outbox.rs", "why.passes() && delivery.tries < MOST_TRIES", "delivery.tries < MOST_TRIES"),
+    ("domain/outbox.rs", "asked.unwrap_or(0).max(grown.min(LONGEST_WAIT_MS))", "grown.min(LONGEST_WAIT_MS)"),
+    ("domain/outbox.rs", ".filter(|delivery| delivery.is_waiting()) else", " else"),
+    ("domain/outbox.rs", "if !matches!(known.state, DeliveryState::Sent { .. }) {", "if false {"),
+    ("domain/outbox.rs", "if !matches!(known.state, DeliveryState::Sent { .. }) {", "if true {"),
+    ("domain/outbox.rs", "*from = now.min(*from);", ""),
+    ("domain/outbox.rs", "limit: known.limit, ..channel", "..channel"),
+    ("domain/outbox.rs", 'write!(f, "(secret)")', 'write!(f, "{}", self.0)'),
+    ("domain/voice.rs", "next.map_or(length, |(at, _)| at - TOLD_LATE_MS)", "next.map_or(length, |(at, _)| *at)"),
+    ("domain/voice.rs", "from: at - FIRST_WORD_MS", "from: 0"),
+    ("domain/voice.rs", "vec![(0, None)]", "vec![(0, Some(false))]"),
+    ("domain/voice.rs", "Some((at, Some(true))) => at - TOLD_LATE_MS,", "Some((at, Some(true))) => *at,"),
+    ("domain/voice.rs", ".max(from)", ""),
+    ("domain/voice.rs", "=> (*at, muted_at + CAPTIONED_LATE_MS)", "=> (at - TOLD_LATE_MS, muted_at + CAPTIONED_LATE_MS)"),
+    ("domain/voice.rs", "&& line.start >= since", ""),
+    ("domain/voice.rs", "events.iter().filter(|_| recording.tells_unseen)", "events.iter()"),
+    ("domain/recording.rs", "#[serde(default)]\n    pub tells_unseen", "pub tells_unseen"),
+    ("domain/voice.rs", "(line.end + LAST_WORD_MS).min(to)", "to"),
+    ("domain/voice.rs", "line.is_self && ", ""),
+    ("domain/video.rs", "/ (LEAST_BITS + i64::from(SOUND_BITS)) - ahead", "/ LEAST_BITS"),
+    ("domain/video.rs", "stretch.from + (i * each)", "(i * each)"),
+    ("domain/mosaic.rs", "place: within(room, seen.size)", "place: room"),
+    ("domain/mosaic.rs", "Some(place) => seen[place] = one,", "Some(_) => {}"),
+    ("domain/mosaic.rs", "if at - last.0 < LEAST_SHOT_MS {", "if false {"),
+    ("domain/mosaic.rs", "two[1] - two[0] >= OFF_MS", "two[1] - two[0] >= 100 * OFF_MS"),
+    ("domain/mosaic.rs", "if whole.to - last >= OFF_MS {", "if false {"),
+    ("domain/mosaic.rs", "is_screen(size) || on < LEAST_ON_MS", "on < LEAST_ON_MS"),
+    ("domain/mosaic.rs", "is_screen(size) || on < LEAST_ON_MS", "is_screen(size)"),
+    ("domain/mosaic.rs", "own_too && is_screen(other.size) == is_screen(one.size)", "own_too"),
+    ("domain/message.rs", "if part.of > 1 {", "if true {"),
+    ("domain/message.rs", "        UNTITLED\n", "        recording.code.as_str()\n"),
+    ("domain/message.rs", "words = plain(UNTITLED);", "words = recording.code.as_str().to_string();"),
+    ("application/send.rs", "markdown(headline(recording), &details(recording, transcript, local_offset, whole, language), transcript)", "crate::domain::export::kept(recording, transcript)"),
+    ("domain/message.rs", "MONTHS[language as usize]", "MONTHS[0]"),
+    ("domain/message.rs", "WEEKDAYS[language as usize]", "WEEKDAYS[1]"),
+    ("domain/language.rs", 'read.into_iter().find_map(known)', 'read.into_iter().next().and_then(known)'),
+    ("domain/language.rs", "there.or_else(|| CAPTIONS.iter().find(|tag| of(tag).0 == language))", "CAPTIONS.iter().find(|tag| of(tag).0 == language)"),
+    ("domain/language.rs", "there.or_else(|| CAPTIONS.iter().find(|tag| of(tag).0 == language))", "there"),
+    ("adapters/driving/desk.rs", "Settings::first(ports.spoken)", "Settings::default()"),
+    ("adapters/driving/desk.rs", 'answer["folder"] = json!(self.ports.recordings.join(id.as_str()));', ""),
+    ("domain/outbox.rs", "if from <= now)", "if from <= now || true)"),
+    ("application/film.rs", "recording.video_due = true;", ""),
+    ("application/film.rs", "if ports.store.video(id).is_ok() { Ok(()) } else { make(ports, id, own_name, language, go_on) }", "make(ports, id, own_name, language, go_on)"),
+    ("application/film.rs", "let when = moment(&recording, ports.clock.local_offset(recording.started_at), language);", "let when = recording.title.clone();"),
+    ("application/film.rs", "Ok(()) | Err(VideoError::Failed(Trouble::Other { .. }))", "Ok(())"),
+    ("application/film.rs", "Ok(()) | Err(VideoError::Failed(Trouble::Other { .. }))", "Ok(()) | Err(VideoError::Failed(_))"),
+    ("application/send.rs", "length <= progress.limit", "length > 0"),
+    ("application/send.rs", ".filter(|_| progress.posted == 0)?", "?"),
+    ("application/send.rs", "plan.parts = vec![rest];", ""),
+    ("adapters/driven/downloads/mod.rs", 'self.folder.join(format!(".{name}.partial"))', "self.folder.join(name)"),
+    ("adapters/driven/downloads/mod.rs", "free(name, |name| self.folder.join(name).exists())", "name"),
+    ("adapters/driven/downloads/mod.rs", 'let _turn = self.turn.lock().expect("the downloads\' turn");', ""),
+    ("adapters/driving/videos.rs", ".iter().rposition(ready)", ".iter().position(ready)"),
+    ("adapters/driving/videos.rs", "is_ok_and(|recording| recording.seekable)", "is_ok()"),
+    ("adapters/driving/videos.rs", "r.state == RecordingState::Finished && r.video_due", "r.state == RecordingState::Finished"),
+    ("adapters/driving/videos.rs", "|| work.failed.contains_key(id)", ""),
+    ("adapters/driving/videos.rs", "work.now.take_if(|(now, _)| now == id);", ""),
+    ("adapters/driving/videos.rs", "if before != share {", "if true {"),
+    ("adapters/driving/videos.rs", "work.failed.remove(id);\n            if", "if"),
+    ("adapters/driving/videos.rs", "&& !self.ports.maker.can_make() =>", "&& false =>"),
+    ("adapters/driving/videos.rs", "work.wanted.retain(|wanted| wanted != id);\n                work", "work"),
+    ("adapters/driving/videos.rs", "if self.in_a_call.swap(on, Ordering::Relaxed) == on {", "if self.in_a_call.swap(on, Ordering::Relaxed) == on && false {"),
+    ("adapters/driving/videos.rs", "waiting.iter().for_each(|id| self.told(id));", ""),
+    ("adapters/driving/videos.rs", "if self.in_a_call.load(Ordering::Relaxed) {\n            return None;", "if false {\n            return None;"),
+    ("adapters/driving/videos.rs", "while self.in_a_call.load(Ordering::Relaxed) &&", "while false &&"),
+    ("adapters/driving/videos.rs", "while self.in_a_call.load(Ordering::Relaxed) && self.work().is_making(id) {", "while self.in_a_call.load(Ordering::Relaxed) {"),
+    ("adapters/driving/videos.rs", "self.work().is_making(id)\n    }", "true\n    }"),
+    ("adapters/driving/videos.rs", "if now == id && after_the_call =>", "if now == id && false =>"),
+    ("adapters/driving/videos.rs", "work.wanted.contains(id) && after_the_call =>", "false =>"),
+    ("adapters/driving/videos.rs", "(work.wanted.contains(id) || work.is_making(id)) && self", "work.is_making(id) && self"),
+    ("adapters/driving/videos.rs", "(work.wanted.contains(id) || work.is_making(id)) && self", "work.wanted.contains(id) && self"),
+    ("adapters/driving/videos.rs", "|| work.is_making(id)) && self.ports.maker.can_make()", "|| work.is_making(id))"),
+    ("adapters/driving/desk.rs", "kept.iter().rev().for_each(|id| desk.videos.enlist(id));", ""),
+    ("adapters/driving/desk.rs", "kept.iter().rev().for_each(|id| desk.videos.enlist(id));", "kept.iter().for_each(|id| desk.videos.enlist(id));"),
+    ("adapters/driving/desk.rs", "&|id| desk.videos.is_coming(id)", "&|_| false"),
+    ("adapters/driving/desk.rs", "            desk.sending.tidy();\n", ""),
+    ("adapters/driving/desk.rs", "self.sending.forget(&id);\n                self.ring();", "self.sending.forget(&id);"),
+    ("adapters/driving/desk.rs", "if self.videos.call_is_on(recorder.in_call()) {", "if false {"),
+    ("adapters/driving/desk.rs", "if self.videos.call_is_on(recorder.in_call()) {\n                self.ring();", "if self.videos.call_is_on(recorder.in_call()) {"),
+    ("adapters/driving/sending.rs", "rewritten(id) && !is_coming(id)", "rewritten(id)"),
+    ("adapters/driving/sending.rs", "rewritten(id) && !is_coming(id)", "!is_coming(id)"),
+    ("adapters/driving/sending.rs", "waiting.find_map(known)", "waiting.next().and_then(known)"),
+    ("adapters/driving/sending.rs", "while matches!(news, News::Making(_)) &&", "while false &&"),
+    ("adapters/driving/sending.rs", "self.in_a_call.load(Ordering::Relaxed) && is_wanted() {", "self.in_a_call.load(Ordering::Relaxed) {"),
+    ("adapters/driving/sending.rs", "if self.in_a_call.swap(on, Ordering::Relaxed) == on {", "if self.in_a_call.swap(on, Ordering::Relaxed) == on && false {"),
+    ("adapters/driving/sending.rs", "if let Some((id, ..)) = now {\n            self.told(&id);", "if let Some((_id, ..)) = now {"),
+    ("adapters/driving/sending.rs", 'if self.in_a_call.load(Ordering::Relaxed) { "after_the_call" }', 'if false { "after_the_call" }'),
+    ("adapters/driving/sending.rs", "self.enlist(&id);\n        let now", "let now"),
+    ("application/send.rs", "Stretch { from: progress.until, to: recording.duration }", "Stretch { from: 0, to: recording.duration }"),
+    ("application/send.rs", "if smaller(progress.limit, size) > 0 =>", "if false =>"),
+    ("application/send.rs", "errand.transcript && !progress.transcript", "!progress.transcript"),
+    ("application/send.rs", "errand.transcript && !progress.transcript", "errand.transcript"),
+    ("application/send.rs", "&& !transcript.lines.is_empty()", ""),
+    ("application/send.rs", "before => before.min(errand.channel.limit),", "before => before,"),
+    ("application/send.rs", "if !tell(News::Moved(progress)) && progress.until < recording.duration {", "if !tell(News::Moved(progress)) {"),
+    ("adapters/driving/sending.rs", "!= RecordingState::Finished {", "== RecordingState::Finished && false {"),
+    ("adapters/driving/sending.rs", "rule.filter(|_| !outbox.is_settled(id))", "rule"),
+    ("adapters/driving/sending.rs", "rule.filter(|_| !outbox.is_settled(id))", "rule.filter(|rule| outbox.delivery(id, &rule.channel).is_none())"),
+    ("adapters/driving/sending.rs", "outbox.rules.get(code).filter(in_time)", "outbox.rules.get(code).filter(|rule| rule.since > 0 || in_time(rule))"),
+    ("adapters/driving/sending.rs", "self.ports.outbox.save(&changed).map_err(text)?;", "let _ = self.ports.outbox.save(&changed);"),
+    ("adapters/driving/sending.rs", "self.unsaved.store(saved.is_err(), Ordering::Relaxed);", ""),
+    ("adapters/driving/sending.rs", "Err(MessengerError::Stopped) if self.unsaved.load(Ordering::Relaxed) => Err(Trouble::DiskFull.into()),", ""),
+    ("adapters/driving/sending.rs", "now.is_waiting() && now.transcript == asked.transcript", "now.is_waiting()"),
+    ("adapters/driving/sending.rs", 'if data["key"].is_string() {', "if false {"),
+    ("adapters/driving/desk.rs", "Notice::Recording { id, .. } => self.sending.began(id),", "Notice::Recording { .. } => {}"),
+    ("adapters/driving/desk.rs", "self.sending.enlist(id);\n                    self.queue(id.clone());", "self.queue(id.clone());"),
+    ("adapters/driving/sending.rs", "if !self.outbox().wants(&recording) {", "if false {"),
+    ("adapters/driving/sending.rs", "self.ports.maker.keep_only(&waiting);", ""),
+    ("adapters/driven/outbox_store/mod.rs", 'let _ = replace_private(&self.0.with_extension("broken.json"), &bytes);', ""),
+    ("adapters/driven/messenger/http.rs", ".redirects(0)", ".redirects(5)"),
+    ("adapters/driven/messenger/http.rs", ".max_idle_connections(0)", ""),
+    ("adapters/driven/messenger/http.rs", "if !(self.go_on)(self.sent) {", "if false {"),
+    ("adapters/driven/messenger/http.rs", "self.asks_at = self.sent + PIECE as u64;", ""),
+    ("adapters/driven/messenger/http.rs", "(self.go_on)(self.sent);\n            return Ok(0);", "return if (self.go_on)(self.sent) { Ok(0) } else { self.stopped = true; Err(io::Error::other(\"late\")) };"),
+    ("adapters/driven/messenger/slack.rs", "map_or_else(|| Trouble::Busy.into(), error)", 'map_or_else(|| http::said("?"), error)'),
+    ("adapters/driven/messenger/discord.rs", "HOSTS.contains(&host)", "true"),
+    ("adapters/driven/messenger/discord.rs", '"allowed_mentions": { "parse": [] }', '"allowed_mentions": {}'),
+    ("adapters/driven/messenger/discord.rs", "(_, 40005 | 50045) => Trouble::TooBig.into(),", ""),
+    ("adapters/driven/messenger/discord.rs", "(_, 40005 | 50045)", "(_, 40005)"),
+    ("adapters/driven/messenger/discord.rs", "(401, _) |", "(401 | 403, _) |"),
+    ("adapters/driven/messenger/discord.rs", "&& thread.is_none_or(is_id)", ""),
+    ("adapters/driven/messenger/discord.rs", '(webhook, format!("&thread_id={thread}"))', "(webhook, String::new())"),
+    ("adapters/driven/messenger/discord.rs", 'place.replace(\'/\', "-")', "id"),
+    ("adapters/driven/messenger/slack.rs", "if !self.is_slacks(address) {", "if false {"),
+    ("adapters/driven/messenger/slack.rs", 'plain.push_str("&lt;")', "plain.push('<')"),
+    ("adapters/driven/messenger/slack.rs", "before == ':' && c == '/' || ", ""),
+    ("adapters/driven/messenger/slack.rs", " || before == '.' && c.is_alphanumeric()", ""),
+    ("adapters/driven/messenger/discord.rs", '()<@-/"', '()<@-"'),
+    ("adapters/driven/messenger/slack.rs", "if !channel.private {", "if true {"),
+    ("adapters/driven/video_maker/ffmpeg.rs", '"{}-{}-{}.mp4", plan.limit, part.from, part.to', '"{}-{}-{}.mp4", plan.limit, i, plan.parts.len()'),
+    ("adapters/driven/video_maker/ffmpeg.rs", "if !path.is_file() {", "if true {"),
+    ("adapters/driven/video_maker/ffmpeg.rs", "let _ = fs::remove_file(&partial);", ""),
+    ("adapters/driven/video_maker/ffmpeg.rs", "?.len() <= self.order.plan.limit {", "?.len() > 0 {"),
+    ("adapters/driven/video_maker/ffmpeg.rs", 'command.args(["-noaccurate_seek", "-ss", &seconds(at)]);', 'command.args(["-ss", &seconds(at)]);'),
+    ("adapters/driven/video_maker/ffmpeg.rs", "let own = heard(own_voice);", 'let own = "1".to_string();'),
+    ("adapters/driven/video_maker/ffmpeg.rs", "|| !tools.can_be_seen(&path)", ""),
+    ("adapters/driven/video_maker/ffmpeg.rs", "pictures.sort_unstable();", ""),
 ]
 
 PAGE_MUTANTS = [
@@ -56,29 +247,153 @@ PAGE_MUTANTS = [
     ("page.ts", "this.#captions.forget();", ""),
     ("page.ts", "now - this.#lastPresence < SIGN_OF_LIFE_MS", "true"),
     ("page.ts", "else if (!this.#captionsDue) {", "else if (false) {"),
+    ("page.ts", "muted: readMuted(this.#document) }", "muted: readMuted(this.#document) ?? false }"),
     ("bridge.ts", "if (tries >= TRIES) throw error;", "throw error;"),
 ]
-CARGO = ["cargo", "test", "--no-fail-fast", "-q"]
-NODE = ["bash", "-c", "cd page && node --test --test-reporter=tap test/*.test.ts"]
+
+SCREENS_MUTANTS = [
+    ("sending.js", "sending.channels.find((c) => c.id === id)?.limit ?? limit", "limit"),
+    ("sending.js", "if (rows === post.rows)", "if (false)"),
+    ("sending.js", "if (rows === post.rows)", "if (post.rows)"),
+    ("sending.js", "if (!sending.channels.some((c) => c.id === post.to)) post.to", "post.to"),
+    ("sending.js", "post.text ??=", "post.text ="),
+    ("sending.js", "if (document.activeElement !== name) name.value = c.name;", "name.value = c.name;"),
+    ("sending.js", "if (document.activeElement !== name) name.value = c.name;", ""),
+    ("sending.js", "tell(unsaved(e))).finally(readSending);\n  const to", "{}).finally(readSending);\n  const to"),
+    ("sending.js", "tell(unsaved(e))).finally(readSending);\n  name.add", "{}).finally(readSending);\n  name.add"),
+    ("sending.js", "tell(unsaved(e))).finally(readSending));\n  row.append", "{}).finally(readSending));\n  row.append"),
+    ("sending.js", "else if (refused) say('');", "else say('');"),
+    ("sending.js", "else if (refused) say('');", ""),
+    ("sending.js", "catch (e) { wrong(form, unsaved(e)); return false; }", "catch { return false; }"),
+    ("sending.js", "say(one === id ? t('Added.", "say(one !== id ? t('Added."),
+    ("sending.js", "if ($('pick').hidden) return;", ""),
+    ("sending.js", "way('slack'); $('slack-error').hidden = false; $('token').focus();", "way('slack'); $('token').focus();"),
+    ("sending.js", "if (!$('slack-form').hidden) offer(opened, true);", "offer(opened, true);"),
+    ("sending.js", "if (!$(form === 'pick' ? form : form + '-form').hidden) way('');", "way('');"),
+    ("sending.js", "$('post').hidden = !deliveries.length; $('post-error').hidden = true;", "$('post').hidden = !deliveries.length;"),
+    ("sending.js", "$($('post-none').hidden ? 'post-now' : 'post-none')", "$('post')"),
+    ("sending.js", "$('post-list').children[focused]?.querySelector('button')?.focus();", ""),
+    ("sending.js", "if (box.value === '+') { box.value = chosen;", "if (box.value === '+') {"),
+    ("sending.js", "    chosen = box.value;\n", ""),
+    ("sending.js", "title ? t('Channel of {title}', { title }) : t('Channel of this meeting')", "t('Channel of {title}', { title })"),
+    ("parts.js", "e.detail > 1 && soon && button", "e.detail > 1 && button"),
+    ("parts.js", "e.detail > 1 && soon && button", "soon && button"),
+    ("parts.js", " && !button.closest('.ctl')", ""),
+    ("parts.js", "e.preventDefault(); e.stopPropagation(); }", "e.stopPropagation(); }"),
+    ("parts.js", "e.preventDefault(); e.stopPropagation(); }", "e.preventDefault(); }"),
+    ("parts.js", "if (e.repeat && e.key", "if (e.key"),
+    ("parts.js", "button:not(.ctl *)", "button"),
+    ("parts.js", "only.data = text; else", "box.textContent = text; else"),
+    ("parts.js", "if (all.length === box.children.length && all.every((one, i) => one === box.children[i])) return;", ""),
+    ("parts.js", "if (box.contains(focused)) focused.focus();", ""),
+    ("parts.js", "if (before.isEqualNode(now)) return before;", ""),
+    ("parts.js", "if (!rows.has(keys[i])) rows.set", "rows.set"),
+    ("parts.js", "if (!keys.includes(key)) rows.delete(key);", ";"),
+    ("parts.js", "if (menu.dataset.all !== now) {", "if (true) {"),
+    ("parts.js", "button.disabled = true;\n", "\n"),
+    ("parts.js", "finally { button.disabled = false; }", "finally {}"),
+    ("parts.js", "setTimeout(rest, 4000)", "setTimeout(rest, 4000000)"),
+    ("parts.js", "} while (again);", "} while (false);"),
+    ("parts.js", "(going ??= go()", "(going = go()"),
+    ("parts.js", "if (!again) throw e;", "throw e;"),
+    ("sending.js", "is === 'held' ? MISSED[why] : ''", "is === 'held' ? MISSED[why] ?? HELD[why] : ''"),
+    ("sending.js", "find((one) => one.channel === channel)", "at(0)"),
+    ("sending.js", "if (days[0] > 4)", "if (false)"),
+    ("sending.js", "text.box.hidden = !channel;", ""),
+    ("app.js", "asker = setInterval(readGoes, GOES_EVERY);", ""),
+    ("app.js", "clearInterval(ticker); clearInterval(asker);", "clearInterval(ticker);"),
+    ("app.js", "k.classList.toggle('keep', act === keep);", ""),
+    ("app.js", "(INPUT|TEXTAREA|SELECT)", "(INPUT|TEXTAREA)"),
+    ("app.js", "      readSending();\n", ""),
+    ("app.js", ", heard.get(item.id))", ")"),
+    ("app.js", "if (stale || !items) continue;", "if (!items) continue;"),
+    ("app.js", "itemOf(item.id) ?? {}", "{}"),
+    ("app.js", "strip.hidden = film !== null;", ""),
+    ("app.js", "film?.says ?? (item.first_words", "(item.first_words"),
+    ("app.js", "if (state.rec === 'idle' && !state.broke) fill($('lamp-bar'), underWay()?.share);", ""),
+    ("app.js", "if (state.rec === 'idle' && !state.broke) fill", "if (state.rec === 'idle') fill"),
+    ("app.js", "say(...(state.broke ?? [t('Recording saved'), '']),", "say(t('Recording saved'), '',"),
+    ("app.js", "state.goes = state.broke = null;", "state.goes = null;"),
+    ("app.js", "async function see(id) { state.broke = null;", "async function see(id) {"),
+    ("app.js", "idle: () => state.broke ?? [", "idle: () => ["),
+    ("app.js", "write($('lamp-s'), s || '');", "$('lamp-s').textContent = s || '';"),
+    ("app.js", "write(k, link || '');", "k.textContent = link || '';"),
+    ("app.js", "if (!hit) write(p, ", "if (!hit) p.textContent = ("),
+    ("app.js", "else if (p.textContent !== hit.text) {", "else {"),
+    ("video.js", "video.is === 'ready' && item.copy?.is === 'wanted'", "video.is === 'ready'"),
+    ("video.js", "item.copy = { is: 'saving' };", ""),
+    ("video.js", "keep(wanted().add(item.id));", ""),
+    ("video.js", "if (/is not there/.test(e)) {", "if (false) {"),
+    ("video.js", "item.video = { is: 'none' }; want(item);", "item.video = { is: 'none' };"),
+    ("video.js", "if (text) write(text, there", "if (text) text.textContent = (there"),
+    ("video.js", "left.delete(item.id);", ""),
+    ("video.js", "if (item.video.is === 'ready') save(item);", ""),
+    ("video.js", "if (!wanted().has(item.id)) return;", ""),
+    ("app.js", "state.items.forEach(remember);", ""),
+    ("app.js", "if (!$('find').value) bring(box, b);", "bring(box, b);"),
+    ("app.js", "if (!$('find').value) bring(box, b);", "if (!player.paused) bring(box, b);"),
+    ("app.js", "sight.bottom - FADED", "sight.bottom"),
+    ("video.js", "item.copy?.is === 'there' && ", "false && "),
+    ("video.js", "() => true, () => false", "() => true, () => true"),
+    ("video.js", "item.copy?.is === 'failed' ? save(item) : make(item)", "make(item)"),
+    ("video.js", "(copy?.is === 'wanted' && isBusy(video))", "false"),
+    ("video.js", " || is === 'after_the_call'", ""),
+    ("video.js", "says: t('The video waits for the call to end'), share }", "says: t('The video waits for the call to end'), share: 0 }"),
+    ("sending.js", "if (doing?.after_the_call != null)", "if (false)"),
+    ("language.js", "location.search = 'lang=' + language;", ""),
+    ("language.js", "if (language !== LANG)", "if (true)"),
+    ("language.js", "document.documentElement.lang = LANG;", ""),
+    ("pt-BR.js", "'Todo dia útil, às {time}'", "'Todo dia útil'"),
+    ("style.css", "--tx3:oklch(.5 .05 284)", "--tx3:oklch(.6 .05 284)"),
+    ("style.css", "--rail:oklch(.235 .065 287)", "--rail:oklch(.142 .012 275)"),
+]
+TEST = ["cargo", "test", "--no-fail-fast", "-q", "-p", "recorder-core"]
+# The ports' tests make videos and wait for servers. They are asked only when nobody else noticed.
+QUICK = [*TEST, "--lib"] + [f"--test={file.stem}" for file in sorted(pathlib.Path("crates/core/tests").glob("*.rs"))]
+CARGO = [QUICK, [*TEST, "--test", "ports"]]
+NODE = [["bash", "-c", "cd page && node --test --test-reporter=tap test/*.test.ts"]]
+JSDOM = [["bash", "-c", "cd page && node --test --test-force-exit --test-reporter=tap test/*.test.mjs"]]
+BUILD = ["cargo", "test", "--no-run", "-q"]
+
+
+# Longer than any of them takes once the rest is compiled. A broken rule can also make a test go round for ever.
+LONGEST_S = 120
+
+
+def noticed(command):
+    """The tests that fell, that they never ended, or that there is no program to test."""
+    ran = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        output, _ = ran.communicate(timeout=LONGEST_S)
+    except subprocess.TimeoutExpired:
+        os.killpg(ran.pid, signal.SIGKILL)
+        ran.communicate()
+        return ["NEVER ENDS"]
+    if "could not compile" in output:
+        return ["DOES NOT COMPILE"]
+    fallen = re.findall(r"^---- (\S+) stdout", output, re.M) + re.findall(r"^(?: {4})?not ok \d+ - (.+)$", output, re.M)
+    return sorted(set(fallen))
+
 
 survivors = 0
 runs = [(CORE, CARGO, m) for m in MUTANTS] + [(PAGE, NODE, m) for m in PAGE_MUTANTS]
-for root, command, (file, old, new) in runs:
+runs += [(SCREENS, JSDOM, m) for m in SCREENS_MUTANTS]
+words = sys.argv[1:]
+subprocess.run(BUILD, check=True)
+for root, commands, (file, old, new) in runs:
+    if words and not any(word in str(root / file) for word in words):
+        continue
     path = root / file
     source = path.read_text()
     if old not in source:
         sys.exit(f"{file} no longer has: {old}")
     path.write_text(source.replace(old, new, 1))
     try:
-        ran = subprocess.run(command, capture_output=True, text=True)
+        fallen = next((fallen for fallen in map(noticed, commands) if fallen), [])
     finally:
         path.write_text(source)
-    output = ran.stdout + ran.stderr
-    fallen = sorted(set(re.findall(r"^---- (\S+) stdout", output, re.M)) | set(re.findall(r"^ {4}not ok \d+ - (.+)$", output, re.M)))
-    if "could not compile" in output:
-        fallen = ["DOES NOT COMPILE"]
     survivors += not fallen or fallen == ["DOES NOT COMPILE"]
     print(f"{'killed  ' if fallen else 'SURVIVED'} {file}: {old[:60]} -> {', '.join(fallen)}", flush=True)
 # Builds what is on disk again. Otherwise the last mutant stays built.
-subprocess.run(["cargo", "test", "--no-run", "-q"], capture_output=True)
+subprocess.run(BUILD, capture_output=True)
 sys.exit(survivors)

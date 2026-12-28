@@ -1,11 +1,19 @@
 //! Reading what was recorded.
 
+use std::path::PathBuf;
+
 use serde::Serialize;
 
-use crate::domain::export::markdown;
+use super::transcript_of;
+use crate::domain::export::kept;
+use crate::domain::meeting::MeetingCode;
+use crate::domain::message::file_name;
 use crate::domain::recording::{Recording, RecordingId, RecordingState};
+use crate::domain::series::{self, Occurrence, Series};
 use crate::domain::transcript::Transcript;
 use crate::ports::driven::catalog::Catalog;
+use crate::ports::driven::clock::Clock;
+use crate::ports::driven::downloads::Downloads;
 use crate::ports::driven::recording_store::RecordingStore;
 use crate::ports::driven::StorageError;
 
@@ -16,17 +24,37 @@ pub struct Opened {
 }
 
 pub fn open(store: &dyn RecordingStore, id: &RecordingId) -> Result<Opened, StorageError> {
-    let recording = store.load(id)?;
-    let transcript = store.transcript(id).or_else(|error| match error {
-        StorageError::Missing => Ok(Transcript::default()),
-        other => Err(other),
-    })?;
-    Ok(Opened { recording, transcript })
+    Ok(Opened { recording: store.load(id)?, transcript: transcript_of(store, id)? })
 }
 
 pub fn export_text(store: &dyn RecordingStore, id: &RecordingId) -> Result<String, StorageError> {
     let opened = open(store, id)?;
-    Ok(markdown(&opened.recording, &opened.transcript))
+    Ok(kept(&opened.recording, &opened.transcript))
+}
+
+/// Puts a copy of the recording's video where the user looks for files, and says where.
+pub fn download(
+    store: &dyn RecordingStore,
+    downloads: &dyn Downloads,
+    clock: &dyn Clock,
+    id: &RecordingId,
+) -> Result<PathBuf, StorageError> {
+    let (recording, video) = (store.load(id)?, store.video(id)?);
+    let name = file_name(&recording, clock.local_offset(recording.started_at));
+    downloads.put(&format!("{name}.mp4"), &video)
+}
+
+/// The meetings that repeat, and the ones the user chose. The latest first.
+pub fn repeated(catalog: &dyn Catalog, clock: &dyn Clock, chose: &[MeetingCode]) -> Result<Vec<Series>, StorageError> {
+    let held = catalog.list()?.into_iter().filter_map(|summary| {
+        Some(Occurrence {
+            code: MeetingCode::parse(&summary.code)?,
+            title: summary.title,
+            at: summary.started_at,
+            local: summary.started_at + clock.local_offset(summary.started_at),
+        })
+    });
+    Ok(series::find(held.collect(), chose))
 }
 
 /// Takes the recording away for good. The copy in the backup is the user's to delete.
@@ -51,6 +79,6 @@ pub fn rename(
     }
     opened.recording.title = title.trim().to_string();
     store.save(&opened.recording)?;
-    store.save_transcript(id, &opened.transcript, &markdown(&opened.recording, &opened.transcript))?;
+    store.save_transcript(id, &opened.transcript, &kept(&opened.recording, &opened.transcript))?;
     catalog.index(&opened.recording, &opened.transcript)
 }

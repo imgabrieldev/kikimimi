@@ -1,15 +1,14 @@
 // Opens the app's own screens in Chromium over the real core and real recordings, uses them as a person does,
-// and checks what they show. The simulated calls make the recordings.
+// and checks what they show, in Portuguese and then in English. The simulated calls make the recordings.
 //
 //   npm run screens -- <folder of recordings> [--shots=<folder>]
-import { execFileSync, spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { createServer } from "node:http";
+//
+// It takes two calls: one of `scripts/simulate.sh --keep=<folder>`, and then another with `--dead`.
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, normalize } from "node:path";
-import { createInterface } from "node:readline";
-import { chromium } from "playwright-core";
+import { join } from "node:path";
+import { openApp } from "./app.mjs";
+import { channels, TOKEN, WEBHOOK } from "./channel.mjs";
 
 const [source, ...flags] = process.argv.slice(2);
 const shots = flags.find((f) => f.startsWith("--shots="))?.slice(8);
@@ -17,28 +16,25 @@ if (shots) await mkdir(shots, { recursive: true });
 // The screens rename and delete, so they get a copy.
 const folder = await mkdtemp(join(tmpdir(), "recorder-screens-"));
 await cp(source, folder, { recursive: true });
-
-const core = spawn(process.env.RECORDER ?? "../target/debug/recorder", ["record", folder], { stdio: ["pipe", "pipe", "inherit"] });
-const waiting = new Map();
-let number = 0;
-const tell = (message) => core.stdin.write(`${JSON.stringify(message)}\n`);
-const desk = (what, data = null) =>
-  new Promise((done, failed) => {
-    waiting.set((number += 1), { done, failed });
-    tell({ question: { number, what, data } });
-  });
+// None has its video yet, and none is being made.
+for (const id of (await readdir(folder)).filter((name) => /^\d{8}T/.test(name))) {
+  const about = join(folder, id, "recording.json");
+  await writeFile(about, JSON.stringify({ ...JSON.parse(await readFile(about, "utf8")), video_due: false }));
+  await rm(join(folder, id, "video.mp4"), { force: true });
+}
 
 // What the window answers itself, as crates/app does.
 const HOUR = 3_600_000;
-const asked = [];
 let agenda;
+let inFront = "home";
 const windowAnswers = {
-  window: () => ({ wide: true, pad: 0, seq: 1, tab: "home" }),
-  tab: () => null,
+  window: () => ({ wide: true, pad: 0, seq: 1, tab: inFront }),
+  tab: (to) => { inFront = to.tab; },
   viewport: () => null,
   join: () => null,
   home: () => null,
   reveal: () => null,
+  "show-download": () => null,
   drives: () => ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
   open: ({ link }) => {
     if (!/[a-z]{3}-[a-z]{4}-[a-z]{3}/.test(link)) throw new Error("that is not a Meet call");
@@ -46,61 +42,16 @@ const windowAnswers = {
   },
   agenda: () => agenda ?? desk("agenda"),
 };
-const answer = async (what, data) => {
-  asked.push([what, data]);
-  try {
-    return { value: await (windowAnswers[what] ? windowAnswers[what](data) : desk(what, data)) };
-  } catch (error) {
-    return { error: String(error.message ?? error) };
-  }
-};
-
-const ui = new URL("../../crates/app/ui/", import.meta.url).pathname;
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".mp4": "video/mp4", ".webm": "video/webm" };
-const server = createServer(async (request, response) => {
-  const { pathname } = new URL(request.url, "http://x");
-  const file = pathname.startsWith("/file/") ? decodeURIComponent(pathname.slice(6)) : join(ui, normalize(pathname === "/" ? "index.html" : pathname));
-  const size = (await stat(file).catch(() => null))?.size;
-  if (size === undefined) return response.writeHead(404).end();
-  const [, from = "0", to = ""] = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? "") ?? [];
-  const last = to === "" ? size - 1 : Math.min(Number(to), size - 1);
-  const headers = { "Content-Type": TYPES[extname(file)] ?? "text/plain", "Content-Length": last - from + 1, "Accept-Ranges": "bytes" };
-  if (request.headers.range) headers["Content-Range"] = `bytes ${from}-${last}/${size}`;
-  response.writeHead(request.headers.range ? 206 : 200, headers);
-  createReadStream(file, { start: Number(from), end: last }).pipe(response);
+const service = await channels({ pause: 1500 });
+const { page, origin, asked, tell, desk, close } = await openApp(folder, {
+  answers: windowAnswers,
+  env: { ...service.env, LANG: "pt_BR.UTF-8" },
+  look: { viewport: { width: 1360, height: 860 }, locale: "pt-BR", colorScheme: "light", permissions: ["clipboard-read", "clipboard-write"] },
 });
-await new Promise((done) => server.listen(0, "127.0.0.1", done));
-const origin = `http://127.0.0.1:${server.address().port}`;
-
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM ?? execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
-  args: ["--no-sandbox"],
-});
-const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, locale: "pt-BR", permissions: ["clipboard-read", "clipboard-write"] });
-await context.exposeFunction("simAsk", answer);
-await context.addInitScript(() => {
-  window.__TAURI_INTERNALS__ = {
-    convertFileSrc: (path) => `/file/${encodeURIComponent(path)}`,
-    invoke: async (_, { what, data }) => {
-      const { value, error } = await window.simAsk(what, data);
-      if (error !== undefined) throw error;
-      return value;
-    },
-  };
-});
-const page = await context.newPage();
 const failures = [];
 const expect = (ok, what) => ok || (failures.push(what), console.log("WRONG", what));
 page.on("pageerror", (error) => expect(false, `page error: ${error.message}`));
 page.on("console", (message) => message.type() === "error" && expect(false, `console: ${message.text()} ${message.location().url}`));
-createInterface({ input: core.stdout }).on("line", (line) => {
-  const { answer: to, value, error, notice } = JSON.parse(line);
-  if (notice) void page.evaluate((n) => window.__shell?.on(n), notice).catch(() => {});
-  if (to === undefined) return;
-  const { done, failed } = waiting.get(to);
-  if (error === undefined) done(value);
-  else failed(new Error(error));
-});
 const shot = async (name) => shots && (await page.screenshot({ path: join(shots, `${name}.png`) }));
 const text = (selector) => page.locator(selector).innerText();
 const until = async (what, check) => {
@@ -111,13 +62,63 @@ const until = async (what, check) => {
   return expect(false, what);
 };
 const tab = (name) => page.click(`[role=tab][data-tab=${name}]`);
+const TABS = ["home", "library", "agenda", "settings"];
+/** As the app tells how far the video of the newest recording is. */
+const film = (video) => page.evaluate((e) => window.__shell.on(e), { kind: "video", id: kept[0].id, video });
+const openFirst = async () => {
+  await page.locator("#days .rc").first().click();
+  await page.waitForTimeout(1200);
+};
+/** Goes through the screens in a window of this width, which nothing may stick out of. */
+const fits = async (width, wide) => {
+  await page.setViewportSize({ width, height: 780 });
+  await page.evaluate((is) => window.__shell.on({ kind: "shape", wide: is, pad: 0, seq: 2 }), wide);
+  const look = async (name) => {
+    // With a video being made, which has more to show than one that is there.
+    await film({ is: "making", share: 42 });
+    const over = await page.evaluate(() => {
+      const { right } = document.getElementById("main").getBoundingClientRect();
+      const out = [...document.querySelectorAll("#main *")].filter((e) => e.checkVisibility() && !e.closest("svg, .strip, .trk, option") && e.getBoundingClientRect().right > right + 1);
+      // What is said of the recording and of the next meeting is there to its last word.
+      const said = [...document.querySelectorAll("#lamp-s, .m.nx small")].filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth);
+      out.push(...said);
+      return out.map((e) => e.id || e.className || e.tagName).slice(0, 3);
+    });
+    expect(over.length === 0, `at ${width} points ${name} is wider than the window: ${over}`);
+    await shot(`${name}-${width}-${await page.getAttribute("html", "lang")}`);
+  };
+  for (const name of TABS) {
+    await tab(name);
+    await page.waitForTimeout(300);
+    await look(name);
+  }
+  await tab("library");
+  await openFirst();
+  await page.click("#send");
+  await look("recording");
+  await tab("library");
+};
 
 const kept = await desk("recordings");
-await page.goto(origin);
+await page.goto(`${origin}/?lang=pt-BR`);
 await until("the home screen lists the recordings", async () => (await page.locator("#recent .rc").count()) === kept.length);
 expect((await text("#home .day")).includes("página inicial do Meet"), "the home screen says where the meetings come from");
 await page.waitForTimeout(2500);
 await shot("home");
+
+// The one video of a recording is made when somebody asks for it, and goes to Downloads by itself.
+const downloads = () => readdir(join(folder, "downloads")).catch(() => []);
+const newest = page.locator("#recent .ri").first();
+await newest.locator(".get").click();
+await until("a bar says how far the video is", async () => (await newest.locator(".load").isVisible()) && /^Gerando o vídeo, \d+%$/.test(await newest.locator("p").innerText()));
+expect(await newest.locator(".get").isDisabled(), "and it is asked for once");
+await until("which is said beside the button that records too", async () => /^Gerando o vídeo, \d+%$/.test(await text("#lamp-s")) && (await page.isVisible("#lamp-bar")));
+await shot("making");
+await until("it is saved in Downloads", async () => (await text("#lamp-b")) === "Salvo em Downloads");
+expect((await downloads()).length === 1 && (await downloads())[0].endsWith(".mp4"), `under the recording's name: ${await downloads()}`);
+await shot("downloaded");
+await newest.locator(".get").click();
+await until("and the same button shows it there", async () => asked.some(([what, data]) => what === "show-download" && data.path.startsWith(join(folder, "downloads"))));
 
 const now = Date.now();
 const hasAsked = (what, data) => asked.some(([w, d]) => w === what && JSON.stringify(d) === JSON.stringify(data));
@@ -188,6 +189,7 @@ expect((await names()).includes("Ana Lima") && !(await names()).includes("Você"
 await page.evaluate(async () => { (await import("./app.js")).player.currentTime = 22; });
 await until("Caio and I are back at 22 s", async () => (await names()) === "Ana Lima,Caio Reis,Você");
 await until("the call ends where it ended, and not where the files do", async () => (await page.evaluate(async () => { const { player } = await import("./app.js"); return player.paused && Math.abs(player.currentTime - player.duration) < 0.2; })));
+expect((await text("#t-now")) === (await text("#t-all")), `and says so: ${await text(".ctl .t")}`);
 
 await page.click("#rec-title");
 await page.keyboard.press("ControlOrMeta+a");
@@ -201,9 +203,88 @@ expect((await page.locator("#lines .ln").count()) === 0 && (await page.isVisible
 await page.fill("#find", "second");
 expect((await page.locator("#lines .ln").count()) === 1, "a search in the recording keeps the line that matches");
 
-await page.click("#erase");
+await page.click("#download");
+await until("the line under the title says how far its video is", async () => /^Gerando o vídeo, \d+%\. Ele vai para Downloads/.test(await text("#film")));
+await shot("recording-making");
+await until("until the button leads to it", async () => (await text("#download")) === "Mostrar no Finder" && !(await page.isVisible("#film")));
+expect((await downloads()).some((name) => name.startsWith("orcamento-de-marco")), `named by the title it has now: ${await downloads()}`);
+
+// A recording is sent by hand, and its meeting from now on by itself.
+const shown = (await desk("recordings")).at(-1);
+await page.click("#send");
+expect((await text("#post")).includes("Nenhum canal"), "with no channel the card says so");
+await shot("send-no-channel");
+await page.click("#post-none button");
+await until("and goes to where channels are added", () => page.isVisible("#channels-card"));
+await page.click("#add-discord");
+await page.fill("#webhook", "https://discord.com/api/webhooks/123/wrong");
+await page.click("#discord-form [type=submit]");
+await until("a webhook that is not there is not added", async () => (await text("#discord-error")).includes("não existe mais"));
+await shot("add-discord");
+await page.fill("#webhook", WEBHOOK);
+await page.fill("#webhook-name", "daily");
+await page.click("#discord-form [type=submit]");
+await until("the channel is added under the name the user gave", async () => (await page.locator("#channels .ch input").inputValue()) === "daily");
+expect(!(await page.isVisible("#discord-form")), "the form goes away");
+await page.click("#channels .ch >> text=Testar");
+await until("the test says it arrived", async () => (await text("#channels .says")).includes("chegou"));
+expect(service.posted.length === 1 && service.posted[0].text.includes("Kikimimi"), "and it did arrive");
+
+await page.click("#add-slack");
+await page.fill("#token", "xoxb-another");
+await page.click("#slack-form [type=submit]");
+await until("a token Slack refuses is explained", async () => (await text("#slack-error")).includes("xoxb-"));
+await page.fill("#token", TOKEN);
+await page.click("#slack-form [type=submit]");
+await until("a token shows the channels", async () => (await page.locator("#pick-list .pk").count()) === 2);
+await page.fill("#pick-q", "#ger");
+expect((await text("#pick-list")).trim() === "#geral", "and they are found by name");
+await shot("add-slack");
+await page.click("#pick-list .pk");
+await until("a click adds one", async () => (await page.locator("#channels .ch").count()) === 2);
+await page.click("#add-slack");
+await until("a second channel of the workspace needs no token", () => page.isVisible("#pick"));
+expect(await page.locator("#pick-list .pk", { hasText: "#geral" }).isDisabled(), "and the one that is here is not offered");
+await page.fill("#pick-q", "");
+await shot("channels");
+// What a double click and a key that is held do is the browser's own, and only here is it seen.
+const [remove, isAsked] = [page.locator("#channels .ch").first().locator("button").last(), async () => (await remove.innerText()) === "Remover mesmo?"];
+await remove.dblclick();
+expect((await isAsked()) && (await desk("sending")).channels.length === 2, "a double click removes nothing");
+await until("and the question goes away", async () => !(await isAsked()));
+await remove.focus();
+for (let i = 0; i < 3; i += 1) await page.keyboard.down("Enter");
+await page.keyboard.up("Enter");
+expect((await isAsked()) && (await desk("sending")).channels.length === 2, "nor does a key that is held");
+
+await tab("library");
+await until("the recording is where it was, and can be sent now", () => page.isVisible("#post-now .btn"));
+await page.selectOption("#post-now select", { label: "daily · Discord" });
+await page.click("#post-now [role=switch]");
+await shot("send");
+await page.click("#post-now .btn");
+await until("the screen says how it goes", async () => /Gerando o vídeo|Enviando/.test(await text("#post-list")));
+await shot("sending");
+await until("the control says it too", async () => /Para daily: (gerando|enviando)|Enviada para daily/.test(`${await text("#lamp-s")} ${await text("#lamp-b")}`));
+await until("it arrives", async () => (await text("#post-list")).includes("Enviada hoje"));
+const [video, words] = service.posted.at(-1).files;
+expect(video.name.endsWith(".mp4") && video.bytes.length > 100_000 && words.bytes.toString().includes("Certo, eu vejo com a Bia."), "with its video and its transcript");
+await until("and the control says so", async () => (await text("#lamp-b")).includes("Enviada para daily"));
+await shot("sent");
+await page.selectOption("#post-then select", { label: "#geral · Time" });
+await until("the meeting goes to Slack from now on", async () => (await desk("sending")).meetings.some((m) => m.code === shown.code && m.channel === "slack-T1-C2" && !m.transcript));
+await page.click("#post-then [role=switch]");
+await until("and its transcript too", async () => (await desk("sending")).meetings.some((m) => m.transcript));
+await tab("agenda");
+await until("Agenda lists it", async () => (await page.locator("#series .sr select").first().inputValue()) === "slack-T1-C2");
+await shot("agenda-series");
+await page.locator("#series .sr select").first().selectOption({ label: "Não enviar" });
+await until("where it can be stopped", async () => (await desk("sending")).meetings.every((m) => m.channel === null));
+await tab("library");
+
+await page.dblclick("#erase");
 await page.waitForTimeout(200);
-expect((await desk("recordings")).length === kept.length, "one click does not delete");
+expect((await desk("recordings")).length === kept.length, "a double click does not delete");
 await shot("recording-erase");
 await page.click("#erase");
 await until("the second click deletes", async () => (await desk("recordings")).length === kept.length - 1);
@@ -228,25 +309,63 @@ await page.selectOption("#language", "en-US");
 await until("the language is saved", async () => (await desk("settings")).caption_language === "en-US");
 await page.click("#drives button");
 await until("the folder found is chosen by a click", async () => (await desk("settings")).backup_folder.includes("GoogleDrive"));
+expect((await page.inputValue("#look")) === "system", "the app is light or dark as the computer is");
+await page.selectOption("#look", "dark");
+await until("unless one of them is chosen", async () => (await desk("settings")).look === "dark");
 await shot("settings");
 
-await page.evaluate(() => window.__shell.on({ kind: "recording", id: "x", since: Date.now() - 65_000, title: "" }));
-await until("the control says it records", async () => (await text("#lamp-b")).startsWith("Gravando 01:0"));
-await page.setViewportSize({ width: 760, height: 820 });
-await page.evaluate(() => window.__shell.on({ kind: "shape", wide: false, pad: 0, seq: 2 }));
-await tab("home");
-await page.waitForTimeout(600);
-const stop = await page.locator("#go").boundingBox();
-expect(stop.x + stop.width <= 760, "the stop button fits in a narrow window");
-await shot("narrow-home");
+// The window makes the page dark, which here is the browser's to do.
+const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const byDay = await ground();
+await page.emulateMedia({ colorScheme: "dark" });
+expect((await ground()) !== byDay, "the page follows the window into the dark");
 await tab("library");
-await page.locator("#days .rc").first().click().catch(() => {});
-await page.waitForTimeout(1200);
-await shot("narrow-recording");
+if (await page.isVisible("#lib-rec")) await tab("library");
+await openFirst();
+await shot("dark-recording");
+await tab("library");
+for (const name of TABS) {
+  await tab(name);
+  await page.waitForTimeout(300);
+  await shot(`dark-${name}`);
+}
+await page.emulateMedia({ colorScheme: "light" });
 
-await browser.close();
-core.stdin.end();
-server.close();
+const since = Date.now() - 65_000;
+// Names with no place to break them.
+const LONG = "equipe".repeat(12);
+await desk("rename", { id: (await desk("recordings"))[0].id, title: `Planejamento${LONG}` });
+const [first] = (await desk("sending")).channels;
+const goes_to = { channel: { ...first, name: `daily${LONG}` }, transcript: false };
+windowAnswers.state = () => ({ now: { kind: "recording", id: "x", since }, in_call: true, goes_to });
+await page.evaluate((t) => window.__shell.on({ kind: "recording", id: "x", since: t, title: "" }), since);
+await until("the control says it records", async () => (await text("#lamp-b")).startsWith("Gravando 01:"));
+await until("and where it goes", async () => (await text("#lamp-s")).includes("Vai para daily"));
+const fitsEverywhere = async () => {
+  await fits(1180, true);
+  await fits(960, true);
+  for (const width of [959, 760, 380]) {
+    await fits(width, false);
+    // From left to right: the tabs, the way to keep this call here, the way to stop.
+    const boxes = await Promise.all(["[role=tab][data-tab=settings]", "#lamp-k", "#go"].map((what) => page.locator(what).boundingBox()));
+    const inOrder = boxes.every((box, i) => box && box.x >= (i ? boxes[i - 1].x + boxes[i - 1].width : 0) && box.x + box.width <= width);
+    expect(inOrder, `at ${width} points the bar has room for all of it: ${JSON.stringify(boxes)}`);
+  }
+};
+await fitsEverywhere();
+
+await page.setViewportSize({ width: 1360, height: 860 });
+await tab("settings");
+await page.selectOption("#tongue", "en");
+await until("the app opens again in English", async () => (await page.getAttribute("html", "lang")) === "en");
+expect((await desk("settings")).language === "en", "which it will be the next time too");
+await until("where it was", () => page.isVisible("#settings"));
+expect((await page.locator("[role=tab] span").allInnerTexts()).join() === "Home,Call,Recordings,Meetings,Settings", "with its tabs in English");
+await until("and what it records is said in English", async () => (await text("#lamp-b")).startsWith("Recording 01:") && /^Goes to daily.* when it ends\.$/.test(await text("#lamp-s")));
+await fitsEverywhere();
+
+await close();
+service.close();
 await rm(folder, { recursive: true });
 console.log(failures.length === 0 ? "the screens are right" : `${failures.length} things are wrong`);
 process.exit(failures.length === 0 ? 0 : 1);

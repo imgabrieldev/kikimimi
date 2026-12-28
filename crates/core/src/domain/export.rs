@@ -9,10 +9,15 @@ pub fn timecode(at: OffsetMs) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
 }
 
-/// Markdown with one paragraph for each stretch of the same person.
-pub fn markdown(recording: &Recording, transcript: &Transcript) -> String {
+/// As it is kept beside the recording, with the name of its folder.
+pub fn kept(recording: &Recording, transcript: &Transcript) -> String {
     let title = if recording.title.is_empty() { recording.code.as_str() } else { &recording.title };
-    let mut out = format!("# {title}\n\n{} · {}\n", recording.id.as_str(), timecode(recording.duration));
+    markdown(title, &format!("{} · {}", recording.id.as_str(), timecode(recording.duration)), transcript)
+}
+
+/// Markdown with one paragraph for each stretch of the same person. `about` says which call it was.
+pub fn markdown(title: &str, about: &str, transcript: &Transcript) -> String {
+    let mut out = format!("# {title}\n\n{about}\n");
     let mut speaker = None;
     for line in &transcript.lines {
         if speaker == Some(&line.speaker) {
@@ -52,7 +57,7 @@ mod tests {
             lines: vec![line(0, "Ana", "Oi."), line(900, "Ana", "Tudo bem?"), line(65_000, "Bia", "Tudo.")],
         };
         assert_eq!(
-            markdown(&recording, &transcript),
+            kept(&recording, &transcript),
             "# Weekly\n\n20261223T143000Z-abc-defg-hij · 01:01:01\n\n\n**Ana** [00:00:00]\nOi. Tudo bem?\n\n**Bia** [00:01:05]\nTudo.\n"
         );
     }

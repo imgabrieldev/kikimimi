@@ -10,7 +10,8 @@ export type FeedEvent =
   | { kind: "captions_state"; t: number; on: boolean }
   | { kind: "caption_language"; t: number; language: string; set: boolean }
   | { kind: "tile"; t: number; participant: string; name: string; track?: string }
-  | { kind: "microphone"; t: number; muted: boolean }
+  /** `null` when Meet's button is not in the page. */
+  | { kind: "microphone"; t: number; muted: boolean | null }
   | { kind: "track_started"; t: number; track: string; media: Media; mime: string; width: number; height: number }
   | { kind: "track_ended"; t: number; track: string }
   | { kind: "agenda"; t: number; meetings: Meeting[] }

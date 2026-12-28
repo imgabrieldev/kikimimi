@@ -1,18 +1,20 @@
 use recorder_core::adapters::driven::settings_store::{FileSettings, MemorySettings};
-use recorder_core::domain::settings::Settings;
+use recorder_core::domain::language::Language;
+use recorder_core::domain::settings::{Look, Settings};
 use recorder_core::ports::driven::settings_store::SettingsStore;
 
 fn contract(store: &dyn SettingsStore) {
-    assert_eq!(store.load().unwrap(), Settings::default());
-    assert!(store.load().unwrap().record_automatically);
+    assert_eq!(store.load().unwrap(), None);
     let mine = Settings {
         own_name: "Ana".into(),
         record_automatically: false,
         backup_folder: "/x".into(),
         caption_language: String::new(),
+        look: Look::Dark,
+        language: Some(Language::English),
     };
     store.save(&mine).unwrap();
-    assert_eq!(store.load().unwrap(), mine);
+    assert_eq!(store.load().unwrap(), Some(mine));
 }
 
 #[test]
@@ -25,7 +27,7 @@ fn file() {
     let dir = tempfile::tempdir().unwrap();
     contract(&FileSettings(dir.path().join("settings.json")));
     std::fs::write(dir.path().join("settings.json"), r#"{"own_name":"Bia"}"#).unwrap();
-    let older = FileSettings(dir.path().join("settings.json")).load().unwrap();
-    assert!(older.record_automatically, "what a file does not say is the default");
-    assert_eq!(older.caption_language, "pt-BR");
+    let short = FileSettings(dir.path().join("settings.json")).load().unwrap().unwrap();
+    assert!(short.record_automatically, "what a file does not say is the default");
+    assert_eq!((short.caption_language.as_str(), short.look, short.language), ("pt-BR", Look::System, None));
 }

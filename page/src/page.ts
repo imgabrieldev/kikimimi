@@ -228,8 +228,8 @@ export class MeetPage {
       if (name === "" && track === undefined) continue;
       this.#tellOnce(`tile ${participant}`, { kind: "tile", t: now, participant, name, ...(track === undefined ? {} : { track }) });
     }
-    const muted = readMuted(this.#document);
-    if (muted !== null) this.#tellOnce("microphone", { kind: "microphone", t: now, muted });
+    // Unknown is told too. The toolbar hides, the user mutes with the keyboard, and what was read last is not so any more.
+    this.#tellOnce("microphone", { kind: "microphone", t: now, muted: readMuted(this.#document) });
   }
 
   #tellOnce(about: string, event: FeedEvent): void {

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::adapters::driven::recording_store::folder::VIDEO;
 use crate::adapters::driven::storage_error;
 use crate::domain::recording::RecordingId;
 use crate::ports::driven::backup::Backup;
@@ -56,9 +57,10 @@ impl Backup for FolderBackup {
     }
 }
 
+/// All but the one video, which is made out of the rest and can be made again.
 fn copy_files(from: &Path, to: &Path) -> Result<(), StorageError> {
     for entry in fs::read_dir(from).map_err(storage_error)?.flatten() {
-        if entry.path().is_file() {
+        if entry.path().is_file() && entry.file_name() != VIDEO {
             fs::copy(entry.path(), to.join(entry.file_name())).map_err(storage_error)?;
         }
     }

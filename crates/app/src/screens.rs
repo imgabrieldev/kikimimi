@@ -10,8 +10,8 @@ use recorder_core::adapters::driving::desk::{meet_address, Desk};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-use crate::call;
 use crate::shell::{self, Shell};
+use crate::{call, menu};
 
 const SIGN_OUT: &str = "https://accounts.google.com/Logout";
 /// How long Google's sign-out page has to end the session before what it left here is erased.
@@ -23,6 +23,15 @@ const ERASING: Duration = Duration::from_secs(2);
 pub fn open_outside(what: &str) {
     let program = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
     let _ = Command::new(program).arg(what).spawn();
+}
+
+/// Shows a file in its folder.
+fn show_in_folder(file: &Path) {
+    if cfg!(target_os = "macos") {
+        let _ = Command::new("/usr/bin/open").arg("-R").arg(file).spawn();
+    } else if let Some(folder) = file.parent() {
+        open_outside(&folder.to_string_lossy());
+    }
 }
 
 /// The folders that Google Drive for desktop keeps in step, one for each account.
@@ -45,7 +54,7 @@ fn drives(home: &Path) -> Vec<String> {
 
 fn sign_out(app: &AppHandle, desk: &Desk) -> Result<(), String> {
     if desk.is_recording() {
-        return Err("Pare a gravação antes.".into());
+        return Err("the recording has to end first".into());
     }
     let page = app.get_webview(call::LABEL).ok_or("the call's web view is gone")?;
     call::go(app, &SIGN_OUT.parse().expect("Google's sign-out"));
@@ -84,8 +93,24 @@ fn answer(app: &AppHandle, what: &str, data: &Value) -> Result<Value, String> {
             let recording = desk.ask("recording", data).ok_or("nobody answers")??;
             open_outside(recording["folder"].as_str().ok_or("that recording has no folder")?);
         }
+        "show-download" => {
+            let file = Path::new(data["path"].as_str().unwrap_or(""));
+            let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
+            if file.parent() != Some(downloads.as_path()) || !file.is_file() {
+                return Err("it is not in the downloads".into());
+            }
+            show_in_folder(file);
+        }
         "drives" => return Ok(json!(drives(&app.path().home_dir().map_err(|e| e.to_string())?))),
         "sign-out" => sign_out(app, &desk)?,
+        "save-settings" => {
+            let before = desk.language();
+            desk.ask(what, data).ok_or("nobody answers")??;
+            shell::dress(app, desk.look());
+            if desk.language() != before {
+                menu::set(app, desk.language()).map_err(|e| e.to_string())?;
+            }
+        }
         _ => return desk.ask(what, data).unwrap_or_else(|| Err(format!("nobody answers {what}"))),
     }
     Ok(Value::Null)

@@ -17,7 +17,9 @@ const here = new URL(".", import.meta.url);
 const [script, sim, html] = await Promise.all(["../dist/page.js", "../dist/sim.js", "page.html"].map((f) => readFile(new URL(f, here), "utf8")));
 const folder = args.keep ?? (await mkdtemp(join(tmpdir(), "recorder-sim-")));
 
-const core = spawn(process.env.RECORDER ?? "../target/debug/recorder", ["record", folder], { stdio: ["pipe", "pipe", "inherit"] });
+// A computer in English in Brazil, where the calls are in Portuguese.
+const env = { ...process.env, LANG: "en_BR.UTF-8" };
+const core = spawn(process.env.RECORDER ?? "../target/debug/recorder", ["record", folder], { env, stdio: ["pipe", "pipe", "inherit"] });
 const coreEnded = new Promise((done) => core.on("exit", done));
 const say = (message) => core.stdin.write(`${JSON.stringify(message)}\n`);
 

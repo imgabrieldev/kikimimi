@@ -44,6 +44,11 @@ impl CallPresence {
         self.current().filter(|_| self.left_at.is_none())
     }
 
+    /// Since when the page is not in the current call, while that is not confirmed.
+    pub fn left_at(&self) -> Option<EpochMs> {
+        self.left_at
+    }
+
     pub fn observe(&mut self, reading: &Reading) -> Vec<CallSignal> {
         let mut signals = self.tick(reading.t);
         let here = reading.code.as_ref().filter(|_| reading.in_call);

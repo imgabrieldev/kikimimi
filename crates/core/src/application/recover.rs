@@ -1,6 +1,7 @@
 //! What a crash or a closed app left open is mended and finished when the app opens again.
 
 use super::finish::finish;
+use crate::domain::feed::FeedEvent;
 use crate::domain::recording::{RecordingId, RecordingState};
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::recording_store::RecordingStore;
@@ -18,8 +19,10 @@ pub fn recover_interrupted(
         if recording.state != RecordingState::Open {
             continue;
         }
-        // The last events say more than the folder's note, which was last saved when a track began.
-        let last_event = store.events(&id)?.last().map_or(0, |event| event.t() - recording.started_at);
+        // The folder's note was last saved when a track began. The last thing that came says how long the call was, and
+        // in one without captions that is a piece of media.
+        let last_event = store.events(&id)?.last().map(FeedEvent::t);
+        let last = last_event.max(store.last_piece(&id)?).map_or(0, |at| at - recording.started_at);
         for track in &mut recording.tracks {
             match store.mend(&id, track) {
                 Ok(bytes) => track.bytes = bytes,
@@ -28,7 +31,7 @@ pub fn recover_interrupted(
             }
         }
         recording.tracks.retain(|track| track.bytes > 0);
-        recording.duration = recording.duration.max(last_event);
+        recording.duration = recording.duration.max(last);
         recording.note_problem("The app closed while this was being recorded.");
         finish(store, catalog, &mut recording, own_name)?;
         recovered.push(id);

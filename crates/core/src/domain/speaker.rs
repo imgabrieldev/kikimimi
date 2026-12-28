@@ -7,7 +7,7 @@ const SELF_LABELS: &[&str] = &["you", "você", "voce", "tú", "vous", "вы", "�
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Speaker {
-    /// The name shown. For the local user it is whatever name Meet gave, or empty when it gave only a label.
+    /// What Meet calls them. For the local user that may be a label alone, in the language Meet is in.
     pub name: String,
     pub is_self: bool,
 }
@@ -15,7 +15,7 @@ pub struct Speaker {
 pub fn read_speaker(label: &str) -> Speaker {
     let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
     if is_self_label(&label) {
-        return Speaker { name: String::new(), is_self: true };
+        return Speaker { name: label, is_self: true };
     }
     // "Davi Melo (You)"
     if let Some((name, inside)) = label.strip_suffix(')').and_then(|l| l.rsplit_once(" (")) {
@@ -26,7 +26,7 @@ pub fn read_speaker(label: &str) -> Speaker {
     Speaker { name: label, is_self: false }
 }
 
-fn is_self_label(text: &str) -> bool {
+pub fn is_self_label(text: &str) -> bool {
     SELF_LABELS.contains(&text.to_lowercase().as_str())
 }
 
@@ -37,7 +37,7 @@ mod tests {
     #[test]
     fn the_local_user_is_recognised_in_english_and_in_portuguese() {
         for label in ["You", "Você", " you ", "VOCÊ"] {
-            assert_eq!(read_speaker(label), Speaker { name: String::new(), is_self: true }, "{label}");
+            assert_eq!(read_speaker(label), Speaker { name: label.trim().into(), is_self: true }, "{label}");
         }
         assert_eq!(read_speaker("Ana Lima (You)"), Speaker { name: "Ana Lima".into(), is_self: true });
     }

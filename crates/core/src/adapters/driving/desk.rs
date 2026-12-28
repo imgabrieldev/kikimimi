@@ -2,31 +2,41 @@
 //! It also gives each finished recording to the slow work, off the thread that records.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::sending::{Sending, SendingPorts};
+use super::videos::{Videos, VideosPorts};
 use crate::application::complete::{complete, finished, BackupState};
 use crate::application::live::{LivePorts, LiveRecorder, Notice};
 use crate::application::{library, recover};
 use crate::domain::feed::{FeedEvent, TrackMedia};
+use crate::domain::language::Language;
 use crate::domain::meeting::MeetingCode;
 use crate::domain::recording::{Recording, RecordingId};
 use crate::domain::schedule::ScheduledMeeting;
-use crate::domain::settings::Settings;
+use crate::domain::settings::{Look, Settings};
 use crate::domain::EpochMs;
 use crate::ports::driven::backup::Backup;
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::clock::Clock;
+use crate::ports::driven::downloads::Downloads;
 use crate::ports::driven::media_finisher::MediaFinisher;
 use crate::ports::driven::meeting_feed::MeetingFeed;
+use crate::ports::driven::messenger::Messenger;
+use crate::ports::driven::outbox_store::OutboxStore;
 use crate::ports::driven::recording_store::RecordingStore;
 use crate::ports::driven::schedule::{Schedule, ScheduleError};
 use crate::ports::driven::settings_store::SettingsStore;
+use crate::ports::driven::video_maker::VideoMaker;
 
 const HOUR_MS: i64 = 3_600_000;
+/// How often it is looked at whether something can be made or sent now.
+const MAKING_EVERY: Duration = Duration::from_secs(20);
 
 pub type BackupInto = Box<dyn Fn(&str) -> Box<dyn Backup> + Send + Sync>;
 
@@ -38,12 +48,21 @@ pub struct DeskPorts {
     pub finisher: Arc<dyn MediaFinisher>,
     pub schedule: Arc<dyn Schedule>,
     pub settings: Arc<dyn SettingsStore>,
+    pub outbox: Arc<dyn OutboxStore>,
+    pub maker: Arc<dyn VideoMaker>,
+    pub downloads: Arc<dyn Downloads>,
+    pub discord: Arc<dyn Messenger>,
+    pub slack: Arc<dyn Messenger>,
+    /// The computer's own. The user may choose another.
+    pub language: Language,
+    /// What the captions listen for until the user chooses.
+    pub spoken: &'static str,
     /// The backup into a folder the user chose.
     pub backup_into: BackupInto,
     /// Shows an address in the user's browser.
     pub show: Box<dyn Fn(&str) + Send + Sync>,
     /// Tells the screens something they did not ask.
-    pub tell: Box<dyn Fn(Value) + Send + Sync>,
+    pub tell: Arc<dyn Fn(Value) + Send + Sync>,
     /// Where the recordings are, for the player to open their files.
     pub recordings: PathBuf,
 }
@@ -53,6 +72,10 @@ pub struct Desk {
     recorder: Mutex<LiveRecorder>,
     settings: Mutex<Settings>,
     work: Mutex<Option<Sender<RecordingId>>>,
+    videos: Videos,
+    sending: Sending,
+    /// Wakes the thread that makes videos and sends them.
+    bell: Mutex<Option<Sender<()>>>,
     /// The meetings Meet's own page showed, and when: the agenda of whoever connected no calendar.
     on_page: Mutex<Option<(EpochMs, Vec<ScheduledMeeting>)>>,
 }
@@ -64,7 +87,8 @@ fn text(error: impl ToString) -> String {
 impl Desk {
     /// Opens the desk: what a crash left open is finished first, and what was left undone is done.
     pub fn open(ports: DeskPorts) -> Result<Arc<Self>, String> {
-        let settings = ports.settings.load().unwrap_or_default();
+        let kept = ports.settings.load().unwrap_or_default();
+        let settings = kept.unwrap_or_else(|| Settings::first(ports.spoken));
         let live = LivePorts {
             store: ports.store.clone(),
             catalog: ports.catalog.clone(),
@@ -78,14 +102,37 @@ impl Desk {
         if kept != indexed {
             recover::rebuild_catalog(ports.store.as_ref(), ports.catalog.as_ref()).map_err(text)?;
         }
+        let videos = Videos::new(VideosPorts {
+            store: ports.store.clone(),
+            clock: ports.clock.clone(),
+            maker: ports.maker.clone(),
+            downloads: ports.downloads.clone(),
+            tell: ports.tell.clone(),
+        });
+        let sending = Sending::new(SendingPorts {
+            store: ports.store.clone(),
+            catalog: ports.catalog.clone(),
+            clock: ports.clock.clone(),
+            outbox: ports.outbox.clone(),
+            maker: ports.maker.clone(),
+            discord: ports.discord.clone(),
+            slack: ports.slack.clone(),
+            tell: ports.tell.clone(),
+        });
         let desk = Arc::new(Self {
             recorder: Mutex::new(LiveRecorder::new(live, settings.clone())),
             settings: Mutex::new(settings),
             work: Mutex::new(None),
+            videos,
+            sending,
+            bell: Mutex::new(None),
             on_page: Mutex::new(None),
             ports,
         });
+        // Oldest first, and all of them before anything is made: the call that ended last is the next.
+        kept.iter().rev().for_each(|id| desk.videos.enlist(id));
         desk.start_worker();
+        desk.start_making();
         desk.complete_all();
         Ok(desk)
     }
@@ -102,6 +149,34 @@ impl Desk {
         });
     }
 
+    /// A thread of its own: a video takes minutes, and the copy of the next recording does not wait for it. The two that
+    /// make them share it, so that there is never more than one at a time.
+    fn start_making(self: &Arc<Self>) {
+        let (sender, receiver) = channel::<()>();
+        *self.bell.lock().expect("the bell's lock") = Some(sender);
+        let desk = Arc::downgrade(self);
+        std::thread::spawn(move || loop {
+            let Some(desk) = desk.upgrade() else { return };
+            let own_name = desk.settings().own_name.clone();
+            let language = desk.language();
+            let made_one = desk.videos.turn(&own_name, language);
+            // Here, where nothing is being made: what is left of a video, and of a recording that was deleted.
+            desk.sending.tidy();
+            let sent_one = desk.sending.turn(&own_name, language, &|id| desk.videos.is_coming(id));
+            drop(desk);
+            let idle = !made_one && !sent_one;
+            if idle && receiver.recv_timeout(MAKING_EVERY) == Err(RecvTimeoutError::Disconnected) {
+                return;
+            }
+        });
+    }
+
+    fn ring(&self) {
+        if let Some(bell) = self.bell.lock().expect("the bell's lock").as_ref() {
+            let _ = bell.send(());
+        }
+    }
+
     fn complete(&self, id: &RecordingId) {
         let folder = self.settings().backup_folder.clone();
         let backup = (!folder.is_empty()).then(|| (self.ports.backup_into)(&folder));
@@ -114,6 +189,10 @@ impl Desk {
             Err(error) => ("failed", error.to_string()),
         };
         (ports.tell)(json!({ "kind": "completed", "id": id, "backup": state, "why": why }));
+        // Whatever came of the copy.
+        self.videos.enlist(id);
+        self.sending.enlist(id);
+        self.ring();
     }
 
     /// Finishes whatever is left of every recording: files to rewrite, copies to make.
@@ -133,11 +212,34 @@ impl Desk {
         self.settings.lock().expect("the settings' lock")
     }
 
+    pub fn look(&self) -> Look {
+        self.settings().look
+    }
+
+    /// What everything a person reads is in.
+    pub fn language(&self) -> Language {
+        self.settings().language.unwrap_or(self.ports.language)
+    }
+
     fn with_recorder(&self, act: impl FnOnce(&mut LiveRecorder) -> Vec<Notice>) {
-        let notices = act(&mut self.recorder.lock().expect("the recorder's lock"));
+        let notices = {
+            let mut recorder = self.recorder.lock().expect("the recorder's lock");
+            let notices = act(&mut recorder);
+            self.sending.call_is_on(recorder.in_call());
+            if self.videos.call_is_on(recorder.in_call()) {
+                self.ring();
+            }
+            notices
+        };
         for notice in notices {
             match &notice {
-                Notice::Saved { id } => self.queue(id.clone()),
+                Notice::Recording { id, .. } => self.sending.began(id),
+                Notice::Saved { id } => {
+                    self.videos.enlist(id);
+                    // Now, and not after the copy: the meeting may have another channel by then.
+                    self.sending.enlist(id);
+                    self.queue(id.clone());
+                }
                 Notice::AccountName { name } => {
                     let mut settings = self.settings();
                     settings.own_name.clone_from(name);
@@ -218,14 +320,32 @@ impl Desk {
                 let title = data["title"].as_str().unwrap_or("");
                 self.done(library::rename(self.ports.store.as_ref(), self.ports.catalog.as_ref(), &id, title))
             }),
-            "delete" => id(data)
-                .and_then(|id| self.done(library::delete(self.ports.store.as_ref(), self.ports.catalog.as_ref(), &id))),
+            "delete" => id(data).and_then(|id| {
+                library::delete(self.ports.store.as_ref(), self.ports.catalog.as_ref(), &id).map_err(text)?;
+                self.videos.forget(&id);
+                self.sending.forget(&id);
+                self.ring();
+                Ok(Value::Null)
+            }),
             "settings" => Ok(json!(*self.settings())),
             "save-settings" => self.save_settings(data),
+            "language" => Ok(json!(self.language())),
             "agenda" => Ok(self.agenda()),
-            "connect-agenda" => self.ports.schedule.connect(&*self.ports.show).map(|()| self.agenda()).map_err(text),
+            "connect-agenda" => {
+                let connected = self.ports.schedule.connect(&*self.ports.show, self.language());
+                connected.map(|()| self.agenda()).map_err(text)
+            }
             "disconnect-agenda" => self.ports.schedule.disconnect().map(|()| self.agenda()).map_err(text),
-            _ => return None,
+            "page-for-key" => self.sending.page_for_key(data, self.language()).map(|page| {
+                (self.ports.show)(&page);
+                Value::Null
+            }),
+            _ => {
+                let of_a_video = self.videos.ask(what, data);
+                let answer = of_a_video.or_else(|| self.sending.ask(what, data, self.language()))?;
+                self.ring();
+                answer
+            }
         })
     }
 
@@ -235,7 +355,9 @@ impl Desk {
 
     fn state(&self) -> Result<Value, String> {
         let recorder = self.recorder.lock().expect("the recorder's lock");
-        Ok(json!({ "now": recorder.current(), "in_call": recorder.in_call() }))
+        let goes_to = |(id, code, left)| self.sending.destination(id, code, left);
+        let goes_to = recorder.current_call().map_or(Value::Null, goes_to);
+        Ok(json!({ "now": recorder.current(), "in_call": recorder.in_call(), "goes_to": goes_to }))
     }
 
     fn file(&self, id: &RecordingId, name: &str) -> PathBuf {
@@ -248,6 +370,7 @@ impl Desk {
             let cover = self.ports.store.load(&summary.id).ok().and_then(|recording| self.cover(&recording));
             let mut item = json!(summary);
             item["cover"] = json!(cover);
+            item["video"] = self.videos.of(&summary.id);
             item
         });
         Ok(items.collect())
@@ -267,6 +390,8 @@ impl Desk {
         // The app's window opens it in the Finder.
         answer["folder"] = json!(self.ports.recordings.join(id.as_str()));
         answer["files"] = json!(files);
+        answer["video"] = self.videos.of(id);
+        answer["deliveries"] = self.sending.deliveries(id);
         Ok(answer)
     }
 

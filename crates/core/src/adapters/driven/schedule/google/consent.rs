@@ -8,6 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
+use crate::domain::language::Language;
 use crate::ports::driven::schedule::ScheduleError;
 
 const SCOPE: &str = "https://www.googleapis.com/auth/calendar.events.readonly";
@@ -48,12 +49,12 @@ impl Asking {
 
     /// Waits for the browser to come back. Anything on this computer can knock on the port, so what does
     /// not carry the state is turned away and the wait goes on.
-    pub fn answer(&self, patience: Duration) -> Result<String, ScheduleError> {
+    pub fn answer(&self, patience: Duration, language: Language) -> Result<String, ScheduleError> {
         let deadline = Instant::now() + patience;
         while Instant::now() < deadline {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(answer) = self.serve(stream) {
+                    if let Some(answer) = self.serve(stream, language) {
                         return answer;
                     }
                 }
@@ -64,14 +65,13 @@ impl Asking {
         Err(ScheduleError::Unreachable("nobody answered in the browser".into()))
     }
 
-    fn serve(&self, mut stream: TcpStream) -> Option<Result<String, ScheduleError>> {
+    fn serve(&self, mut stream: TcpStream, language: Language) -> Option<Result<String, ScheduleError>> {
         stream.set_nonblocking(false).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
         let target = request_target(&mut stream)?;
         let answer = read_answer(&target, &self.state);
         let (status, text) = match &answer {
-            Some(Ok(_)) => ("200 OK", "Agenda conectada. Pode fechar esta aba."),
-            Some(Err(_)) => ("200 OK", "A agenda não foi conectada. Pode fechar esta aba."),
+            Some(answer) => ("200 OK", said(answer.is_ok(), language)),
             None => ("404 Not Found", ""),
         };
         let _ = write!(
@@ -80,6 +80,16 @@ impl Asking {
             text.len()
         );
         answer
+    }
+}
+
+/// What the browser shows when the user comes back from Google.
+fn said(connected: bool, language: Language) -> &'static str {
+    match (language, connected) {
+        (Language::English, true) => "The calendar is connected. You can close this tab.",
+        (Language::English, false) => "The calendar was not connected. You can close this tab.",
+        (Language::Portuguese, true) => "Agenda conectada. Pode fechar esta aba.",
+        (Language::Portuguese, false) => "A agenda não foi conectada. Pode fechar esta aba.",
     }
 }
 
@@ -159,6 +169,25 @@ mod tests {
     #[test]
     fn a_user_who_says_no_is_heard() {
         assert_eq!(read_answer("/?error=access_denied&state=mine", "mine"), Some(Err(ScheduleError::Refused)));
+    }
+
+    #[test]
+    fn the_browser_says_how_it_went_in_the_users_language() {
+        let shown = |language, query: &'static str| {
+            let asking = Asking::open("https://browser.example/auth", "me").unwrap();
+            let (address, state) = (asking.redirect.trim_start_matches("http://").to_string(), asking.state.clone());
+            let browser = std::thread::spawn(move || {
+                let (mut stream, mut answer) = (TcpStream::connect(address).unwrap(), String::new());
+                write!(stream, "GET /?{query}&state={state} HTTP/1.1\r\n\r\n").unwrap();
+                stream.read_to_string(&mut answer).unwrap();
+                answer
+            });
+            let _ = asking.answer(Duration::from_secs(5), language);
+            browser.join().unwrap()
+        };
+        assert!(shown(Language::English, "code=1").ends_with("The calendar is connected. You can close this tab."));
+        assert!(shown(Language::Portuguese, "code=1").ends_with("Agenda conectada. Pode fechar esta aba."));
+        assert!(shown(Language::Portuguese, "error=no").ends_with("A agenda não foi conectada. Pode fechar esta aba."));
     }
 
     #[test]

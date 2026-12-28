@@ -1,4 +1,5 @@
 // Words, dates, people and icons: what every screen draws with.
+import { LOCALE, t } from './language.js';
 
 export const $ = (id) => document.getElementById(id);
 export const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -18,6 +19,9 @@ export const ICON = {
   fwd: I('<g transform="matrix(-1 0 0 1 20 0)"><path d="M5 6.4A6.5 6.5 0 1 1 3.5 10.5"/><path d="M5 3v3.6h3.6"/></g>'),
   folder: I('<path d="M2.75 6.25a1.5 1.5 0 0 1 1.5-1.5h3.1l1.65 1.9h6.75a1.5 1.5 0 0 1 1.5 1.5v6.1a1.5 1.5 0 0 1-1.5 1.5H4.25a1.5 1.5 0 0 1-1.5-1.5z"/>'),
   copy: I('<rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M13 4.5v-.1A1.4 1.4 0 0 0 11.6 3H4.9a1.4 1.4 0 0 0-1.4 1.4v6.7a1.4 1.4 0 0 0 1.4 1.4H5"/>'),
+  down: I('<path d="M10 3.25v9.25M6 8.75l4 4 4-4M4 16.5h12"/>'),
+  done: I('<path d="m4.25 10.5 3.75 3.75 7.75-8.5"/>'),
+  send: I('<path d="M17.25 2.75 9.5 10.5M17.25 2.75 12.25 17l-2.75-6.5L3 7.75z"/>'),
   chevL: I('<path d="m12 4.5-5.5 5.5 5.5 5.5"/>'),
   vol: I('<path d="M3.5 8v4h2.75L10 15V5L6.25 8z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.3a6.6 6.6 0 0 1 0 9.4"/>'),
   mute: I('<path d="M3.5 8v4h2.75L10 15V5L6.25 8z"/><path d="m13.25 7.75 4 4.5M17.25 7.75l-4 4.5"/>'),
@@ -30,24 +34,49 @@ export const ICON = {
 export const two = (n) => String(n).padStart(2, '0');
 export const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Without case or accents, and letter for letter, so a place found in it is the place in the text. */
-export const low = (s) => Array.from(s, (c) => { const plain = c.normalize('NFD').charAt(0).toLocaleLowerCase('pt-BR'); return plain.length === c.length ? plain : c; }).join('');
+export const low = (s) => Array.from(s, (c) => { const plain = c.normalize('NFD').charAt(0).toLowerCase(); return plain.length === c.length ? plain : c; }).join('');
 export const clock = (s) => { s = Math.max(0, Math.floor(s + 0.001)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return (h ? h + ':' + two(m) : String(m)) + ':' + two(s % 60); };
 export const span = (s) => { s = Math.round(s); if (s < 60) return s + ' s'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + two(m % 60) + ' min' : ''); };
-export const weight = (b) => (b >= 1e9 ? (b / 1e9).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB' : (b / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB');
-export const many = (n, one, more) => n + ' ' + (n === 1 ? one : more);
+export const number = (n, digits = 2) => n.toLocaleString(LOCALE, { maximumFractionDigits: digits });
+export const weight = (b) => (b >= 1e9 ? number(b / 1e9, 1) + ' GB' : number(b / 1e6, 1) + ' MB');
 export const dayOf = (d) => d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
-export const dayName = (d) => {
-  const today = new Date();
-  if (dayOf(d) === dayOf(today)) return 'Hoje';
-  if (dayOf(d) === dayOf(new Date(today.getTime() - 864e5))) return 'Ontem';
-  return d.toLocaleDateString('pt-BR', Object.assign({ day: 'numeric', month: 'long' }, d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }));
-};
-export const hour = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-export const longDay = (d) => cap(d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).replace('-feira', ''));
+const isAgo = (d, days) => dayOf(d) === dayOf(new Date(Date.now() - days * 864e5));
+const dateOf = (d) => d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+export const dayName = (d) => (isAgo(d, 0) ? t('Today') : isAgo(d, 1) ? t('Yesterday') : dateOf(d));
+/** The same inside a sentence. */
+export const onDay = (d) => (isAgo(d, 0) ? t('today') : isAgo(d, 1) ? t('yesterday') : t('on {day}', { day: dateOf(d) }));
+export const hour = (d) => d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const moment = (ms) => { const d = new Date(ms); return t('{day} at {hour}', { day: onDay(d), hour: hour(d) }); };
+export const longDay = (d) => cap(d.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' }).replace('-feira', ''));
 
+// ---- what went wrong
+const WAYS = {
+  offline: t('There is no connection.'),
+  busy: t('The service asked to wait.'),
+  gone: t('The channel is not there any more, or its webhook was deleted. Add it again in Settings.'),
+  refused: t('The channel’s key no longer works. Add it again in Settings.'),
+  not_invited: t('The app is not in the channel. Write /invite @Kikimimi in it and try again.'),
+  too_big: t('The channel does not take a video of that size, not even in parts.'),
+  no_tool: t('ffmpeg is missing. In Terminal: brew install ffmpeg.'),
+  disk_full: t('The disk is full.'),
+};
+/** What the app says in its own words where somebody may meet it. */
+const SAID = [
+  [/disk is full/, WAYS.disk_full],
+  [/still being recorded/, t('It is still being recorded.')],
+  [/has to end first/, t('Stop the recording first.')],
+  [/is not there/, t('It is not in the app’s folder any more.')],
+  [/not permitted|permission denied/i, t('macOS did not allow it. Allow Kikimimi in System Settings, Privacy & Security, Files and Folders.')],
+];
+/** Why something did not work, whole sentences: of a kind that the app knows, or as somebody else `said` it. */
+export function inWords({ kind, said }) {
+  const text = String(said ?? kind);
+  return WAYS[kind] ?? SAID.find(([known]) => known.test(text))?.[1] ?? cap(text.replace(/\.$/, '')) + '.';
+}
 
 /** The user, in every recording, whatever the account's name is. */
-export const ME = 'Você';
+export const ME = t('You');
+// A colour for each name, the same in every recording.
 const HUES = [5, 250, 75, 150, 305, 200, 30, 280, 110, 340], hueOf = new Map();
 export const isMe = (n) => n === ME;
 export function hue(name) {
@@ -81,14 +110,18 @@ export function segs(box, list, only) {
     box.appendChild(i);
   }
 }
-export const listNames = (ns) => { const a = ns.map((n) => (isMe(n) ? 'você' : n.split(' ')[0])); return cap(a.length > 3 ? a.slice(0, 3).join(', ') + ' e mais ' + (a.length - 3) : a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1] : a[0] || ''); };
+export const together = (names) => (names.length > 1 ? t('{names} and {last}', { names: names.slice(0, -1).join(', '), last: names.at(-1) }) : names[0] ?? '');
+export function listNames(names) {
+  const short = names.map((n) => (isMe(n) ? t('you') : n.split(' ')[0]));
+  return cap(short.length > 3 ? t('{names} and {n} more', { names: short.slice(0, 3).join(', '), n: short.length - 3 }) : together(short));
+}
 
 export function paintText(box, text, q) {
   if (!q) { box.textContent = text; return; }
-  const t = low(text);
+  const plain = low(text);
   let from = 0;
   for (;;) {
-    const at = t.indexOf(q, from);
+    const at = plain.indexOf(q, from);
     if (at < 0) break;
     box.append(text.slice(from, at));
     box.append(el('mark', '', text.slice(at, at + q.length)));

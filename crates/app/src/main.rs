@@ -14,11 +14,17 @@ use std::time::Duration;
 use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
+use recorder_core::adapters::driven::downloads::FolderDownloads;
 use recorder_core::adapters::driven::media_finisher::command::CommandFinisher;
+use recorder_core::adapters::driven::messenger::discord::Discord;
+use recorder_core::adapters::driven::messenger::slack::Slack;
+use recorder_core::adapters::driven::outbox_store::FileOutbox;
 use recorder_core::adapters::driven::recording_store::folder::FolderRecordingStore;
 use recorder_core::adapters::driven::schedule::google::{Endpoints, GoogleSchedule};
 use recorder_core::adapters::driven::settings_store::FileSettings;
+use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
+use recorder_core::domain::language::{spoken, Language};
 use tauri::{AppHandle, Manager};
 
 const AGENDA_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -35,6 +41,8 @@ fn desk(app: &AppHandle, data: &Path) -> Result<Arc<Desk>, String> {
     );
     let for_backup = recordings.clone();
     let to_screens = app.clone();
+    // The languages the computer's owner reads, the one they chose first before the others.
+    let read: Vec<String> = sys_locale::get_locales().collect();
     Desk::open(DeskPorts {
         store: Arc::new(FolderRecordingStore::open(&recordings).map_err(|e| e.to_string())?),
         catalog: Arc::new(SqliteCatalog::open(&data.join("catalog.db")).map_err(|e| e.to_string())?),
@@ -43,9 +51,16 @@ fn desk(app: &AppHandle, data: &Path) -> Result<Arc<Desk>, String> {
         finisher: Arc::new(CommandFinisher::new(&recordings)),
         schedule: Arc::new(schedule),
         settings: Arc::new(FileSettings(data.join("settings.json"))),
+        outbox: Arc::new(FileOutbox(data.join("sending.json"))),
+        maker: Arc::new(FfmpegVideoMaker::new(&recordings, data.join("sending"))),
+        downloads: Arc::new(FolderDownloads::new(app.path().download_dir().map_err(|e| e.to_string())?)),
+        language: Language::first_of(read.iter().map(String::as_str)),
+        spoken: spoken(read.iter().map(String::as_str)),
+        discord: Arc::new(Discord::default()),
+        slack: Arc::new(Slack::default()),
         backup_into: Box::new(move |target| Box::new(FolderBackup::new(&for_backup, target))),
         show: Box::new(screens::open_outside),
-        tell: Box::new(move |notice| shell::tell(&to_screens, &notice)),
+        tell: Arc::new(move |notice| shell::tell(&to_screens, &notice)),
         recordings,
     })
 }
@@ -65,7 +80,8 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(desk.clone());
     app.manage(call::Inbox::open(desk.clone()));
     shell::open(app)?;
-    menu::set(app)?;
+    menu::set(app, desk.language())?;
+    menu::listen(app);
     let (ticking, reading, copying) = (desk.clone(), desk.clone(), desk);
     every(Duration::from_secs(1), move || ticking.tick());
     // A calendar that is not connected or does not answer is said on the screen that shows it.

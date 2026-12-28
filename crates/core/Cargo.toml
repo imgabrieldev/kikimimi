@@ -16,7 +16,11 @@ ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
+ab_glyph = "0.2"
 time = { version = "0.3", features = ["parsing", "formatting"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

@@ -7,6 +7,7 @@
 //!   pieces.jsonl      when each piece of media arrived
 //!   sound.mp4, camera-00.mp4, ...
 //!   transcript.json, transcript.md
+//!   video.mp4         the whole call as one video, made out of the rest
 //! ```
 
 use std::fs::{self, File, OpenOptions};
@@ -14,7 +15,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::adapters::driven::storage_error;
 use crate::domain::feed::FeedEvent;
@@ -23,13 +24,14 @@ use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
 use crate::ports::driven::recording_store::RecordingStore;
-use crate::ports::driven::StorageError;
+use crate::ports::driven::{Content, StorageError};
 
 const RECORDING: &str = "recording.json";
 const EVENTS: &str = "events.jsonl";
 const PIECES: &str = "pieces.jsonl";
 const TRANSCRIPT: &str = "transcript.json";
 const TRANSCRIPT_TEXT: &str = "transcript.md";
+pub(crate) const VIDEO: &str = "video.mp4";
 
 pub struct FolderRecordingStore {
     root: PathBuf,
@@ -68,10 +70,21 @@ impl FolderRecordingStore {
         line.push(b'\n');
         self.append(id, file, &line)
     }
+
+    /// The lines of a file, in order. One that cannot be read is one a crash cut, or of another version: the rest counts.
+    fn lines<T: DeserializeOwned>(&self, id: &RecordingId, file: &str) -> Result<Vec<T>, StorageError> {
+        let file = match File::open(self.existing(id)?.join(file)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(storage_error(e)),
+        };
+        let lines: Vec<Vec<u8>> = BufReader::new(file).split(b'\n').collect::<Result<_, _>>().map_err(storage_error)?;
+        Ok(lines.iter().filter_map(|line| serde_json::from_slice(line).ok()).collect())
+    }
 }
 
 /// Recordings are other people's words: no other account of the computer reads them.
-fn only_for_the_owner(path: &Path) -> Result<(), StorageError> {
+pub(crate) fn only_for_the_owner(path: &Path) -> Result<(), StorageError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -111,9 +124,9 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, StorageError> {
     serde_json::from_slice(&fs::read(path).map_err(storage_error)?).map_err(broken)
 }
 
-#[derive(Serialize)]
-struct PieceNote<'a> {
-    track: &'a str,
+#[derive(Serialize, Deserialize)]
+struct PieceNote {
+    track: String,
     at: EpochMs,
     bytes: usize,
 }
@@ -149,19 +162,16 @@ impl RecordingStore for FolderRecordingStore {
     }
 
     fn events(&self, id: &RecordingId) -> Result<Vec<FeedEvent>, StorageError> {
-        let file = match File::open(self.existing(id)?.join(EVENTS)) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(storage_error(e)),
-        };
-        let lines: Vec<Vec<u8>> = BufReader::new(file).split(b'\n').collect::<Result<_, _>>().map_err(storage_error)?;
-        // A line that cannot be read is one the crash cut, or one of another version: the rest still counts.
-        Ok(lines.iter().filter_map(|line| serde_json::from_slice(line).ok()).collect())
+        self.lines(id, EVENTS)
     }
 
     fn append_piece(&self, id: &RecordingId, track: &Track, at: EpochMs, bytes: &[u8]) -> Result<(), StorageError> {
         self.append(id, &track.file_name(), bytes)?;
-        self.append_line(id, PIECES, &PieceNote { track: &track.name, at, bytes: bytes.len() })
+        self.append_line(id, PIECES, &PieceNote { track: track.name.clone(), at, bytes: bytes.len() })
+    }
+
+    fn last_piece(&self, id: &RecordingId) -> Result<Option<EpochMs>, StorageError> {
+        Ok(self.lines::<PieceNote>(id, PIECES)?.last().map(|piece| piece.at))
     }
 
     fn mend(&self, id: &RecordingId, track: &Track) -> Result<u64, StorageError> {
@@ -190,6 +200,19 @@ impl RecordingStore for FolderRecordingStore {
 
     fn transcript(&self, id: &RecordingId) -> Result<Transcript, StorageError> {
         read_json(&self.existing(id)?.join(TRANSCRIPT))
+    }
+
+    fn save_video(&self, id: &RecordingId, video: Content) -> Result<(), StorageError> {
+        let place = self.existing(id)?.join(VIDEO);
+        match video {
+            Content::OnDisk(path) => fs::rename(path, place).map_err(storage_error),
+            Content::Here(bytes) => replace(&place, &bytes),
+        }
+    }
+
+    fn video(&self, id: &RecordingId) -> Result<Content, StorageError> {
+        let path = self.existing(id)?.join(VIDEO);
+        path.is_file().then_some(Content::OnDisk(path)).ok_or(StorageError::Missing)
     }
 
     fn delete(&self, id: &RecordingId) -> Result<(), StorageError> {

@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use crate::domain::language::Language;
 use crate::domain::schedule::ScheduledMeeting;
 use crate::domain::EpochMs;
 use crate::ports::driven::schedule::{Schedule, ScheduleError};
@@ -26,7 +27,7 @@ impl Schedule for MemorySchedule {
         *self.connected.lock().expect("the schedule's lock")
     }
 
-    fn connect(&self, _show: &dyn Fn(&str)) -> Result<(), ScheduleError> {
+    fn connect(&self, _show: &dyn Fn(&str), _: Language) -> Result<(), ScheduleError> {
         *self.connected.lock().expect("the schedule's lock") = true;
         Ok(())
     }

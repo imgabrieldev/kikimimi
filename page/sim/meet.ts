@@ -3,8 +3,7 @@
  *
  * The structure is what meeting-assistant measured on real calls: the names of the icons, the tiles, the
  * region of the captions and its furniture, the dialog with their switch. The settings are what the source of
- * attendee, a bot, clicks through. It is a model. Only a real call
- * proves that Meet still looks like it.
+ * attendee, a bot, clicks through. It is a model. Only a real call proves that Meet still looks like it.
  */
 
 export type Language = "en" | "pt";

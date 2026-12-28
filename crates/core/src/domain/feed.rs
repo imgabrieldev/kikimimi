@@ -38,10 +38,11 @@ pub enum FeedEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
     },
-    /// Meet's microphone button.
+    /// Meet's microphone button. `None` when it is not in sight: the toolbar leaves the page while the mouse rests, and
+    /// the user can still mute with the keyboard.
     Microphone {
         t: EpochMs,
-        muted: bool,
+        muted: Option<bool>,
     },
     TrackStarted {
         t: EpochMs,

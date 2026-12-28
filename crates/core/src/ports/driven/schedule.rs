@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::domain::language::Language;
 use crate::domain::schedule::ScheduledMeeting;
 use crate::domain::EpochMs;
 
@@ -30,8 +31,9 @@ pub trait Schedule: Send + Sync {
     fn can_connect(&self) -> bool;
     /// Whether someone signed in, as far as this computer knows.
     fn connected(&self) -> bool;
-    /// Signs in. `show` gets the address where the user agrees, and the call waits for the answer.
-    fn connect(&self, show: &dyn Fn(&str)) -> Result<(), ScheduleError>;
+    /// Signs in. `show` gets the address where the user agrees, and the call waits for the answer. What they read when
+    /// it is done is in their language.
+    fn connect(&self, show: &dyn Fn(&str), language: Language) -> Result<(), ScheduleError>;
     fn disconnect(&self) -> Result<(), ScheduleError>;
     /// Meetings that touch the interval, in the order they start.
     fn between(&self, from: EpochMs, to: EpochMs) -> Result<Vec<ScheduledMeeting>, ScheduleError>;

@@ -106,6 +106,19 @@ fn a_call_becomes_a_recording_in_the_library() {
 }
 
 #[test]
+fn a_guest_who_goes_by_you_does_not_speak_for_the_user() {
+    let mut b = bench(Settings { own_name: "Davi".into(), ..Settings::default() });
+    b.presence(0, CALL, true);
+    b.track(200, "camera-00");
+    b.say(300, r#"{"kind":"tile","participant":"p2","name":"You","track":"camera-00"}"#);
+    b.piece(1000, "camera-00", 0, b"cam");
+    b.say(3000, r#"{"kind":"captions","rows":[{"row":1,"speaker":"You","text":"Hello"}]}"#);
+    b.recorder.page_lost();
+    let said = library::open(b.store.as_ref(), &b.only()).unwrap().transcript.lines.remove(0);
+    assert_eq!((said.speaker.as_str(), said.is_self), ("You", false), "and does not open their microphone");
+}
+
+#[test]
 fn the_captions_follow_the_language_chosen_in_the_middle_of_a_call() {
     let spanish = Settings { caption_language: "es-ES".into(), ..Settings::default() };
     let mut b = bench(Settings::default());
@@ -251,6 +264,35 @@ fn the_accounts_name_is_learned_once_and_never_over_the_users() {
     let name = r#"{"kind":"account","name":"Ana Souza"}"#;
     assert_eq!(b.say(0, name), [Notice::AccountName { name: "Ana Souza".into() }]);
     assert!(b.say(1, r#"{"kind":"account","name":"Other"}"#).is_empty());
+}
+
+#[test]
+fn a_call_without_captions_cut_by_a_crash_is_as_long_as_its_sound() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    b.say(20, r#"{"kind":"captions_state","on":false}"#);
+    b.piece(1000, "sound", 0, b"\0\0\0\x0cmoovabcd\0\0\0\x0cmdatabcd");
+    b.piece(900_000, "sound", 1, b"\0\0\0\x0cmdatabcd");
+    recover::recover_interrupted(b.store.as_ref(), b.catalog.as_ref(), "Davi").unwrap();
+    assert_eq!(b.store.load(&b.only()).unwrap().duration, 900_000);
+}
+
+#[test]
+fn the_call_that_is_on_says_when_the_user_left_it() {
+    let mut b = bench(Settings::default());
+    assert!(b.recorder.current_call().is_none());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    let left = |b: &Bench| b.recorder.current_call().map(|(_, code, left)| (code.as_str().to_string(), left));
+    assert_eq!(left(&b), Some((CALL.into(), None)));
+    b.presence(5000, CALL, false);
+    assert_eq!(left(&b), Some((CALL.into(), Some(T0 + 5000))), "before it is sure");
+    b.presence(6000, CALL, true);
+    assert_eq!(left(&b), Some((CALL.into(), None)), "and they may come back");
+    b.presence(9000, CALL, false);
+    b.tick(29_000);
+    assert_eq!(left(&b), Some((CALL.into(), Some(T0 + 9000))), "while the last pieces are written");
 }
 
 #[test]

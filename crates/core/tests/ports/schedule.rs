@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use recorder_core::adapters::driven::clock::ManualClock;
 use recorder_core::adapters::driven::schedule::google::{Endpoints, GoogleSchedule};
 use recorder_core::adapters::driven::schedule::memory::MemorySchedule;
+use recorder_core::domain::language::Language;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::ports::driven::schedule::{Schedule, ScheduleError};
@@ -28,7 +29,7 @@ fn weekly() -> ScheduledMeeting {
 fn contract(schedule: &dyn Schedule, show: &dyn Fn(&str)) {
     assert!(schedule.can_connect() && !schedule.connected());
     assert_eq!(schedule.between(START, START + HOUR), Err(ScheduleError::NotConnected));
-    schedule.connect(show).unwrap();
+    schedule.connect(show, Language::English).unwrap();
     assert!(schedule.connected());
     assert_eq!(schedule.between(START - HOUR, START + HOUR).unwrap(), [weekly()]);
     schedule.disconnect().unwrap();

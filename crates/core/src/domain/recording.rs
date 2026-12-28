@@ -7,6 +7,9 @@ use super::feed::TrackMedia;
 use super::meeting::MeetingCode;
 use super::{EpochMs, OffsetMs};
 
+/// When a picture changes hands, the page can read the next one's name over it for a moment.
+const SETTLED_MS: OffsetMs = 5_000;
+
 /// `20261223T143000Z-abc-defg-hij`: when it started, in UTC, and the call. Derived, so the same call
 /// recorded at the same second is the same recording. ⚠️ Folders and Drive copies carry it: changing how
 /// it is derived renames all of them.
@@ -44,6 +47,11 @@ impl RecordingId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether it is a recording of this meeting.
+    pub fn is_of(&self, code: &MeetingCode) -> bool {
+        self.0.split_once('-').is_some_and(|(_, own)| own == code.as_str())
     }
 }
 
@@ -116,6 +124,13 @@ pub struct Recording {
     /// The files were rewritten so that a player can jump in them at once.
     #[serde(default)]
     pub seekable: bool,
+    /// The one video of the whole call is still to be made. Where this is not said, it waits for the user to ask for it.
+    #[serde(default)]
+    pub video_due: bool,
+    /// Its log says when Meet's microphone button was out of sight. In one that does not, the last thing the button said
+    /// stands there until somebody saw it again.
+    #[serde(default)]
+    pub tells_unseen: bool,
     /// What went wrong while it was recorded, in the order it did.
     #[serde(default)]
     pub problems: Vec<String>,
@@ -133,6 +148,8 @@ impl Recording {
             tracks: Vec::new(),
             tiles: Vec::new(),
             seekable: false,
+            video_due: true,
+            tells_unseen: true,
             problems: Vec::new(),
         }
     }
@@ -156,6 +173,17 @@ impl Recording {
         true
     }
 
+    /// Whether this name stood under somebody else's picture. A guest can type any, and that of Meet's for the user too.
+    pub fn is_of_another(&self, name: &str) -> bool {
+        self.tiles.iter().enumerate().any(|(i, tile)| {
+            let is_theirs = |track: &Track| track.tile() == tile.tile && track.media == TrackMedia::Camera;
+            let next = self.tiles[i + 1..].iter().find(|next| next.tile == tile.tile);
+            tile.name == name
+                && next.is_none_or(|next| next.at - tile.at >= SETTLED_MS)
+                && self.tracks.iter().any(is_theirs)
+        })
+    }
+
     pub fn note_problem(&mut self, what: &str) {
         if self.problems.last().map(String::as_str) != Some(what) {
             self.problems.push(what.to_string());
@@ -175,6 +203,7 @@ mod tests {
     fn the_name_comes_from_the_call_and_the_second_it_started() {
         let id = RecordingId::derive(&code(), 1_798_036_200_999);
         assert_eq!(id.as_str(), "20261223T143000Z-abc-defg-hij");
+        assert!(id.is_of(&code()) && !id.is_of(&MeetingCode::parse("bbb-defg-hij").unwrap()));
         assert_eq!(RecordingId::parse(id.as_str()), Some(id));
     }
 
@@ -193,6 +222,18 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_that_says_nothing_of_a_video_is_read() {
+        let kept = r#"{ "id": "20261223T143000Z-abc-defg-hij", "code": "abc-defg-hij", "title": "Daily",
+            "started_at": 1798036200000, "duration": 900000, "state": "finished", "tracks": [], "tiles": [],
+            "seekable": true, "problems": [] }"#;
+        let short: Recording = serde_json::from_str(kept).unwrap();
+        assert!(!short.video_due, "it waits until somebody asks");
+        assert!(!short.tells_unseen, "and what its log says of the microphone may be long over");
+        let new = Recording::begin(code(), String::new(), 0);
+        assert!(new.video_due && new.tells_unseen);
+    }
+
+    #[test]
     fn a_tile_is_renamed_only_when_somebody_else_takes_it() {
         let mut recording = Recording::begin(code(), String::new(), 0);
         assert!(recording.name_tile(0, "camera-00", "Ana"));
@@ -201,6 +242,31 @@ mod tests {
         assert!(recording.name_tile(4000, "camera-00", "Bia"));
         assert!(recording.name_tile(6000, "camera-00", "Ana"));
         assert_eq!(recording.tiles.iter().map(|t| t.at).collect::<Vec<_>>(), [0, 4000, 6000]);
+    }
+
+    #[test]
+    fn a_name_is_of_another_when_it_stood_under_their_camera() {
+        let track = |name: &str, media| Track {
+            name: name.into(),
+            media,
+            mime: "video/mp4".into(),
+            offset: 0,
+            width: 0,
+            height: 0,
+            bytes: 1,
+            end: 0,
+        };
+        let mut call = Recording::begin(code(), String::new(), 0);
+        call.tracks = vec![track("camera-00", TrackMedia::OwnCamera), track("camera-01.2", TrackMedia::Camera)];
+        call.name_tile(0, "camera-00", "You");
+        call.name_tile(0, "camera-01", "Ana");
+        assert!(call.is_of_another("Ana") && !call.is_of_another("You"));
+        // Ana leaves, and for one look the user's name is over what was hers.
+        call.name_tile(60_000, "camera-01", "You");
+        call.name_tile(62_000, "camera-01", "Bia");
+        assert!(!call.is_of_another("You"));
+        call.name_tile(90_000, "camera-01", "You");
+        assert!(call.is_of_another("You"), "somebody typed it");
     }
 
     #[test]

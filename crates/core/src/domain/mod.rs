@@ -6,14 +6,21 @@ pub mod civil;
 pub mod export;
 pub mod feed;
 pub mod fragments;
+pub mod language;
 pub mod meeting;
+pub mod message;
+pub mod mosaic;
+pub mod outbox;
 pub mod presence;
 pub mod recording;
 pub mod schedule;
 pub mod search;
+pub mod series;
 pub mod settings;
 pub mod speaker;
 pub mod transcript;
+pub mod video;
+pub mod voice;
 pub mod watch;
 
 /// Milliseconds since 1970, from the clock of the machine.

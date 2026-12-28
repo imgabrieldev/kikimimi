@@ -1,4 +1,4 @@
-//! Calendar dates in UTC, for names that are derived and never read back as local time.
+//! Calendar dates. In UTC for names that are derived, and in the user's own time for a moment that was moved there.
 
 use super::EpochMs;
 
@@ -35,9 +35,33 @@ pub fn utc(at: EpochMs) -> UtcTime {
     }
 }
 
+/// Days since 1970.
+pub fn day_of(at: EpochMs) -> i64 {
+    at.div_euclid(MS_PER_DAY)
+}
+
+/// Minutes since midnight.
+pub fn minute_of(at: EpochMs) -> u32 {
+    (at.rem_euclid(MS_PER_DAY) / 60_000) as u32
+}
+
+/// 0 for Monday. 1970 began on a Thursday.
+pub fn weekday(day: i64) -> u8 {
+    (day + 3).rem_euclid(7) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_weekday_is_the_calendars() {
+        // 2026-12-28 is a Monday, and 2027-01-03 the Sunday after it.
+        assert_eq!(weekday(day_of(1_798_416_000_000)), 0);
+        assert_eq!(weekday(day_of(1_798_416_000_000) + 6), 6);
+        assert_eq!(weekday(0), 3);
+        assert_eq!(minute_of(1_798_036_200_999), 14 * 60 + 30);
+    }
 
     fn at(ms: EpochMs) -> (i64, u32, u32, u32, u32, u32) {
         let t = utc(ms);

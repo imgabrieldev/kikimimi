@@ -4,65 +4,75 @@ use std::sync::Arc;
 use std::thread;
 
 use recorder_core::adapters::driving::desk::Desk;
+use recorder_core::domain::language::Language;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Manager};
 
 use crate::{call, shell};
 
-pub fn set(app: &AppHandle) -> tauri::Result<()> {
+/// Puts the bar there, in place of the one there was.
+pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
+    let say = |english: &'static str, portuguese: &'static str| match language {
+        Language::English => english,
+        Language::Portuguese => portuguese,
+    };
     let item = |id: &str, text: &str, keys: &str| MenuItemBuilder::with_id(id, text).accelerator(keys).build(app);
     // Quit is an item of ours: the system's own ends the app at once, in the middle of a recording.
-    let quit = item("quit", "Encerrar o Kikimimi", "CmdOrCtrl+Q")?;
+    let quit = item("quit", say("Quit Kikimimi", "Encerrar o Kikimimi"), "CmdOrCtrl+Q")?;
     let menu = MenuBuilder::new(app)
         .item(
             &SubmenuBuilder::new(app, "Kikimimi")
-                .about_with_text("Sobre o Kikimimi", None)
+                .about_with_text(say("About Kikimimi", "Sobre o Kikimimi"), None)
                 .separator()
-                .item(&item("tab-settings", "Ajustes…", "CmdOrCtrl+,")?)
+                .item(&item("tab-settings", say("Settings…", "Ajustes…"), "CmdOrCtrl+,")?)
                 .separator()
-                .hide_with_text("Ocultar o Kikimimi")
-                .hide_others_with_text("Ocultar os outros")
-                .show_all_with_text("Mostrar tudo")
+                .hide_with_text(say("Hide Kikimimi", "Ocultar o Kikimimi"))
+                .hide_others_with_text(say("Hide Others", "Ocultar os outros"))
+                .show_all_with_text(say("Show All", "Mostrar tudo"))
                 .separator()
                 .item(&quit)
                 .build()?,
         )
         .item(
             // Without it, copy and paste have no keys in the web views.
-            &SubmenuBuilder::new(app, "Editar")
-                .undo_with_text("Desfazer")
-                .redo_with_text("Refazer")
+            &SubmenuBuilder::new(app, say("Edit", "Editar"))
+                .undo_with_text(say("Undo", "Desfazer"))
+                .redo_with_text(say("Redo", "Refazer"))
                 .separator()
-                .cut_with_text("Recortar")
-                .copy_with_text("Copiar")
-                .paste_with_text("Colar")
-                .select_all_with_text("Selecionar tudo")
+                .cut_with_text(say("Cut", "Recortar"))
+                .copy_with_text(say("Copy", "Copiar"))
+                .paste_with_text(say("Paste", "Colar"))
+                .select_all_with_text(say("Select All", "Selecionar tudo"))
                 .build()?,
         )
         .item(
-            &SubmenuBuilder::new(app, "Abas")
-                .item(&item("tab-home", "Início", "CmdOrCtrl+1")?)
-                .item(&item("tab-call", "Chamada", "CmdOrCtrl+2")?)
-                .item(&item("tab-library", "Gravações", "CmdOrCtrl+3")?)
-                .item(&item("tab-agenda", "Agenda", "CmdOrCtrl+4")?)
+            &SubmenuBuilder::new(app, say("Tabs", "Abas"))
+                .item(&item("tab-home", say("Home", "Início"), "CmdOrCtrl+1")?)
+                .item(&item("tab-call", say("Call", "Chamada"), "CmdOrCtrl+2")?)
+                .item(&item("tab-library", say("Recordings", "Gravações"), "CmdOrCtrl+3")?)
+                .item(&item("tab-agenda", say("Meetings", "Agenda"), "CmdOrCtrl+4")?)
                 .build()?,
         )
         .item(
-            &SubmenuBuilder::new(app, "Chamada")
-                .text("record", "Gravar")
-                .text("stop", "Parar de gravar")
+            &SubmenuBuilder::new(app, say("Call", "Chamada"))
+                .text("record", say("Record", "Gravar"))
+                .text("stop", say("Stop Recording", "Parar de gravar"))
                 .separator()
-                .text("meet", "Voltar ao início do Meet")
+                .text("meet", say("Back to Meet’s Home", "Voltar ao início do Meet"))
                 .build()?,
         )
         .item(
-            &SubmenuBuilder::new(app, "Janela")
-                .minimize_with_text("Minimizar")
-                .fullscreen_with_text("Tela cheia")
+            &SubmenuBuilder::new(app, say("Window", "Janela"))
+                .minimize_with_text(say("Minimize", "Minimizar"))
+                .fullscreen_with_text(say("Full Screen", "Tela cheia"))
                 .build()?,
         )
         .build()?;
-    app.set_menu(menu)?;
+    app.set_menu(menu).map(drop)
+}
+
+/// Does what the bar says. Once: it is the same for every bar.
+pub fn listen(app: &AppHandle) {
     app.on_menu_event(|app, event| {
         let (app, id) = (app.clone(), event.id().0.clone());
         // Off the main thread, where the menu's event arrives.
@@ -81,5 +91,4 @@ pub fn set(app: &AppHandle) -> tauri::Result<()> {
             }
         });
     });
-    Ok(())
 }

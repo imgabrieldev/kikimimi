@@ -30,15 +30,18 @@ fn folder() {
     let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let one = recording("aaa-aaaa-aaa", 0);
     fs::create_dir(from.path().join(one.id.as_str())).unwrap();
-    fs::write(from.path().join(one.id.as_str()).join("sound.mp4"), b"sound").unwrap();
+    for name in ["sound.mp4", "video.mp4"] {
+        fs::write(from.path().join(one.id.as_str()).join(name), b"sound").unwrap();
+    }
     let drive = to.path().join("My Drive");
     let away = |away: bool| {
         if away { fs::remove_dir(&drive) } else { fs::create_dir(&drive) }.unwrap();
     };
     away(false);
     contract(&FolderBackup::new(from.path(), &drive), &away);
-    let copy = drive.join("Meeting Recorder").join(one.id.as_str()).join("sound.mp4");
-    assert_eq!(fs::read(copy).unwrap(), b"sound");
+    let copy = drive.join("Meeting Recorder").join(one.id.as_str());
+    assert_eq!(fs::read(copy.join("sound.mp4")).unwrap(), b"sound");
+    assert!(!copy.join("video.mp4").exists(), "it can be made again out of the rest");
 }
 
 #[test]

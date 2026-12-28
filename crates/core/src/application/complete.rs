@@ -22,17 +22,16 @@ pub fn complete(
     backup: Option<&dyn Backup>,
     id: &RecordingId,
 ) -> Result<BackupState, StorageError> {
-    let mut recording = store.load(id)?;
+    let recording = store.load(id)?;
     if recording.state != RecordingState::Finished {
         return Err(StorageError::Broken("it is still being recorded".into()));
     }
     if !recording.seekable {
-        for track in recording.tracks.clone() {
-            // The recorded file still plays, so a tool that failed is noted and not an end.
-            if let Err(error) = finisher.finish(id, &track) {
-                recording.note_problem(&error.to_string());
-            }
-        }
+        // The recorded file still plays, so a tool that failed is noted and not an end.
+        let failed: Vec<_> = recording.tracks.iter().filter_map(|track| finisher.finish(id, track).err()).collect();
+        // Read again: the user may have given it another name meanwhile.
+        let mut recording = store.load(id)?;
+        failed.iter().for_each(|error| recording.note_problem(&error.to_string()));
         recording.seekable = true;
         store.save(&recording)?;
     }

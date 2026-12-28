@@ -2,6 +2,8 @@
 // with it. A tile's speed is never changed to catch up, because that makes it worse: a tile that is off is
 // placed again and then left alone for a moment.
 
+import { t } from './language.js';
+
 const OFF_MS = 60;
 const SETTLE_MS = 800;
 const SYNC_MS = 200;
@@ -112,7 +114,7 @@ export class Mosaic extends EventTarget {
     if (this.#cells.length === 0) {
       const none = document.createElement('p');
       none.className = 'none';
-      none.textContent = 'Nenhuma câmera nesta gravação, só o som.';
+      none.textContent = t('No camera in this recording, only the sound.');
       this.#box.append(none);
     }
     // The first pictures come some milliseconds after the sound. It opens where all of them are there.
@@ -170,7 +172,8 @@ export class Mosaic extends EventTarget {
 
   pause() {
     if (!this.#playing) return;
-    this.#at = this.currentTime;
+    // The sound's file is a little longer than the call.
+    this.#at = Math.min(this.currentTime, this.duration);
     this.#playing = false;
     this.#sync();
     this.#say('change');
@@ -190,7 +193,7 @@ export class Mosaic extends EventTarget {
     const at = this.currentTime;
     if (this.#playing) {
       this.#hold();
-      if (at >= this.duration) { this.#at = this.duration; this.pause(); this.#say('time'); return; }
+      if (at >= this.duration) { this.pause(); return; }
     }
     const voice = this.#voice;
     for (const file of this.#sounds) {

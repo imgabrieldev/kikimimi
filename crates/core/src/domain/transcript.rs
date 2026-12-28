@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::caption::CaptionChange;
-use super::speaker::{read_speaker, Speaker};
+use super::speaker::{is_self_label, read_speaker, Speaker};
 use super::{EpochMs, OffsetMs};
 
 /// A silence inside a row that starts a new line even without punctuation.
@@ -38,17 +38,27 @@ pub struct Transcript {
 }
 
 impl Transcript {
-    /// Folds the changes in the order they were written. `own_name` replaces Meet's label for the local user.
+    /// Folds the changes in the order they were written. `own_name` replaces what Meet calls the local user, unless it is
+    /// empty. What Meet wrote under a name that `is_of_another` is nobody's to tell, and stays under that name.
     pub fn from_changes<'a>(
         changes: impl IntoIterator<Item = &'a CaptionChange>,
         started_at: EpochMs,
         own_name: &str,
+        is_of_another: &dyn Fn(&str) -> bool,
     ) -> Self {
         let mut fold = Fold::default();
         for change in changes {
-            fold.apply(change);
+            fold.apply(change, is_of_another);
         }
         fold.finish(started_at, own_name)
+    }
+
+    /// For somebody else to read. "You", as Meet calls a user whose name nobody knew, would be whoever reads it.
+    pub fn told_by(mut self, name: &str) -> Self {
+        for line in self.lines.iter_mut().filter(|line| line.is_self && is_self_label(&line.speaker)) {
+            line.speaker = name.to_string();
+        }
+        self
     }
 
     /// The people who spoke, in the order they first did.
@@ -106,7 +116,7 @@ struct Fold {
 }
 
 impl Fold {
-    fn apply(&mut self, change: &CaptionChange) {
+    fn apply(&mut self, change: &CaptionChange, is_of_another: &dyn Fn(&str) -> bool) {
         for row in &change.gone {
             if let Some(index) = self.open.remove(row) {
                 self.stretches[index].gone_at = Some(change.t);
@@ -116,7 +126,8 @@ impl Fold {
             }
         }
         for row in &change.rows {
-            let speaker = read_speaker(&row.speaker);
+            let mut speaker = read_speaker(&row.speaker);
+            speaker.is_self &= !is_of_another(&row.speaker);
             let words = words_of(&row.text, change.t);
             if words.is_empty() || (speaker.name.is_empty() && !speaker.is_self) {
                 continue;
@@ -160,7 +171,6 @@ impl Fold {
         for stretch in &self.stretches {
             let name = match &stretch.speaker {
                 Speaker { is_self: true, .. } if !own_name.is_empty() => own_name,
-                Speaker { is_self: true, name } if name.is_empty() => "You",
                 Speaker { name, .. } => name,
             };
             let words: Vec<&Word> = stretch.settled.iter().chain(&stretch.words).collect();
@@ -283,7 +293,7 @@ mod tests {
     }
 
     fn told(steps: &[Step]) -> Vec<(i64, String)> {
-        Transcript::from_changes(&changes(steps), START, "Davi")
+        Transcript::from_changes(&changes(steps), START, "Davi", &|_| false)
             .lines
             .into_iter()
             .map(|l| (l.start, format!("{}: {}", l.speaker, l.text)))
@@ -445,8 +455,26 @@ mod tests {
             said(&[(0, &[(1, "You", "Morning.")], &[]), (5000, &[(2, "Você", "Bom dia.")], &[])]),
             ["Davi: Morning.", "Davi: Bom dia."]
         );
-        let lines = Transcript::from_changes(&changes(&[(0, &[(1, "You", "Morning.")], &[])]), START, "").lines;
-        assert_eq!((lines[0].speaker.as_str(), lines[0].is_self), ("You", true));
+        let nameless = changes(&[(0, &[(1, "Você", "Bom dia.")], &[])]);
+        let lines = Transcript::from_changes(&nameless, START, "", &|_| false).lines;
+        assert_eq!((lines[0].speaker.as_str(), lines[0].is_self), ("Você", true), "in the language of the call's page");
+    }
+
+    #[test]
+    fn a_user_whose_name_nobody_knew_has_one_for_the_others() {
+        let rows = [(1, "You", "Morning."), (2, "Ana Lima (You)", "Hi."), (3, "Você", "Bom dia."), (4, "Bia", "Oi.")];
+        let told = Transcript::from_changes(&changes(&[(0, &rows, &[])]), START, "", &|name| name == "Você");
+        let told = told.told_by("Who recorded");
+        let names: Vec<_> = told.lines.iter().map(|line| line.speaker.as_str()).collect();
+        assert_eq!(names, ["Who recorded", "Ana Lima", "Você", "Bia"], "a guest keeps the name they typed");
+    }
+
+    #[test]
+    fn what_a_guest_who_typed_you_said_is_not_the_users() {
+        let both = changes(&[(0, &[(1, "You", "Morning.")], &[]), (5000, &[(2, "Você", "Bom dia.")], &[])]);
+        let lines = Transcript::from_changes(&both, START, "Davi", &|name| name == "You").lines;
+        let whose = |line: &Line| (line.speaker.clone(), line.is_self);
+        assert_eq!([whose(&lines[0]), whose(&lines[1])], [("You".into(), false), ("Davi".into(), true)]);
     }
 
     #[test]

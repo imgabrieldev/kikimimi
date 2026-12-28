@@ -1,0 +1,106 @@
+// The two languages of the screens: every text has both, and the English app says nothing in Portuguese. The other
+// tests of the screens read them in Portuguese.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { it } from "node:test";
+import { JSDOM } from "jsdom";
+import { openScreens, UI } from "./ui.mjs";
+
+const { PORTUGUESE } = await import(new URL("pt-BR.js", UI));
+const read = (file) => readFileSync(new URL(file, UI), "utf8");
+const sources = readdirSync(UI).filter((file) => file.endsWith(".js") && !["language.js", "pt-BR.js"].includes(file));
+const TEXT = String.raw`'((?:[^'\\]|\\.)*)'`;
+/** The texts of each place where a script says something: `t('…')`, or `many(n, '…', '…')`. */
+const said = (source) => [...source.matchAll(new RegExp(String.raw`(?<![\w.])(?:t\(${TEXT}|many\([^']+${TEXT}, ${TEXT}\))`, "g"))].map(([, ...texts]) => texts.filter(Boolean));
+const SAME_IN_BOTH = ["Kikimimi", "brew install ffmpeg", "meet.google.com/abc-defg-hij", "https://discord.com/api/webhooks/…", "xoxb-…"];
+/** What can be read in a page, without what is marked as the same in every language. */
+function written(page) {
+  const own = (e) => !e.closest("[translate=no], script, style"), found = [];
+  const texts = page.createTreeWalker(page.body, 4);
+  while (texts.nextNode()) if (own(texts.currentNode.parentElement)) found.push(texts.currentNode.data);
+  for (const name of ["title", "aria-label", "placeholder"]) for (const e of page.querySelectorAll(`[${name}]`)) if (own(e)) found.push(e.getAttribute(name));
+  return found.map((text) => text.trim().replace(/\s+/g, " ")).filter((text) => /\p{L}{2}/u.test(text) && !SAME_IN_BOTH.includes(text));
+}
+
+it("has every text in Portuguese, and none that is not used", () => {
+  const used = new Set([...written(new JSDOM(read("index.html")).window.document), ...sources.flatMap((file) => said(read(file)).flat())]);
+  assert.deepEqual([...used].filter((text) => !(text in PORTUGUESE)), [], "not in Portuguese");
+  assert.deepEqual(Object.keys(PORTUGUESE).filter((text) => !used.has(text)), [], "not used");
+  const places = (text) => (text.match(/\{\w+\}/g) ?? []).sort();
+  for (const [english, portuguese] of Object.entries(PORTUGUESE)) assert.deepEqual(places(portuguese), places(english), english);
+});
+
+it("writes each text in English where it is said", () => {
+  for (const file of sources) {
+    const source = read(file), calls = source.match(/(?<![\w.])(?:t|many)\(/g) ?? [];
+    assert.equal(said(source).length, calls.length, `${file} says something that is not written there`);
+    assert.doesNotMatch(source, /[À-ÖØ-öø-ÿ]/, file);
+  }
+  assert.doesNotMatch(read("index.html").replace("Português (Brasil)", ""), /[À-ÖØ-öø-ÿ]/);
+});
+
+const now = Date.now(), HOUR = 3_600_000;
+const channel = { id: "discord-1", service: "discord", name: "daily", team: "", private: false, limit: 20 * 1024 * 1024 };
+const id = "20261223T143000Z-abc-defg-hij";
+const answers = {
+  state: { now: null, in_call: false, goes_to: null },
+  window: { wide: true, pad: 0, seq: 1, tab: "home" },
+  settings: { own_name: "Bia", record_automatically: true, backup_folder: "", caption_language: "en-US", look: "system", language: null },
+  agenda: { state: "read", from: "calendar", meetings: [
+    { title: "Weekly", start: now - HOUR / 60, end: now + HOUR / 60, code: "abc-defg-hij", people: ["Ana Lima", "Caio Reis"] },
+    { title: "", start: now + HOUR / 30, end: now + HOUR / 20, code: null, card: null, people: [] },
+  ] },
+  recordings: [
+    { id, title: "", code: "abc-defg-hij", started_at: now, duration: 1_560_000, people: ["Ana Lima"], first_words: "", bytes: 1_250_000_000, cover: null, video: { is: "making", share: 42 } },
+    { id: "20261221T101500Z-abc-defg-hij", title: "Monthly", code: "abc-defg-hij", started_at: new Date(2024, 11, 21, 10, 15).getTime(), duration: 45_000, people: ["Ana Lima", "Bia", "Caio Reis", "Davi"], first_words: "Hello.", bytes: 30, cover: null, video: { is: "none" } },
+  ],
+  recording: (asked) => ({
+    recording: { id, title: "", duration: 1_560_000, tracks: [], tiles: [], problems: ["camera-00 stopped giving pieces. Its recorder was started again."] },
+    transcript: { lines: asked.id === id ? [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }, { speaker: "x", is_self: true, start: 3000, end: 4000, text: "Hi." }] : [] },
+    files: [], deliveries: [],
+  }),
+  sending: { can_make: false, channels: [channel], meetings: [{ code: "abc-defg-hij", title: "Weekly", rhythm: { every: "day" }, minute: 690, days: 4, last: now, channel: channel.id, transcript: true, last_sent: null }] },
+  drives: ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
+};
+
+it("is all in English when it is opened in English", async () => {
+  const { window, document } = openScreens("en", answers);
+  window.HTMLCanvasElement.prototype.getContext = () => null;
+  window.HTMLMediaElement.prototype.load = window.HTMLMediaElement.prototype.pause = () => {};
+  const settled = () => new Promise((done) => setTimeout(done, 40));
+  assert.equal(document.documentElement.lang, "", "it is not in sight before it is in the user's language");
+  const { player } = await import(new URL("app.js", UI));
+  await settled();
+  const $ = (name) => document.getElementById(name), text = (name) => $(name).textContent.trim();
+  assert.equal(document.documentElement.lang, "en");
+
+  assert.deepEqual([text("lamp-b"), text("lamp-s"), text("go")], ["Not recording", "Making the video, 42%", "Record"]);
+  assert.match(text("hello"), /^Good (morning|afternoon|evening)$/);
+  assert.match(text("today"), /^\w+day, \w+ \d+$/);
+  assert.equal($("recent").querySelectorAll(".l1 b")[1].textContent, "Monthly");
+  assert.equal($("recent").querySelectorAll(".l1 span")[1].textContent, "December 21, 2024, 10:15 · Ana, Bia, Caio and 1 more");
+  assert.match($("recent").querySelector(".l1 b").textContent, /^Today, \d\d:\d\d$/);
+  for (const tab of ["agenda", "settings", "library"]) {
+    document.querySelector(`[role=tab][data-tab=${tab}]`).click();
+    await settled();
+  }
+  assert.equal($("series").querySelector("small").textContent, "Every weekday at 11:30 · last one today");
+  assert.equal(text("lib-sum"), "2 recordings, 27 min in all");
+  document.querySelector("#days .rc").click();
+  await settled();
+  assert.equal(text("rec-size"), "On this computer, 1.3 GB");
+  assert.equal(text("notes-list"), "A camera stopped coming for a few seconds, and went on being recorded after that.");
+  assert.deepEqual([...document.querySelectorAll("#lines b")].map((b) => b.textContent), ["Ana Lima", "You"]);
+  $("speed").click();
+  assert.equal(text("speed"), "1.25×");
+
+  const delivery = (state, progress) => ({ channel: channel.id, name: "daily", transcript: true, asked_at: 0, state, progress: { limit: 0, parts: 3, posted: 0, until: 0, ...progress }, tries: 0, doing: null });
+  window.__shell.on({ kind: "deliveries", id, deliveries: [delivery({ is: "sent", at: now }, { posted: 3 }), delivery({ is: "failed", why: { kind: "gone" } }, { posted: 1 })] });
+  assert.match($("post-list").textContent, /Sent today at \d\d:\d\d, in 3 files\..*Not sent\. The channel is not there any more.* 1 of 3 files is already in the channel\./);
+
+  const portuguese = new Set(Object.entries(PORTUGUESE).filter(([english, text]) => english.split("|")[0] !== text).map(([, text]) => text));
+  const all = written(document);
+  assert.ok(all.length > 200, `the whole app was looked at: ${all.length}`);
+  assert.deepEqual(all.filter((text) => portuguese.has(text) || /[À-ÖØ-öø-ÿ]/.test(text)), []);
+  player.close();
+});

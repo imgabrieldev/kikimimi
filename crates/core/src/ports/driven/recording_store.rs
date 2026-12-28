@@ -1,4 +1,4 @@
-use super::StorageError;
+use super::{Content, StorageError};
 use crate::domain::feed::FeedEvent;
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
@@ -19,9 +19,15 @@ pub trait RecordingStore: Send + Sync {
     /// The events as they were appended. A last one cut short by a crash is left out.
     fn events(&self, id: &RecordingId) -> Result<Vec<FeedEvent>, StorageError>;
     fn append_piece(&self, id: &RecordingId, track: &Track, at: EpochMs, bytes: &[u8]) -> Result<(), StorageError>;
+    /// When the last piece of any track came.
+    fn last_piece(&self, id: &RecordingId) -> Result<Option<EpochMs>, StorageError>;
     /// Cuts what a crash left half written off the end of a track, and says how long it is now.
     fn mend(&self, id: &RecordingId, track: &Track) -> Result<u64, StorageError>;
     fn save_transcript(&self, id: &RecordingId, transcript: &Transcript, markdown: &str) -> Result<(), StorageError>;
     fn transcript(&self, id: &RecordingId) -> Result<Transcript, StorageError>;
+    /// Keeps the whole call as one video, in place of the one there was. A file on the disk is moved, and not copied.
+    fn save_video(&self, id: &RecordingId, video: Content) -> Result<(), StorageError>;
+    /// `Missing` when none was made.
+    fn video(&self, id: &RecordingId) -> Result<Content, StorageError>;
     fn delete(&self, id: &RecordingId) -> Result<(), StorageError>;
 }

@@ -102,6 +102,22 @@ describe("the page", () => {
     }
   });
 
+  it("says that it cannot see the microphone's button while Meet hides its toolbar", async (t) => {
+    const b = bench(t, { captionsOn: true });
+    b.call.connected = true;
+    b.fake.join();
+    b.page.begin();
+    await changes();
+    b.seconds(3);
+    b.fake.setToolbar(false);
+    b.seconds(3);
+    // Muted with the keyboard, before the toolbar is back.
+    b.fake.setToolbar(true);
+    b.fake.setMuted(true);
+    b.seconds(3);
+    assert.deepEqual(b.take("microphone").map((e) => e.kind === "microphone" && e.muted), [false, null, true]);
+  });
+
   it("chooses the language once the captions are on, once in each call it is asked for", async (t) => {
     const b = bench(t);
     const pass = async (n: number) => {

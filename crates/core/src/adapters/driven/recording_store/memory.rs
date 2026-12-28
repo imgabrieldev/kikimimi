@@ -7,13 +7,21 @@ use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
 use crate::ports::driven::recording_store::RecordingStore;
-use crate::ports::driven::StorageError;
+use crate::ports::driven::{Content, StorageError};
 
 struct Kept {
     recording: Recording,
     events: Vec<FeedEvent>,
     media: BTreeMap<String, Vec<u8>>,
+    last_piece: Option<EpochMs>,
     transcript: Option<Transcript>,
+    video: Option<Content>,
+}
+
+impl Kept {
+    fn new(recording: Recording) -> Self {
+        Self { recording, events: Vec::new(), media: BTreeMap::new(), last_piece: None, transcript: None, video: None }
+    }
 }
 
 pub struct MemoryRecordingStore {
@@ -37,6 +45,11 @@ impl MemoryRecordingStore {
         self.with(id, |kept| kept.media.get(file).cloned().unwrap_or_default()).unwrap_or_default()
     }
 
+    /// As a person can do in the folder.
+    pub fn throw_away_video(&self, id: &RecordingId) {
+        let _ = self.with(id, |kept| kept.video = None);
+    }
+
     fn with<T>(&self, id: &RecordingId, act: impl FnOnce(&mut Kept) -> T) -> Result<T, StorageError> {
         self.kept.lock().expect("the store's lock").get_mut(id).map(act).ok_or(StorageError::Missing)
     }
@@ -48,8 +61,7 @@ impl RecordingStore for MemoryRecordingStore {
         if kept.contains_key(&recording.id) {
             return Err(StorageError::AlreadyExists);
         }
-        let fresh = Kept { recording: recording.clone(), events: Vec::new(), media: BTreeMap::new(), transcript: None };
-        kept.insert(recording.id.clone(), fresh);
+        kept.insert(recording.id.clone(), Kept::new(recording.clone()));
         Ok(())
     }
 
@@ -73,10 +85,17 @@ impl RecordingStore for MemoryRecordingStore {
         self.with(id, |kept| kept.events.clone())
     }
 
-    fn append_piece(&self, id: &RecordingId, track: &Track, _at: EpochMs, bytes: &[u8]) -> Result<(), StorageError> {
+    fn append_piece(&self, id: &RecordingId, track: &Track, at: EpochMs, bytes: &[u8]) -> Result<(), StorageError> {
         let mut room = self.room.lock().expect("the store's lock");
         *room = room.checked_sub(bytes.len() as u64).ok_or(StorageError::Full)?;
-        self.with(id, |kept| kept.media.entry(track.file_name()).or_default().extend_from_slice(bytes))
+        self.with(id, |kept| {
+            kept.last_piece = Some(at);
+            kept.media.entry(track.file_name()).or_default().extend_from_slice(bytes);
+        })
+    }
+
+    fn last_piece(&self, id: &RecordingId) -> Result<Option<EpochMs>, StorageError> {
+        self.with(id, |kept| kept.last_piece)
     }
 
     fn mend(&self, id: &RecordingId, track: &Track) -> Result<u64, StorageError> {
@@ -97,6 +116,14 @@ impl RecordingStore for MemoryRecordingStore {
 
     fn transcript(&self, id: &RecordingId) -> Result<Transcript, StorageError> {
         self.with(id, |kept| kept.transcript.clone())?.ok_or(StorageError::Missing)
+    }
+
+    fn save_video(&self, id: &RecordingId, video: Content) -> Result<(), StorageError> {
+        self.with(id, |kept| kept.video = Some(video))
+    }
+
+    fn video(&self, id: &RecordingId) -> Result<Content, StorageError> {
+        self.with(id, |kept| kept.video.clone())?.ok_or(StorageError::Missing)
     }
 
     fn delete(&self, id: &RecordingId) -> Result<(), StorageError> {
