@@ -3,7 +3,7 @@
 
 use super::feed::FeedEvent;
 use super::recording::Recording;
-use super::transcript::Transcript;
+use super::transcript::{Line, Transcript};
 use super::video::Stretch;
 use super::OffsetMs;
 
@@ -15,10 +15,15 @@ const FIRST_WORD_MS: i64 = 800;
 const CAPTIONED_LATE_MS: i64 = 2_000;
 /// Its last word can show before it is said to the end.
 const LAST_WORD_MS: i64 = 800;
+/// How much of a line may fall outside the voice it was heard in.
+const UNHEARD_MS: OffsetMs = 1_000;
 
 /// The stretches where the others could hear the user, in order. Meet's button says it. While nobody can see the button,
 /// only what Meet wrote down as said by the user counts, because Meet writes nothing of who is muted.
 pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Transcript) -> Vec<Stretch> {
+    if let Some(known) = &recording.own_voice {
+        return known.clone();
+    }
     let length = recording.duration;
     let mut readings: Vec<(OffsetMs, Option<bool>)> = vec![(0, None)];
     // Without a word of when the button was out of sight, the last thing it said may have stopped being so long ago.
@@ -59,8 +64,26 @@ pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Trans
     join(open, length)
 }
 
-/// Inside the call, and one stretch where two touch.
-fn join(stretches: Vec<Stretch>, length: OffsetMs) -> Vec<Stretch> {
+/// The transcript as the others in the call would know it. What Meet wrote down they all heard. In a recording that came
+/// with the user's voice, the text has also what they said while they were muted.
+pub fn heard_by_all(recording: &Recording, mut transcript: Transcript) -> Transcript {
+    if let Some(own_voice) = &recording.own_voice {
+        transcript.lines.retain(|line| !line.is_self || is_heard(line, own_voice));
+    }
+    transcript
+}
+
+/// Whether the others heard a line of the user's. Its ends are not exact, and neither are the voice's, but a sentence that
+/// went on after they muted themselves is left out whole.
+pub(super) fn is_heard(line: &Line, own_voice: &[Stretch]) -> bool {
+    let (from, to) = (line.start, line.end.max(line.start + 1));
+    let shared = |stretch: &Stretch| (stretch.to.min(to) - stretch.from.max(from)).max(0);
+    let heard = own_voice.iter().map(shared).sum::<OffsetMs>();
+    heard * 2 >= to - from && to - from - heard <= UNHEARD_MS
+}
+
+/// Inside the call, and one stretch where two touch. They come in order.
+pub(super) fn join(stretches: Vec<Stretch>, length: OffsetMs) -> Vec<Stretch> {
     let mut joined: Vec<Stretch> = Vec::new();
     for Stretch { from, to } in stretches {
         let (from, to) = (from.max(0), to.min(length));
@@ -76,7 +99,6 @@ fn join(stretches: Vec<Stretch>, length: OffsetMs) -> Vec<Stretch> {
 #[cfg(test)]
 mod tests {
     use super::super::meeting::MeetingCode;
-    use super::super::transcript::Line;
     use super::super::EpochMs;
     use super::*;
 
@@ -168,6 +190,36 @@ mod tests {
         assert_eq!(heard(&readings, &[(15_000, 16_000)]), [(0, 8_500), (13_000, 16_800), (29_200, 60_000)]);
         // Told again, it is one reading and leaves no hole.
         assert_eq!(heard(&[(400, ON), (10_000, ON)], &[]), [(0, 60_000)]);
+    }
+
+    #[test]
+    fn a_recording_that_came_with_it_is_believed() {
+        let known = vec![Stretch { from: 5_000, to: 9_000 }];
+        let came = Recording { own_voice: Some(known), ..call() };
+        assert_eq!(heard_in(&came, &[(400, ON)], &[(20_000, 21_000)]), [(5_000, 9_000)]);
+        assert_eq!(heard_in(&Recording { own_voice: Some(vec![]), ..call() }, &[(400, ON)], &[]), []);
+    }
+
+    #[test]
+    fn what_the_user_said_while_muted_is_told_to_nobody() {
+        let line = |start: i64, end: i64, is_self| Line { start, end, speaker: "x".into(), is_self, text: "x".into() };
+        let said = Transcript {
+            lines: vec![
+                line(1_000, 3_000, false),
+                line(4_000, 6_000, true),
+                line(8_500, 10_500, true),
+                line(5_000, 10_600, true),
+                line(9_000, 9_900, true),
+                line(9_000, 10_100, true),
+                line(9_000, 9_000, true),
+                line(20_000, 20_000, true),
+            ],
+        };
+        let came = Recording { own_voice: Some(vec![Stretch { from: 5_000, to: 9_500 }]), ..call() };
+        let told: Vec<_> = heard_by_all(&came, said.clone()).lines.iter().map(|line| (line.start, line.end)).collect();
+        // A second may be missing when that is no more than half.
+        assert_eq!(told, [(1_000, 3_000), (4_000, 6_000), (8_500, 10_500), (9_000, 9_900), (9_000, 9_000)]);
+        assert_eq!(heard_by_all(&call(), said.clone()), said, "Meet writes nothing of who is muted");
     }
 
     #[test]

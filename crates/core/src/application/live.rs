@@ -306,8 +306,7 @@ impl LiveRecorder {
 }
 
 fn started(recording: &Recording) -> Notice {
-    let title = if recording.title.is_empty() { recording.code.as_str() } else { &recording.title };
-    Notice::Recording { id: recording.id.clone(), since: recording.started_at, title: title.to_string() }
+    Notice::Recording { id: recording.id.clone(), since: recording.started_at, title: recording.name().to_string() }
 }
 
 impl Live {

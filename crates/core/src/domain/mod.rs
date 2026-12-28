@@ -8,6 +8,7 @@ pub mod civil;
 pub mod export;
 pub mod feed;
 pub mod fragments;
+pub mod huddle;
 pub mod language;
 pub mod meeting;
 pub mod message;

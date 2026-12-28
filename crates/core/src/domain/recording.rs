@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::civil::utc;
 use super::feed::TrackMedia;
-use super::meeting::MeetingCode;
+use super::meeting::{MeetingCode, UNNAMED_HUDDLE};
+use super::video::Stretch;
 use super::{EpochMs, OffsetMs};
 
 /// When a picture changes hands, the page can read the next one's name over it for a moment.
@@ -42,7 +43,7 @@ impl RecordingId {
             && &stamp[8..9] == "T"
             && digits(&stamp[9..15])
             && stamp.ends_with('Z');
-        (stamp_ok && MeetingCode::parse(code).is_some_and(|c| c.as_str() == code)).then(|| Self(text.to_string()))
+        (stamp_ok && MeetingCode::kept(code).is_some_and(|c| c.as_str() == code)).then(|| Self(text.to_string()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -131,6 +132,10 @@ pub struct Recording {
     /// stands there until somebody saw it again.
     #[serde(default)]
     pub tells_unseen: bool,
+    /// When the others could hear the user, for a recording that came with it. Nothing for a call that was recorded here:
+    /// its log tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_voice: Option<Vec<Stretch>>,
     /// What went wrong while it was recorded, in the order it did.
     #[serde(default)]
     pub problems: Vec<String>,
@@ -150,7 +155,17 @@ impl Recording {
             seekable: false,
             video_due: true,
             tells_unseen: true,
+            own_voice: None,
             problems: Vec::new(),
+        }
+    }
+
+    /// What it is called where it has to be called something.
+    pub fn name(&self) -> &str {
+        match self.title.trim() {
+            "" if self.code.is_huddle() => UNNAMED_HUDDLE,
+            "" => self.code.as_str(),
+            title => title,
         }
     }
 
@@ -216,9 +231,21 @@ mod tests {
             "20261223T143000Z-abc-defg-hij/..",
             "20261223T143000Z",
             "2026122éT14300Z-abc-defg-hij",
+            "20261223T143000Z-slack-huddle-2",
         ] {
             assert_eq!(RecordingId::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_huddle_is_a_recording_that_can_be_found_again() {
+        let mut huddle = Recording::begin(MeetingCode::huddle(), String::new(), 1_798_036_200_000);
+        assert_eq!(huddle.id.as_str(), "20261223T143000Z-slack-huddle");
+        assert_eq!(RecordingId::parse(huddle.id.as_str()), Some(huddle.id.clone()));
+        assert_eq!(huddle.name(), "Slack huddle");
+        huddle.title = " Deploy ".into();
+        assert_eq!(huddle.name(), "Deploy");
+        assert_eq!(Recording::begin(code(), String::new(), 0).name(), "abc-defg-hij");
     }
 
     #[test]
@@ -229,6 +256,7 @@ mod tests {
         let short: Recording = serde_json::from_str(kept).unwrap();
         assert!(!short.video_due, "it waits until somebody asks");
         assert!(!short.tells_unseen, "and what its log says of the microphone may be long over");
+        assert_eq!(short.own_voice, None);
         let new = Recording::begin(code(), String::new(), 0);
         assert!(new.video_due && new.tells_unseen);
     }

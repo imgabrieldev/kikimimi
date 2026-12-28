@@ -9,8 +9,9 @@ use crate::domain::transcript::{Line, Transcript};
 use crate::ports::driven::catalog::{summarise, Catalog, Hit, Summary};
 use crate::ports::driven::StorageError;
 
-/// Raised whenever the tables change. The file is an index, so an old one is thrown away and made again.
-const SCHEMA_VERSION: i64 = 1;
+/// Raised whenever the tables change, or what can stand in them does. The file is an index, so one of another version is
+/// thrown away and made again.
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE recording (

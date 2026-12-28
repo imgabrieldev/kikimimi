@@ -6,6 +6,8 @@ pub mod backup;
 pub mod catalog;
 pub mod clock;
 pub mod downloads;
+pub mod huddle_log;
+pub mod huddle_recorder;
 pub mod media_finisher;
 pub mod meeting_feed;
 pub mod messenger;

@@ -9,6 +9,8 @@ use recorder_core::adapters::driven::backup::memory::MemoryBackup;
 use recorder_core::adapters::driven::catalog::memory::MemoryCatalog;
 use recorder_core::adapters::driven::clock::ManualClock;
 use recorder_core::adapters::driven::downloads::MemoryDownloads;
+use recorder_core::adapters::driven::huddle_log::MemoryHuddleLog;
+use recorder_core::adapters::driven::huddle_recorder::memory::MemoryHuddles;
 use recorder_core::adapters::driven::media_finisher::LeaveAsRecorded;
 use recorder_core::adapters::driven::meeting_feed::MemoryFeed;
 use recorder_core::adapters::driven::messenger::memory::MemoryMessenger;
@@ -60,6 +62,8 @@ fn bench(accounts: Option<Accounts>) -> Bench {
         outbox: Arc::new(MemoryOutbox::default()),
         maker: Arc::new(MemoryVideoMaker::default()),
         downloads: Arc::new(MemoryDownloads::default()),
+        huddles: Arc::new(MemoryHuddles::default()),
+        huddle_log: Arc::new(MemoryHuddleLog::default()),
         language: Language::English,
         spoken: "en-US",
         discord: Arc::new(MemoryMessenger::default()),

@@ -13,6 +13,7 @@ use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::sending::{Sending, SendingPorts};
 use recorder_core::application::send::{send, Errand, News, SendPorts};
 use recorder_core::domain::feed::FeedEvent;
+use recorder_core::domain::huddle::{Huddle, Said, Voice};
 use recorder_core::domain::language::Language::{English, Portuguese};
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::{Channel, ChannelId, Progress, Secret, Service, Trouble};
@@ -704,6 +705,40 @@ fn a_user_whose_name_nobody_knew_is_not_you_in_the_channel() {
     };
     assert_eq!(posted_by(""), "Quem gravou e Bia");
     assert_eq!(posted_by("Davi"), "Davi e Bia", "it may be known by now");
+}
+
+#[test]
+fn what_the_user_said_while_muted_in_a_huddle_stays_here() {
+    let b = bench(20 * MIB).chosen(false);
+    let said = |start: i64, by: Voice, text: &str| Said { start, end: start + 2000, by, text: text.into() };
+    let huddle = Huddle {
+        started_at: T0,
+        length: 15 * MINUTE,
+        said: vec![
+            said(0, Voice::Other(Some("Bia".into())), "Bom dia."),
+            said(10_000, Voice::User, "O deploy saiu."),
+            said(60_000, Voice::User, "Fecha a porta?"),
+        ],
+        user_shown: vec![10_500, 11_000, 11_500, 12_000],
+        ..Huddle::default()
+    };
+    let (mut call, transcript) = huddle.recorded("Davi", Portuguese);
+    (call.state, call.seekable) = (RecordingState::Finished, true);
+    b.store.create(&call).unwrap();
+    b.store.save_transcript(&call.id, &transcript, "").unwrap();
+    b.ask("send", json!({ "id": call.id, "channel": DAILY, "transcript": true }));
+    // It is looked at before what was made goes away.
+    b.discord.fail_next(Trouble::Offline);
+    b.turn();
+    let own_voice = b.maker.made.lock().unwrap()[&call.id].own_voice.clone();
+    assert_eq!(own_voice, [Stretch { from: 9500, to: 12_000 }], "nor is it in the video");
+    b.clock.set(T0 + 60 * MINUTE);
+    assert!(b.turn());
+    let files = &b.posted()[0].files;
+    let (_, text) = files.iter().find(|(name, _)| name.ends_with(".md")).unwrap();
+    let text = String::from_utf8(text.clone()).unwrap();
+    assert!(text.contains("O deploy saiu.") && !text.contains("Fecha a porta?"), "{text}");
+    assert_eq!(b.store.transcript(&call.id).unwrap().lines.len(), 3, "here it is whole");
 }
 
 #[test]

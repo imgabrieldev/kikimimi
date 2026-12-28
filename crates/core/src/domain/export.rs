@@ -11,8 +11,15 @@ pub fn timecode(at: OffsetMs) -> String {
 
 /// As it is kept beside the recording, with the name of its folder.
 pub fn kept(recording: &Recording, transcript: &Transcript) -> String {
-    let title = if recording.title.is_empty() { recording.code.as_str() } else { &recording.title };
-    markdown(title, &format!("{} · {}", recording.id.as_str(), timecode(recording.duration)), transcript)
+    let about = format!("{} · {}", recording.id.as_str(), timecode(recording.duration));
+    let mut text = markdown(recording.name(), &about, transcript);
+    if transcript.lines.is_empty() {
+        text.push_str(match recording.code.is_huddle() {
+            true => "Nothing that was said in this huddle is written down here.\n",
+            false => "No captions were read in this call.\n",
+        });
+    }
+    text
 }
 
 /// Markdown with one paragraph for each stretch of the same person. `about` says which call it was.
@@ -27,9 +34,6 @@ pub fn markdown(title: &str, about: &str, transcript: &Transcript) -> String {
             speaker = Some(&line.speaker);
         }
         out.push_str(&line.text);
-    }
-    if transcript.lines.is_empty() {
-        out.push_str("\nNo captions were read in this call.");
     }
     out.push('\n');
     out
@@ -60,5 +64,7 @@ mod tests {
             kept(&recording, &transcript),
             "# Weekly\n\n20261223T143000Z-abc-defg-hij · 01:01:01\n\n\n**Ana** [00:00:00]\nOi. Tudo bem?\n\n**Bia** [00:01:05]\nTudo.\n"
         );
+        let nothing = kept(&recording, &Transcript::default());
+        assert!(nothing.ends_with(" · 01:01:01\n\nNo captions were read in this call.\n"), "{nothing}");
     }
 }

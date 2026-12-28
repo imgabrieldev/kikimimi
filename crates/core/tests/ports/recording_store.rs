@@ -88,6 +88,17 @@ fn folder() {
 }
 
 #[test]
+fn a_folder_that_a_crash_left_without_its_note_is_not_in_the_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let one = recording("aaa-aaaa-aaa", 0);
+    std::fs::create_dir(dir.path().join(one.id.as_str())).unwrap();
+    let store = FolderRecordingStore::open(dir.path()).unwrap();
+    assert_eq!(store.ids().unwrap(), []);
+    store.create(&one).unwrap();
+    assert_eq!(store.load(&one.id).unwrap(), one);
+}
+
+#[test]
 fn a_video_that_was_made_on_the_disk_is_moved_and_not_copied() {
     let dir = tempfile::tempdir().unwrap();
     let store = FolderRecordingStore::open(dir.path().join("recordings")).unwrap();

@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use crate::application::film::{film, order, FilmPorts};
 use crate::application::library;
 use crate::domain::language::Language;
+use crate::domain::meeting::MeetingCode;
 use crate::domain::outbox::Trouble;
 use crate::domain::recording::{RecordingId, RecordingState};
 use crate::ports::driven::clock::Clock;
@@ -31,7 +32,8 @@ pub struct VideosPorts {
 
 #[derive(Default)]
 struct Work {
-    /// The last one here is the next: whoever has just left a call, or has just asked, does not wait for older ones.
+    /// The last one here is the next: whoever has just left a call, or has just asked, does not wait for older ones. A
+    /// huddle that comes in is the first here: none goes to a channel by itself, so nobody waits for it before asking.
     wanted: Vec<RecordingId>,
     /// What is being made at this moment, and how much of it is there, in hundredths.
     now: Option<(RecordingId, u32)>,
@@ -83,17 +85,28 @@ impl Videos {
     /// Wants the video of a recording that ended, when it is still to be made. Every recording comes by here again each
     /// time the app opens.
     pub fn enlist(&self, id: &RecordingId) {
-        let due = |id| self.ports.store.load(id).is_ok_and(|r| r.state == RecordingState::Finished && r.video_due);
-        if !due(id) {
-            return;
-        }
         let mut work = self.work();
         if work.wanted.contains(id) || work.is_making(id) || work.failed.contains_key(id) {
             return;
         }
-        work.wanted.push(id.clone());
+        // Read only now: that a video is there is noted before it stops being the one that is made.
+        let recording = self.ports.store.load(id);
+        if !recording.is_ok_and(|r| r.state == RecordingState::Finished && r.video_due) {
+            return;
+        }
+        let place = if id.is_of(&MeetingCode::huddle()) { 0 } else { work.wanted.len() };
+        work.wanted.insert(place, id.clone());
         drop(work);
         self.told(id);
+    }
+
+    /// Somebody waits for it now. One that is not in line has its video, or none is made.
+    pub fn hurry(&self, id: &RecordingId) {
+        let mut work = self.work();
+        if let Some(place) = work.wanted.iter().position(|wanted| wanted == id) {
+            let next = work.wanted.remove(place);
+            work.wanted.push(next);
+        }
     }
 
     /// For a recording that was deleted. What is being made of it stops.

@@ -5,12 +5,13 @@ use std::sync::Arc;
 use recorder_core::adapters::driven::catalog::memory::MemoryCatalog;
 use recorder_core::adapters::driven::clock::ManualClock;
 use recorder_core::adapters::driven::meeting_feed::MemoryFeed;
+use recorder_core::adapters::driven::recording_store::folder::FolderRecordingStore;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
 use recorder_core::application::live::{LivePorts, LiveRecorder, Notice};
 use recorder_core::application::{library, recover};
 use recorder_core::domain::feed::FeedEvent;
 use recorder_core::domain::meeting::MeetingCode;
-use recorder_core::domain::recording::{RecordingId, RecordingState};
+use recorder_core::domain::recording::{Recording, RecordingId, RecordingState};
 use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::settings::Settings;
 use recorder_core::ports::driven::catalog::Catalog;
@@ -317,4 +318,19 @@ fn a_crash_leaves_a_recording_that_is_finished_later() {
     b.catalog.clear().unwrap();
     recover::rebuild_catalog(b.store.as_ref(), b.catalog.as_ref()).unwrap();
     assert_eq!(b.catalog.search("oi").unwrap().len(), 1);
+}
+
+#[test]
+fn a_recording_that_cannot_be_mended_does_not_keep_the_others_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FolderRecordingStore::open(dir.path()).unwrap();
+    let [broken, whole] =
+        [T0, T0 + 60_000].map(|at| Recording::begin(MeetingCode::parse(CALL).unwrap(), String::new(), at));
+    for recording in [&broken, &whole] {
+        store.create(recording).unwrap();
+    }
+    // Something stands where the log of its call should be, and cannot be read.
+    std::fs::create_dir(store.folder(&broken.id).join("events.jsonl")).unwrap();
+    assert_eq!(recover::recover_interrupted(&store, &MemoryCatalog::default(), "Davi"), Ok(vec![whole.id]));
+    assert_eq!(store.load(&broken.id).unwrap().state, RecordingState::Open, "it is tried again the next time");
 }

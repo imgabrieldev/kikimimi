@@ -133,7 +133,11 @@ struct PieceNote {
 
 impl RecordingStore for FolderRecordingStore {
     fn create(&self, recording: &Recording) -> Result<(), StorageError> {
-        fs::create_dir(self.folder(&recording.id)).map_err(storage_error)?;
+        if self.existing(&recording.id).is_ok() {
+            return Err(StorageError::AlreadyExists);
+        }
+        // The folder can be there without its note, when the app was closed between the two.
+        fs::create_dir_all(self.folder(&recording.id)).map_err(storage_error)?;
         self.write(recording)
     }
 

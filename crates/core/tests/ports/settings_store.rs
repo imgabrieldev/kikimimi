@@ -8,6 +8,7 @@ fn contract(store: &dyn SettingsStore) {
     let mine = Settings {
         own_name: "Ana".into(),
         record_automatically: false,
+        huddles: false,
         backup_folder: "/x".into(),
         caption_language: String::new(),
         look: Look::Dark,
@@ -28,6 +29,6 @@ fn file() {
     contract(&FileSettings(dir.path().join("settings.json")));
     std::fs::write(dir.path().join("settings.json"), r#"{"own_name":"Bia"}"#).unwrap();
     let short = FileSettings(dir.path().join("settings.json")).load().unwrap().unwrap();
-    assert!(short.record_automatically, "what a file does not say is the default");
+    assert!(short.record_automatically && short.huddles, "what a file does not say is the default");
     assert_eq!((short.caption_language.as_str(), short.look, short.language), ("pt-BR", Look::System, None));
 }

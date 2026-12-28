@@ -4,6 +4,8 @@ mod account_store;
 mod backup;
 mod catalog;
 mod downloads;
+mod huddle_log;
+mod huddle_recorder;
 mod messenger;
 mod outbox_store;
 mod recording_store;

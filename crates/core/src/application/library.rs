@@ -11,6 +11,7 @@ use crate::domain::message::file_name;
 use crate::domain::recording::{Recording, RecordingId, RecordingState};
 use crate::domain::series::{self, Occurrence, Series};
 use crate::domain::transcript::Transcript;
+use crate::domain::voice::heard_by_all;
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::clock::Clock;
 use crate::ports::driven::downloads::Downloads;
@@ -27,9 +28,10 @@ pub fn open(store: &dyn RecordingStore, id: &RecordingId) -> Result<Opened, Stor
     Ok(Opened { recording: store.load(id)?, transcript: transcript_of(store, id)? })
 }
 
+/// The transcript, to paste somewhere else. Like all that leaves the computer it has only what the others heard.
 pub fn export_text(store: &dyn RecordingStore, id: &RecordingId) -> Result<String, StorageError> {
-    let opened = open(store, id)?;
-    Ok(kept(&opened.recording, &opened.transcript))
+    let Opened { recording, transcript } = open(store, id)?;
+    Ok(kept(&recording, &heard_by_all(&recording, transcript)))
 }
 
 /// Puts a copy of the recording's video where the user looks for files, and says where.
@@ -44,7 +46,8 @@ pub fn download(
     downloads.put(&format!("{name}.mp4"), &video)
 }
 
-/// The meetings that repeat, and the ones the user chose. The latest first.
+/// The meetings that repeat, and the ones the user chose. The latest first. Huddles are not among them: nothing tells the
+/// one of every morning from a private one, and what goes to a channel by itself has to be the right one.
 pub fn repeated(catalog: &dyn Catalog, clock: &dyn Clock, chose: &[MeetingCode]) -> Result<Vec<Series>, StorageError> {
     let held = catalog.list()?.into_iter().filter_map(|summary| {
         Some(Occurrence {

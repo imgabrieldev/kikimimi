@@ -2,6 +2,7 @@
 
 use super::civil::{day_of, minute_of, utc, weekday};
 use super::language::Language;
+use super::meeting::UNNAMED_HUDDLE;
 use super::recording::Recording;
 use super::search::fold;
 use super::transcript::Transcript;
@@ -22,9 +23,6 @@ const MONTHS: [[&str; 12]; 2] = [
 /// More names than this make a list nobody reads.
 const MOST_NAMES: usize = 8;
 const LONGEST_FILE_NAME: usize = 60;
-/// What a call without a name goes by, in either language. Never by its code: whoever has it can knock at the next call
-/// of the same meeting.
-const UNTITLED: &str = "Google Meet";
 
 /// One file of several, counted from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,11 +46,19 @@ pub fn trial(language: Language) -> [&'static str; 2] {
 }
 
 pub fn headline(recording: &Recording) -> &str {
-    let title = recording.title.trim();
-    if title.is_empty() {
-        UNTITLED
+    match recording.title.trim() {
+        "" => untitled(recording),
+        title => title,
+    }
+}
+
+/// What a call without a title goes by, in either language. Never by its code: whoever has it can knock at the next call
+/// of the same meeting.
+fn untitled(recording: &Recording) -> &'static str {
+    if recording.code.is_huddle() {
+        UNNAMED_HUDDLE
     } else {
-        title
+        "Google Meet"
     }
 }
 
@@ -110,7 +116,7 @@ pub fn file_name(recording: &Recording, local_offset: i64) -> String {
     };
     let mut words = plain(headline(recording));
     if words.is_empty() {
-        words = plain(UNTITLED);
+        words = plain(untitled(recording));
     }
     words.truncate(LONGEST_FILE_NAME);
     format!("{}-{:04}-{:02}-{:02}", words.trim_end_matches('-'), date.year, date.month, date.day)
@@ -228,5 +234,13 @@ mod tests {
     fn a_call_without_a_name_does_not_go_by_its_code() {
         assert_eq!((headline(&call(" ")), headline(&call(" Daily "))), ("Google Meet", "Daily"));
         assert_eq!(file_name(&call(" "), BRASILIA), "google-meet-2026-12-28");
+        let huddle = |title: &str| Recording { code: MeetingCode::huddle(), ..call(title) };
+        assert_eq!((headline(&huddle("")), headline(&huddle("Deploy"))), ("Slack huddle", "Deploy"));
+        assert_eq!(file_name(&huddle(""), BRASILIA), "slack-huddle-2026-12-28");
+        assert_eq!(
+            file_name(&huddle("日本"), BRASILIA),
+            "slack-huddle-2026-12-28",
+            "no letter of it fits a file's name"
+        );
     }
 }

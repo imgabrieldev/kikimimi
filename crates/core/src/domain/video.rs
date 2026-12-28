@@ -1,5 +1,7 @@
 //! How good a video of a call can be, and in how many files, for what a channel takes.
 
+use serde::{Deserialize, Serialize};
+
 use super::OffsetMs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,7 +11,7 @@ pub struct Size {
 }
 
 /// A piece of the call, from one moment to another.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stretch {
     pub from: OffsetMs,
     pub to: OffsetMs,

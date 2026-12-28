@@ -89,7 +89,7 @@ impl VideoMaker for FfmpegVideoMaker {
     }
 }
 
-struct Tools {
+pub(crate) struct Tools {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
 }
@@ -105,7 +105,7 @@ struct Probed {
 }
 
 impl Tools {
-    fn find() -> Option<Self> {
+    pub(crate) fn find() -> Option<Self> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let folders = HOMES.iter().map(PathBuf::from).chain(std::env::split_paths(&path));
         let tools = folders.map(|home| Self { ffmpeg: home.join("ffmpeg"), ffprobe: home.join("ffprobe") });
@@ -113,7 +113,7 @@ impl Tools {
     }
 
     /// After everything else on the computer. A call that is going on comes first.
-    fn ffmpeg(&self) -> Command {
+    pub(crate) fn ffmpeg(&self) -> Command {
         let mut command = Command::new("nice");
         command.args(["-n", "10"]).arg(&self.ffmpeg).args(["-hide_banner", "-nostats", "-loglevel", "error", "-y"]);
         command
@@ -157,7 +157,18 @@ fn read_probe(said: &Value) -> Option<Probed> {
 }
 
 /// A process that does not outlive who asked for it.
-struct Running(Child);
+pub(crate) struct Running(Child);
+
+impl Running {
+    pub(crate) fn start(command: &mut Command) -> io::Result<Self> {
+        command.spawn().map(Self)
+    }
+
+    /// Whether it did what it was asked for, once it has ended.
+    pub(crate) fn ended(&mut self) -> io::Result<Option<bool>> {
+        Ok(self.0.try_wait()?.map(|status| status.success()))
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -398,35 +409,43 @@ impl<'a> Job<'a> {
 
     fn start(&self, command: &mut Command, log: &str) -> Result<Running, VideoError> {
         let log = File::create(self.work.join(log)).map_err(broken)?;
-        command.stderr(log).spawn().map(Running).map_err(broken)
+        Running::start(command.stderr(log)).map_err(broken)
     }
 
     /// Until it ends by itself, or nobody wants it any more.
     fn wait(&self, mut running: Running, log: &str) -> Result<(), VideoError> {
         loop {
-            match running.0.try_wait().map_err(broken)? {
-                Some(status) if status.success() => return Ok(()),
-                Some(_) => return Err(self.complaint(log)),
+            match running.ended().map_err(broken)? {
+                Some(true) => return Ok(()),
+                Some(false) => return Err(self.complaint(log)),
                 None => self.may_go_on()?,
             }
             thread::sleep(Duration::from_millis(50));
         }
     }
 
-    /// Why a process gave up, in its last words.
     fn complaint(&self, log: &str) -> VideoError {
-        let said = fs::read(self.work.join(log)).unwrap_or_default();
-        let said = String::from_utf8_lossy(&said);
-        if said.contains("No space left on device") {
-            return VideoError::Failed(Trouble::DiskFull);
-        }
-        let last = said.lines().rev().find(|line| !line.trim().is_empty());
-        failed(format!("ffmpeg: {}", last.unwrap_or("it ended without a word")))
+        VideoError::Failed(last_words(&self.work.join(log)))
     }
 }
 
+/// Why `ffmpeg` gave up, out of the file that has what it said.
+pub(crate) fn last_words(log: &Path) -> Trouble {
+    let said = fs::read(log).unwrap_or_default();
+    let said = String::from_utf8_lossy(&said);
+    if said.contains("No space left on device") {
+        return Trouble::DiskFull;
+    }
+    let last = said.lines().rev().find(|line| !line.trim().is_empty());
+    other(&format!("ffmpeg: {}", last.unwrap_or("it ended without a word")))
+}
+
+fn other(said: &str) -> Trouble {
+    Trouble::Other { said: said.chars().take(200).collect() }
+}
+
 fn failed(said: String) -> VideoError {
-    VideoError::Failed(Trouble::Other { said: said.chars().take(200).collect() })
+    VideoError::Failed(other(&said))
 }
 
 fn broken(error: io::Error) -> VideoError {
@@ -445,7 +464,7 @@ fn count(part: Stretch) -> u64 {
     (picture_at(part.to) - picture_at(part.from)).max(1)
 }
 
-fn seconds(ms: OffsetMs) -> String {
+pub(crate) fn seconds(ms: OffsetMs) -> String {
     format!("{}.{:03}", ms / 1000, ms % 1000)
 }
 

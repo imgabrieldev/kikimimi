@@ -3,6 +3,7 @@
 pub mod complete;
 pub mod film;
 pub mod finish;
+pub mod huddles;
 pub mod library;
 pub mod live;
 pub mod recover;

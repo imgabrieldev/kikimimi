@@ -8,7 +8,7 @@ use crate::domain::outbox::{Channel, Progress, Trouble};
 use crate::domain::recording::{Recording, RecordingId};
 use crate::domain::transcript::Transcript;
 use crate::domain::video::{plan, Stretch};
-use crate::domain::voice::own_voice;
+use crate::domain::voice::{heard_by_all, own_voice};
 use crate::ports::driven::clock::Clock;
 use crate::ports::driven::messenger::{Attachment, Messenger, MessengerError, Post};
 use crate::ports::driven::recording_store::RecordingStore;
@@ -55,7 +55,7 @@ pub fn send(ports: &SendPorts, errand: &Errand, tell: Tell) -> Result<(), Messen
     let transcript = transcript_of(ports.store, errand.id).map_err(unread)?;
     let events = ports.store.events(errand.id).map_err(unread)?;
     let own_voice = own_voice(&recording, &events, &transcript);
-    let transcript = transcript.told_by(who_recorded(errand.own_name, errand.language));
+    let transcript = heard_by_all(&recording, transcript).told_by(who_recorded(errand.own_name, errand.language));
     let offset = ports.clock.local_offset(recording.started_at);
     let when = moment(&recording, offset, errand.language);
     let mut progress = errand.progress;

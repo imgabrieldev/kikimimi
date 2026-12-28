@@ -70,6 +70,15 @@ impl Bench {
         call
     }
 
+    /// A huddle that began so many minutes after the first call.
+    fn came_in(&self, minutes: i64) -> Recording {
+        let mut huddle = Recording::begin(MeetingCode::huddle(), String::new(), T0 + minutes * MINUTE);
+        (huddle.state, huddle.duration, huddle.seekable) = (RecordingState::Finished, 15 * MINUTE, true);
+        self.store.create(&huddle).unwrap();
+        self.videos.enlist(&huddle.id);
+        huddle
+    }
+
     fn turn(&self) -> bool {
         self.videos.turn("Davi", Portuguese)
     }
@@ -154,6 +163,34 @@ fn a_video_that_is_there_already_is_not_made_again() {
     b.store.save_video(&call.id, Content::Here(b"the video".to_vec())).unwrap();
     assert!(b.turn() && b.maker.made.lock().unwrap().is_empty());
     assert!(!b.kept(&call).video_due);
+}
+
+#[test]
+fn a_huddle_waits_for_the_calls_until_somebody_asks_for_it() {
+    let line = |asks: bool| {
+        let b = bench(MemoryVideoMaker::default());
+        let calls = [0, 60].map(|minutes| b.ended(minutes));
+        let huddle = b.came_in(120);
+        if asks {
+            b.videos.hurry(&huddle.id);
+        }
+        b.turn();
+        b.videos.hurry(&huddle.id);
+        let ready = [&calls[0], &calls[1], &huddle].map(|call| b.of(call)["is"] == "ready");
+        assert!(b.turn() && b.turn() && !b.turn(), "each is made once");
+        ready
+    };
+    assert_eq!((line(false), line(true)), ([false, true, false], [false, false, true]));
+}
+
+#[test]
+fn no_huddle_that_comes_in_later_goes_before_one_that_somebody_asked_for() {
+    let b = bench(MemoryVideoMaker::default());
+    let asked = b.came_in(0);
+    b.videos.hurry(&asked.id);
+    let later = b.came_in(60);
+    b.turn();
+    assert_eq!([&asked, &later].map(|huddle| b.of(huddle)["is"] == "ready"), [true, false]);
 }
 
 #[test]

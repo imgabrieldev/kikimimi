@@ -7,6 +7,8 @@ use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
 use recorder_core::adapters::driven::downloads::FolderDownloads;
+use recorder_core::adapters::driven::huddle_log::FileHuddleLog;
+use recorder_core::adapters::driven::huddle_recorder::hex::Hex;
 use recorder_core::adapters::driven::media_finisher::command::CommandFinisher;
 use recorder_core::adapters::driven::messenger::discord::Discord;
 use recorder_core::adapters::driven::messenger::slack::Slack;
@@ -40,6 +42,8 @@ fn desk(folder: &Path) -> Result<Arc<Desk>, String> {
         outbox: Arc::new(FileOutbox(folder.join("sending.json"))),
         maker: Arc::new(FfmpegVideoMaker::new(folder, folder.join("sending"))),
         downloads: Arc::new(FolderDownloads::new(folder.join("downloads"))),
+        huddles: Arc::new(Hex::open(folder.join("hex"), folder.join("huddles"))),
+        huddle_log: Arc::new(FileHuddleLog(folder.join("huddles.json"))),
         language: Language::first_of(elsewhere("LANG").as_deref()),
         spoken: spoken(elsewhere("LANG").as_deref()),
         discord: Arc::new(elsewhere("DISCORD_API").map_or_else(Discord::default, Discord::at)),
