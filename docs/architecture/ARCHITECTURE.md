@@ -16,8 +16,8 @@ crates/core/
   application/   live recording, recovery, finishing, library, completing (rewrite and backup), the one video,
                  sending to a channel
   adapters/driven/    one directory per port, the in-memory one beside the real one
-  adapters/driving/   desk (what any window asks), accounts, videos and sending (its parts about the accounts, the one
-                      video and the channels), feed (the desk over stdin and stdout), cli (replay)
+  adapters/driving/   desk (what any window asks), accounts, videos, sending and huddles (its parts about each), feed
+                      (the desk over stdin and stdout), cli (replay)
 ```
 
 The desk is the one entrance for a window. The app, the simulated call and the tests of the screens go through it.
@@ -39,6 +39,8 @@ The desk is the one entrance for a window. The app, the simulated call and the t
 | `Downloads` | the folder where people look for what they took out of a program | folder, memory |
 | `Messenger` | opens channels with a key, and posts to one | Discord, Slack, memory |
 | `OutboxStore` | the channels, which meeting goes to which, how each sending went | file, memory |
+| `HuddleRecorder` | which Slack huddles are over, what was said in one, and its sound | hex's folder, memory |
+| `HuddleLog` | which huddles were brought in | file, memory |
 | `Clock` | now, and how far the user's own time is from UTC | system, by hand |
 
 ## Decisions
@@ -241,6 +243,33 @@ card, which only the page of its own account has.
 
 **Rules out** reading during a call, answering an invitation, and a call that opens by itself without anybody asking.
 
+### D20: Slack's huddles are heard by hex, and kept here
+
+A huddle is taken in Slack's own app, where this one hears nothing, and Slack keeps no recording of it. Its huddles run
+in that app, in Chrome and in Firefox, and the engine here is Safari's. So they are recorded from the outside, by
+[hex](https://github.com/anomalyco/hex), a free program for the Mac under the MIT licence. It begins when Slack has held
+the microphone for 20 seconds, and writes both sides of the sound and the text, with the names it reads in the huddle's
+window.
+
+While this app is open it brings in what hex has finished: the sound with the others on the left and the user on the
+right, the transcript, and who spoke. From there on a huddle is a recording like any other, without pictures. hex's
+folder is only read. Each huddle comes in once, so one that was deleted here does not come back. None comes in during a
+call, and the call that ended last has its video and its message first (D16). A huddle that the user sends goes before
+the videos of calls.
+
+hex records the microphone also while Slack has it muted. The recording has all of it, and so has its copy in Drive, as
+with a call. What is downloaded, copied as text or sent has the user, their voice and their words alike, only where
+Slack was seen to show them speaking, for the reason of D13.
+
+A huddle goes to a channel by hand alone. Nothing that hex writes tells the team's huddle from a private talk.
+
+What hex writes is not a promise to other programs. A huddle that is written in another way is counted and told, and
+stops nothing else. hex takes up what it left in the middle when it is opened again. What it leaves alone for a day, and
+then for half an hour in which it is open and records nothing, comes in as it is, if it has any sound. What listens is
+behind the port `HuddleRecorder`, where another program, or a recorder of this app's own, can take its place.
+
+**Rules out** the pictures of a huddle, its first 20 seconds, any huddle while hex is closed, and answering one here.
+
 ## Divergences from the house style
 
 | what | house style says | here | why |
@@ -277,6 +306,11 @@ The app is in daily use, on real calls. What was measured was measured in the si
       against the services themselves.
 - [ ] Discord's documentation asks a program to name itself `DiscordBot (<address>, <version>)`. This one says
       `Kikimimi/<version>`, which Discord answers too.
+- [ ] **No real huddle was brought in yet.** What hex writes was read in its source, and the tests have folders made up
+      after it. Whether it reads the names while Slack is in Portuguese is not known.
+- [ ] Without headphones hex hears the others twice, and some of their words can stand as the user's.
+- [ ] Two huddles right after each other can come in as one, and one that lost the microphone for half a minute as two.
+- [ ] A huddle whose sound hex has thrown away already does not come in, and nothing says so.
 - [ ] The two looks and the two languages are tested in Chromium. On a Mac, where the window has to pass the choice on
       to its pages, only the dark one in English was seen.
 - [ ] Whether macOS asks before the app writes in Downloads was not seen. The app has the words for the question, and

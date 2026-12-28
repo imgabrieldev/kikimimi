@@ -62,6 +62,7 @@ In `~/Library/Application Support/dev.imgabriel.meeting-recorder/`:
 | `settings.json` | what is chosen in Settings: the name, the languages, light or dark, the backup folder |
 | `accounts.json` | the number, the name and the address of each account |
 | `sending.json` | the channels, which meeting goes to which, and how each sending went. **It has the keys of the channels**, and only you can read it |
+| `huddles.json` | which of hex's huddles were brought in (below) |
 | `sending/` | the videos that are being made or are on their way to a channel. None stays there |
 | `google-client.json` | put there by hand, for the calendar (below) |
 | `google-token.json` | the calendar's permission, read only |
@@ -110,6 +111,21 @@ Channels are added in Settings:
   write `/invite @Kikimimi` first.
 
 A call shorter than a minute, or that nobody else joined, is not posted automatically.
+
+## Slack huddles
+
+Slack runs huddles in an app of its own, where Kikimimi hears nothing. A free program,
+[hex](https://github.com/anomalyco/hex), records them by itself, and Kikimimi brings each one in some minutes after it
+ends, with its sound, its text and who spoke. hex needs macOS 15 and Apple's own processor, and it has to be open.
+Settings says what to turn on there and what is still missing.
+
+You answer huddles in Slack, as before. One comes in without pictures, and probably without its first 20 seconds. While
+it lasts, hex records everything the Mac plays. No huddle goes to a channel by itself: open it and press "Send". What
+you send, download or copy has your voice and your words only where Slack showed you speaking, since hex hears you while
+you are muted too. The recording has all of it, and so has its copy in Drive.
+
+hex keeps a copy of its own of each huddle, for seven days unless you tell it otherwise, and an hour takes up to 1.4 GB.
+Deleting a huddle here leaves that copy where it is.
 
 ## The calendar
 
