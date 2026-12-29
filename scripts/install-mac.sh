@@ -14,11 +14,17 @@ for tool in cargo npm codesign iconutil; do
 done
 closed() {
   if pgrep -x "$name" >/dev/null; then
-    echo "$name is open. Quit it first, so that no recording is cut." >&2
+    echo "$name is open. Quit it first, with Cmd-Q, so that no recording is cut." >&2
     exit 1
   fi
 }
 closed
+
+# One of the parts is written for a Rust as new as this.
+if (( $(rustc --version | sed -E 's/^rustc 1\.([0-9]+).*/\1/') < 92 )); then
+  command -v rustup >/dev/null || { echo "Rust 1.92 or newer is needed" >&2; exit 1; }
+  rustup update stable
+fi
 
 (cd page && npm ci --no-audit --no-fund && npm run build)
 cargo build --release -p kikimimi
@@ -52,7 +58,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>Meet uses the camera in your calls, and Kikimimi records the call on this Mac.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Meet uses the microphone in your calls, and Kikimimi records the call on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Meet uses the microphone in your calls. Kikimimi records you in them and in your Slack huddles, on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>In a Slack huddle, Kikimimi records what Slack plays, which is the other people. It hears nothing else of this Mac.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Kikimimi saves the video of a recording there when you click Download.</string>
 </dict>
 </plist>
@@ -61,13 +68,16 @@ portuguese=$app/Contents/Resources/pt-BR.lproj
 mkdir "$portuguese"
 cat > "$portuguese/InfoPlist.strings" <<STRINGS
 NSCameraUsageDescription = "O Meet usa a câmera nas suas chamadas, e o Kikimimi grava a chamada neste Mac.";
-NSMicrophoneUsageDescription = "O Meet usa o microfone nas suas chamadas, e o Kikimimi grava a chamada neste Mac.";
+NSMicrophoneUsageDescription = "O Meet usa o microfone nas suas chamadas. O Kikimimi grava você nelas e nos seus huddles do Slack, neste Mac.";
+NSAudioCaptureUsageDescription = "Num huddle do Slack, o Kikimimi grava o que o Slack toca, que são as outras pessoas. Ele não ouve mais nada deste Mac.";
 NSDownloadsFolderUsageDescription = "O Kikimimi salva o vídeo de uma gravação ali quando você clica em Baixar.";
 STRINGS
 plutil -lint "$app/Contents/Info.plist" "$portuguese/InfoPlist.strings"
-# Signed for this Mac only. Each build is a new signature, so macOS asks for the camera and the microphone again.
-codesign --force -s - "$app"
-codesign --verify --strict "$app"
+if ! scripts/sign-mac.sh "$app"; then
+  echo "it could not be signed to stay, so macOS asks again for everything it has to allow" >&2
+  codesign --force -s - "$app"
+  codesign --verify --strict "$app"
+fi
 
 # The build takes minutes, and somebody may have opened it for a call meanwhile.
 closed
