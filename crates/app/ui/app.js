@@ -233,7 +233,7 @@ async function hearWords(item, words) {
   if (!sayTimer) rest();
   if (words.is === 'failed') say(...unwritten(item), ...seeing(item.id));
   // Its page goes on saying how far it is until it has read what came of it.
-  if (words.is !== 'none') { if (state.current === item && state.opened) drawWords(); return; }
+  if (words.is !== 'none') { if (state.current === item) drawWords(); return; }
   if (is === 'none') return;
   await readAgain(item);
   if (item.first_words) say(t('The transcript is ready'), '', ...seeing(item.id));
@@ -599,6 +599,7 @@ const hasSound = () => state.opened.recording.tracks.some(({ media }) => media =
 const isWritable = (item) => isHuddle(item) || (hasSound() && (transcription.calls !== null || item.by === 'apple' || item.by === 'parakeet'));
 /** What is said of its words: why there are none, or how far they are, and under a transcript who wrote it. */
 function drawWords() {
+  if (!state.current || !state.opened) return;
   const item = state.current, { words } = item, now = writing(words), failed = words.is === 'failed', any = state.lines.length > 0;
   const none = isHuddle(item) ? t('This huddle has no transcript.') : t('This recording has no transcript: none of Meet’s captions were read in this call.');
   const says = now?.says ?? (failed ? t('What was said could not be written down. {why}', { why: inWords(words.why) }) : any ? BY[item.by] : none);
@@ -616,7 +617,7 @@ $('write-down').addEventListener('click', () => {
   ask('write-down', { id: item.id }).then(() => readAgain(item), (e) => hearWords(item, { is: 'failed', why: { said: e } }));
 });
 // Who listens to calls was chosen in the settings meanwhile.
-document.addEventListener('transcription', () => { if (state.current && state.opened) drawWords(); });
+document.addEventListener('transcription', drawWords);
 $('find').addEventListener('input', drawLines);
 $('lines').addEventListener('click', (e) => {
   const b = e.target.closest('.ln');
@@ -798,7 +799,7 @@ Object.assign(huddles, { wanted: () => state.settings?.huddles !== false });
 $('huddles-on').addEventListener('click', () => save({ huddles: !huddles.wanted() }));
 Object.assign(updates, { wanted: () => state.settings?.update_by_itself !== false });
 $('updates-on').addEventListener('click', () => save({ update_by_itself: !updates.wanted() }));
-Object.assign(transcription, { chosen: () => state.settings?.transcription });
+Object.assign(transcription, { chosen: () => state.settings?.transcription ?? 'apple' });
 // Who listens, and whether they can, goes by both.
 for (const [menu, setting] of [['scribe', 'transcription'], ['language', 'caption_language']]) $(menu).addEventListener('change', async () => { await save({ [setting]: $(menu).value }); readScribes(); });
 $('look').addEventListener('change', () => save({ look: $('look').value }));

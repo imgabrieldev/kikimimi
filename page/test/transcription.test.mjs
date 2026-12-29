@@ -1,7 +1,7 @@
 // Who writes down what was said: what the settings say of each choice, and what the lists and the page of a recording say
 // while that goes on, in jsdom. The writing itself is the core's: tests/words.rs.
 import assert from "node:assert/strict";
-import { beforeEach, it, mock } from "node:test";
+import { afterEach, beforeEach, it, mock } from "node:test";
 import { openScreens, UI } from "./ui.mjs";
 
 const MINUTE = 60_000;
@@ -39,9 +39,9 @@ const first = {
   huddles: HUDDLES,
   transcription: BOTH,
 };
-/** Answers the first question, which the screens ask by themselves when they open. */
-let tellFirst;
-Object.assign(answers, first, { transcription: () => new Promise((done) => { tellFirst = done; }) });
+/** Answers the settings, which the screens read when they open. */
+let tellSettings;
+Object.assign(answers, first, { settings: () => new Promise((done) => { tellSettings = done; }) });
 const { window, document, asked } = openScreens("pt-BR", answers);
 window.HTMLCanvasElement.prototype.getContext = () => null;
 window.HTMLMediaElement.prototype.load = window.HTMLMediaElement.prototype.pause = () => {};
@@ -49,7 +49,10 @@ window.HTMLMediaElement.prototype.play = async () => {};
 /** Where the screens went last. */
 let at = "";
 window.HTMLElement.prototype.scrollIntoView = function () { at = this.id; };
-const { player } = await import(new URL("app.js", UI));
+/** What went wrong in whatever a click or some news began. Nobody waits for that. */
+const wrong = [];
+window.addEventListener("error", ({ message }) => { wrong.push(message); });
+const opens = import(new URL("app.js", UI));
 
 const $ = (selector) => document.querySelector(selector);
 const words = (e) => e.textContent.replace(/\s+/g, " ").trim();
@@ -85,13 +88,17 @@ const open = async (one, opened) => {
   $("#days .rc").click();
   await settled();
 };
-const byItself = count("transcription");
-await tab("settings");
-const before = [says("#scribe-t"), says("#model")];
-tellFirst(BOTH);
-answers.transcription = BOTH;
 await settled();
-const after = says("#scribe-t");
+const isUnsaid = $("#scribe-t").hidden && $("#model").hidden;
+// The app may go on fetching while the screens open, and says so before they know anything. The huddles are known first.
+const answer = leaveOpen("transcription");
+await tell({ kind: "transcription" });
+await answer(BOTH);
+const reads = count("transcription");
+tellSettings(settings);
+const { player } = await opens;
+await settled();
+const byItself = count("transcription") - reads;
 
 beforeEach(async () => {
   Object.assign(answers, first);
@@ -101,6 +108,7 @@ beforeEach(async () => {
   await tab("home");
   asked.length = 0;
 });
+afterEach(() => assert.deepEqual(wrong.splice(0), []));
 
 // ---- the card in the settings
 const GO_ON = "Nas chamadas, as legendas do Meet continuam ligadas, para saber quem está falando.";
@@ -118,8 +126,7 @@ const card = async (chosen, now, slack = HUDDLES) => {
 };
 
 it("asks by itself who can write down what is said, and says nothing of it before it knows", () => {
-  assert.equal(byItself, 1, "before anybody goes to the settings");
-  assert.deepEqual([before, after], [[false, false], `Pronta. ${GO_ON}`]);
+  assert.deepEqual([isUnsaid, byItself], [true, 1], "and before anybody goes to the settings");
 });
 
 it("has the three that can write it down, macOS's own first", () => {
@@ -359,6 +366,18 @@ it("says how far it is under the transcript that is there, and that it went wron
   assert.deepEqual([page(), $("#lines").children.length], [["Escrevendo o que foi dito, 42%", "42", false], 2]);
   await tells(call, { is: "failed", why: { kind: "disk_full" } });
   assert.deepEqual([page(), isUnder(), $("#lines").children.length], [["Não foi possível escrever o que foi dito. O disco está cheio.", false, "Transcrever de novo"], true, 2]);
+});
+
+it("finds in a recording what was typed before it was read", async () => {
+  answers.recordings = [item("20261218T093000Z-abc-defg-hij")];
+  await tab("library");
+  const answer = leaveOpen("recording");
+  $("#days .rc").click();
+  await settled();
+  $("#find").value = "bia";
+  $("#find").dispatchEvent(new window.Event("input"));
+  await answer(holds("captions", CAPTIONS));
+  assert.deepEqual([...document.querySelectorAll("#lines .ln p")].map(words), ["Oi Bia"]);
 });
 
 it("says nothing under the transcript of a recording that has no sound", async () => {

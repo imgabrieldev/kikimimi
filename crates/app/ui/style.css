@@ -189,9 +189,9 @@ h1{font-size:25px;font-weight:700;letter-spacing:-.022em;line-height:1.15}
 .lines:empty{flex:none;padding:0}
 .find{margin:0 6px 8px;height:36px;border-radius:9px;background:var(--raise);display:flex;align-items:center;gap:9px;padding:0 12px;color:var(--tx2);flex:none}
 .words{display:grid;gap:12px;justify-items:start;padding:16px 6px;color:var(--tx3);line-height:1.5;font-variant-numeric:tabular-nums}.words .load{justify-self:stretch}
-/* Under a transcript it has room for two lines and the bar, whatever it says, so that nothing moves when that changes. */
-.words.under{display:flex;flex-wrap:wrap;align-items:center;align-content:center;justify-content:space-between;gap:5px 14px;min-height:58px;margin:auto 10px 0;padding:5px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.35;flex:none}
-.words.under .load{flex-basis:100%}
+/* Under a transcript it has room for two lines and the link, whatever it says, so that nothing moves when that changes. */
+.words.under{display:flex;flex-wrap:wrap;align-items:center;align-content:center;justify-content:space-between;gap:2px 14px;min-height:69px;margin:auto 10px 0;padding:6px 0 9px;border-top:1px solid var(--line);font-size:13px;line-height:1.3;flex:none}
+.words.under .load{flex-basis:100%;margin-top:4px}
 .ln{display:grid;grid-template-columns:40px 22px minmax(0,1fr);gap:0 10px;width:100%;padding:9px 10px;border-radius:10px;align-items:start}
 .ln:hover{background:var(--hover)}
 .ln time{font-variant-numeric:tabular-nums;color:var(--tx3);font-size:12.5px;padding-top:2px}.ln .av{--s:22px}
