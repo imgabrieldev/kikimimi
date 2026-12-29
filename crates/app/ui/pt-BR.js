@@ -340,7 +340,7 @@ export const PORTUGUESE = {
   'In calls, Meet’s captions stay on, to know who is speaking.': 'Nas chamadas, as legendas do Meet continuam ligadas, para saber quem está falando.',
   'Meet writes its captions during the call. A huddle has none, and Kikimimi’s own writes it down.': 'O Meet escreve as legendas durante a chamada. Huddle não tem legenda: quem transcreve é o Kikimimi.',
   'It needs macOS 26.': 'Ela precisa do macOS 26.',
-  'It needs a Mac with an Apple chip.': 'Ela precisa de um Mac com chip da Apple.',
+  'This Mac does not have it. It comes with macOS 26 on a Mac with an Apple chip.': 'Este Mac não tem essa transcrição. Ela vem com o macOS 26, nos Macs com chip da Apple.',
   'It does not know the language chosen below.': 'Ela não conhece o idioma escolhido abaixo.',
   'Kikimimi’s own writes down the huddles instead, and calls keep Meet’s captions.': 'No lugar dela, o Kikimimi transcreve os huddles, e as chamadas ficam com as legendas do Meet.',
   'Until macOS has the language, Kikimimi’s own writes down the huddles, and calls keep Meet’s captions.': 'Enquanto o macOS não baixa o idioma, o Kikimimi transcreve os huddles, e as chamadas ficam com as legendas do Meet.',

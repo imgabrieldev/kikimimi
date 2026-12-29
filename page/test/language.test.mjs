@@ -99,7 +99,7 @@ it("is all in English when it is opened in English", async () => {
   assert.match(text("accounts"), /meetings read today at \d\d:\d\d.*looking for meetings….*Waiting for you to sign in….*Show the window.*Signed out.*It did not answer.*Signing out…/);
   assert.equal(document.querySelector("#side .slack").textContent, "SlackHuddles are recorded without names");
   assert.equal(document.querySelector("#huddles-steps li:last-child button").textContent, "Open System Settings");
-  assert.equal(text("scribe-t"), "It needs a Mac with an Apple chip. Kikimimi’s own writes down the huddles instead, and calls keep Meet’s captions.");
+  assert.equal(text("scribe-t"), "This Mac does not have it. It comes with macOS 26 on a Mac with an Apple chip. Kikimimi’s own writes down the huddles instead, and calls keep Meet’s captions.");
   assert.equal(text("model-t"), "The speech model could not be fetched. The disk is full. The app tries again by itself.");
   assert.equal(text("lib-sum"), "3 recordings, 37 min in all");
   document.querySelector("#days .rc").click();

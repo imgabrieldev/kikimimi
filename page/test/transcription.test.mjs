@@ -152,7 +152,7 @@ it("says how macOS's own stands", async () => {
 it("says why macOS's own is not there, and what happens instead", async () => {
   const cannot = (why) => card("apple", without(why));
   assert.deepEqual(await cannot("system"), [`Ela precisa do macOS 26. ${INSTEAD}`, false]);
-  assert.deepEqual(await cannot("computer"), [`Ela precisa de um Mac com chip da Apple. ${INSTEAD}`, false]);
+  assert.deepEqual(await cannot("computer"), [`Este Mac não tem essa transcrição. Ela vem com o macOS 26, nos Macs com chip da Apple. ${INSTEAD}`, false]);
   assert.deepEqual(await cannot("language"), [`Ela não conhece o idioma escolhido abaixo. ${INSTEAD}`, false]);
 });
 
@@ -183,7 +183,7 @@ it("says that only calls have captions, and who writes down the huddles", async 
 it("says how the model stands for the huddles that nobody else writes down, where they are recorded", async () => {
   const cases = [
     ["captions", { ...BOTH, calls: null, huddles: "parakeet", parakeet: COMING }, FEW],
-    ["apple", without("computer", COMING), `Ela precisa de um Mac com chip da Apple. ${INSTEAD}`],
+    ["apple", without("computer", COMING), `Este Mac não tem essa transcrição. Ela vem com o macOS 26, nos Macs com chip da Apple. ${INSTEAD}`],
   ];
   for (const [chosen, now, means] of cases) {
     assert.deepEqual(await card(chosen, now, NO_SLACK), [means, false], "it is not fetched where nobody has any");

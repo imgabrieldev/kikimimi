@@ -29,7 +29,7 @@ export function writing({ is, share }) {
 // ---- the card
 const OBSTACLE = {
   system: t('It needs macOS 26.'),
-  computer: t('It needs a Mac with an Apple chip.'),
+  computer: t('This Mac does not have it. It comes with macOS 26 on a Mac with an Apple chip.'),
   language: t('It does not know the language chosen below.'),
 };
 /** What is said until what one of them needs is here. It is fetched once, and macOS does not say how much its own is. */
