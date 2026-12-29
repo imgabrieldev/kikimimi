@@ -1210,6 +1210,7 @@ MUTANTS = [
     ("adapters/driven/updates/github/download.rs", "while here <= self.release.bytes {", "loop {"),
     ("adapters/driven/updates/github/download.rs", ".then_some(()).ok_or(UpdateError::Stopped)", ".then_some(()).or(Some(())).ok_or(UpdateError::Stopped)"),
     ("adapters/driven/updates/github/download.rs", "* 99 / self", "* 100 / self"),
+    ("adapters/driven/updates/github/download.rs", "            here += read as u64;\n            self.tell(here)?;\n", "            here += read as u64;\n"),
     ("adapters/driven/updates/github/mod.rs", "io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Fault::DiskFull,", ""),
     ("adapters/driven/updates/github/mod.rs", "    if said.contains(\"No space left on device\") {\n        return Err(Fault::DiskFull);\n    }\n", ""),
     ("adapters/driven/updates/github/bundle.rs", "(app.extension()? == \"app\").then(", "true.then("),

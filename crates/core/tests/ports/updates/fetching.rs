@@ -139,7 +139,11 @@ fn an_archive_that_is_here_is_not_fetched_again_and_is_looked_at_again() {
 
 #[test]
 fn stopping_leaves_what_is_here_for_another_time() {
-    let (bench, release) = ready();
+    let bench = Bench::new();
+    // Large enough to come in many pieces. A computer can have all of a small one at once.
+    let mut made = bench.made("0.3.0");
+    made.program += &format!("\n# {}", "x".repeat(300_000));
+    let release = bench.publish(made, "0.3.0");
     assert_eq!(bench.updates().fetch(&release, &|share| share < 30), Err(UpdateError::Stopped));
     assert_eq!(bench.here(), ["Kikimimi-0.3.0.zip.partial"]);
     assert_eq!(fetch(&bench, &release), Ok(()));

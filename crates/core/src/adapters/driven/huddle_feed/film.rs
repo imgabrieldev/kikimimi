@@ -752,10 +752,12 @@ mod tests {
 
     #[test]
     fn an_encoder_that_gives_nothing_makes_room_for_the_other_one() {
-        let mut b = Bench::new();
-        b.filming.way = 0;
+        let folder = tempfile::tempdir().unwrap();
+        // On a Mac it would work.
+        let mut b = Bench::with(folder.path(), r#"case "$*" in *h264_videotoolbox*) exit 1 ;; esac"#);
+        (b.waits, b.filming.way) = (true, 0);
         b.goes(1000, whole(7), Some(Glance::Moved), 60);
-        assert_eq!(b.filming.way, 1, "there is none of the Mac's here");
+        assert_eq!(b.filming.way, 1, "there is nothing from the Mac's");
         b.goes(2000, whole(7), Some(Glance::Moved), 60);
         let films = b.films();
         assert!(films.len() == 1 && films[0].1 - films[0].0 > 1800, "{films:?}");
