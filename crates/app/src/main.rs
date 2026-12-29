@@ -106,6 +106,13 @@ fn main() {
     let app = app.on_web_content_process_terminate(pages::lost);
     app.invoke_handler(tauri::generate_handler![inbox::feed_event, inbox::feed_piece, screens::ui])
         .setup(|app| start(app.handle()))
-        .run(tauri::generate_context!())
-        .expect("the app could not start");
+        .build(tauri::generate_context!())
+        .expect("the app could not start")
+        .run(|_app, _event| {
+            // A click on the app in the Dock, where it goes on without its window.
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Reopen { .. }) && !shell::is_in_sight(_app) {
+                shell::show(_app);
+            }
+        });
 }

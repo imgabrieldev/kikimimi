@@ -85,24 +85,38 @@ pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
 pub fn listen(app: &AppHandle) {
     app.on_menu_event(|app, event| {
         let (app, id) = (app.clone(), event.id().0.clone());
+        // The bar is there without the window too.
+        let go_to = |app: &AppHandle, tab: &str| {
+            shell::show(app);
+            shell::set_tab(app, tab, true);
+        };
         // Off the main thread, where the menu's event arrives.
         thread::spawn(move || match id.as_str() {
             "quit" => shell::quit(&app),
-            "record" => app.state::<Arc<Desk>>().record(true),
+            "record" => {
+                // That no call is open is said there.
+                shell::show(&app);
+                app.state::<Arc<Desk>>().record(true);
+            }
             "stop" => app.state::<Arc<Desk>>().record(false),
             // What the screens ask too.
             "new-call" | "meet-page" => {
                 let _ = app.state::<Arc<Desk>>().ask(&id, &Value::Null);
-                shell::set_tab(&app, "call", true);
+                go_to(&app, "call");
             }
-            "connect-account" | "read-accounts" => drop(app.state::<Arc<Desk>>().ask(&id, &Value::Null)),
+            "connect-account" => drop(app.state::<Arc<Desk>>().ask(&id, &Value::Null)),
+            "read-accounts" => {
+                // So are the meetings that it finds.
+                shell::show(&app);
+                let _ = app.state::<Arc<Desk>>().ask(&id, &Value::Null);
+            }
             "accounts" => {
-                shell::set_tab(&app, "settings", true);
+                go_to(&app, "settings");
                 shell::tell(&app, &json!({ "kind": "show_accounts" }));
             }
             other => {
                 if let Some(tab) = other.strip_prefix("tab-") {
-                    shell::set_tab(&app, tab, true);
+                    go_to(&app, tab);
                 }
             }
         });

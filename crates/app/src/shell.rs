@@ -1,4 +1,4 @@
-//! The window: where its web views go, which tab is in front, and how the app ends.
+//! The window: where its web views go, which tab is in front, and what is left when it is closed.
 //!
 //! In a wide window the call's page is beside the sidebar, in a narrow one under the bar of tabs, and the app's own screens
 //! have the rest. Every other page, and the call's own on another tab, is beside the window, where nobody sees it. It is
@@ -28,8 +28,10 @@ const WIDE: f64 = 960.0;
 const TITLE_BAR: f64 = 32.0;
 /// How far to the left of the window a page nobody should see begins: further than any window is wide.
 const OUT_OF_SIGHT: f64 = 10_000.0;
-/// How long the last pieces and the transcript may take when the app is closed in the middle of a call.
+/// How long the last pieces and the transcript may take when the window is closed in the middle of a call.
 const LAST_PIECES: Duration = Duration::from_secs(10);
+/// How long a Mac takes to bring a window out of full screen. One that is hidden meanwhile leaves a black screen there.
+const OUT_OF_FULL_SCREEN: Duration = Duration::from_millis(1500);
 
 /// What the last layout gave the screens. `seq` grows with every layout.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -79,6 +81,7 @@ pub struct Shell {
     shape: Mutex<Shape>,
     covered: Mutex<f64>,
     again: Sender<bool>,
+    closing: AtomicBool,
     ending: AtomicBool,
 }
 
@@ -205,6 +208,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         shape: Mutex::default(),
         covered: Mutex::new(0.0),
         again: again.clone(),
+        closing: AtomicBool::new(false),
         ending: AtomicBool::new(false),
     });
     let window = tauri::window::WindowBuilder::new(app, WINDOW)
@@ -243,11 +247,56 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            quit(&for_events);
+            close(&for_events);
         }
         _ => {}
     });
     Ok(())
+}
+
+/// What the window's own button does. The call ends with it: nobody is left in one that they do not see. The app goes on
+/// when it still has something to do.
+fn close(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let desk = app.state::<Arc<Desk>>();
+        if !desk.waits_for_huddles() {
+            return quit(&app);
+        }
+        // A second click would hide the window while it is still on its way out of full screen.
+        let shell = app.state::<Shell>();
+        if shell.closing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        desk.leave_call(LAST_PIECES);
+        hide(&app);
+        shell.closing.store(false, Ordering::SeqCst);
+    });
+}
+
+fn hide(app: &AppHandle) {
+    let Some(window) = app.get_window(WINDOW) else { return };
+    if window.is_fullscreen().unwrap_or(false) {
+        let _ = window.set_fullscreen(false);
+        thread::sleep(OUT_OF_FULL_SCREEN);
+    }
+    tell(app, &json!({ "kind": "hidden" }));
+    let _ = window.hide();
+}
+
+/// Whether the window is there to be seen. Bringing it back then would lay it over the one that somebody signs in with.
+#[cfg(target_os = "macos")]
+pub fn is_in_sight(app: &AppHandle) -> bool {
+    let of = |window: tauri::Window| Ok::<_, tauri::Error>(window.is_visible()? && !window.is_minimized()?);
+    app.get_window(WINDOW).is_some_and(|window| of(window).unwrap_or(false))
+}
+
+/// Brings the window back, wherever it is.
+pub fn show(app: &AppHandle) {
+    let Some(window) = app.get_window(WINDOW) else { return };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
 }
 
 /// Ends the app, after what is being recorded is whole on the disk.
