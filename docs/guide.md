@@ -49,8 +49,9 @@ A Meet call that you take inside the app is recorded with:
 - a transcript with everyone's name, read from Meet's captions
 - one `.mp4` with everybody in it, which the app makes after the call
 
-The app shows how far that video is. It stops making it during another call, and goes on after it. Where no camera is
-on, the picture has the day and the hour. "Download" puts a copy in Downloads.
+The app shows how far that video is. It stops making it during another call, and goes on after it. Whoever
+has no camera on is in it with their picture or their initials, and whoever speaks has a border. "Download" puts a copy
+in Downloads.
 
 **A recording is kept until you delete it.** The app never does that by itself. An hour of call takes up to about 560 MB
 for the video alone.

@@ -129,8 +129,13 @@ macOS has nothing ready that puts several cameras in one picture. Doing it with 
 Swift, which cannot be tried without a Mac. `ffmpeg` is the same on macOS and on Linux, where the tests run, and
 Homebrew has it. The app says when it is missing, and does everything else without it.
 
-Each stretch with the same people in sight is drawn by a process of its own, and the app itself puts the names on every
-picture and counts them. The count is what keeps the picture in step with the sound when cameras come and go.
+Each stretch with the same tiles in sight is drawn by a process of its own, and the app itself puts the faces and the
+names on every picture and counts them. The count is what keeps the picture in step with the sound when cameras come
+and go. A face is drawn once for its stretch, and only the border of whoever speaks is drawn on every picture, on a copy
+of it. So who speaks starts no process and costs no more than the copy.
+
+Each process takes a moment to start, and in a call of many somebody always comes or goes. So a face that comes or goes
+less than five seconds after another change waits for those five seconds. A camera never waits.
 
 **Rules out** a video without `ffmpeg`. A Mac without it records, plays and copies a call as before. A huddle's two
 sides are made one sound by it too, and wait until it is there: until then the huddle has no sound to play, no words
@@ -197,6 +202,11 @@ takes less.
 
 The tracks are the truth (D6): the player plays them, and a video that was thrown away is made again. That is why
 the copy in Drive does not have it.
+
+In a video everybody who is there has a tile, their camera or their face, sixteen at the most and six beside a shared
+screen. A tile keeps its place when its camera goes on or off, and the last one says how many more people there are. It
+shows somebody speaking only where the others heard them: in a huddle, what the user said while they were muted is in the
+transcript, and marks nobody in the video. The day stands in the picture only while nobody at all is known to be there.
 
 **Costs** up to 9.4 MB on the disk for each minute of a call.
 
@@ -414,6 +424,14 @@ The app is in daily use, on real calls. What was measured was measured in the si
       while they are on it, or speak.
 - [ ] The border begins one second before the caption, whatever the delay of that caption was. In a line with a long
       pause in it, it stays on through the pause.
+- [ ] Where a camera gave no pictures for ten seconds, the video that is sent has that person's face in its place, or
+      leaves them out where nobody knows whose camera it is. For less than that it shows their last picture, standing
+      still.
+- [ ] A name in a script that the video's typeface does not have, Japanese for one, is not in the video: that tile has a
+      head and shoulders in the person's colour, or their picture, and no name.
+- [ ] A face that comes or goes can be up to five seconds late in the video.
+- [ ] Whoever shares a screen under their own name, has no camera on and never speaks is not beside it in the video. What
+      Meet writes on a shared screen was not seen, and a face for that name would be one too many.
 - [ ] A camera's recorder that dies is replaced after about 14 s, and those seconds of that camera are lost.
 - [ ] The sound and the user's camera go on for the 20 s it takes to be sure the user left. The player stops where
       the call ended, and the files hold the rest.
