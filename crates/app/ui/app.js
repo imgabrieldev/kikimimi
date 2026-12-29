@@ -7,7 +7,7 @@ import { day, readDay } from './day.js';
 import { huddles, isHuddle, isOfHuddle, readHuddles, showHuddles, writing } from './huddles.js';
 import { many, speak, t } from './language.js';
 import { Mosaic } from './mosaic.js';
-import { inTurn, redraw, toSettings, write } from './parts.js';
+import { redraw, toSettings, write } from './parts.js';
 import { closePost, doingNow, hearPost, openPost, readSending } from './sending.js';
 import { drawFilm, fill, filming, hearVideo, paintTake, remember, take, tryAgain } from './video.js';
 import { $, av, avs, cap, clock, dayName, dayOf, el, hour, hue, ICON, inWords, isMe, listNames, longDay, low, ME, number, paintText, segs, span, weight } from './words.js';
@@ -135,10 +135,10 @@ function goesOn({ id, title, since }) {
 }
 function drawNow(now) { if (now?.kind === 'recording') goesOn(now); else setRec(now ? 'saving' : 'idle'); }
 /** Asks what is being recorded, and shows it unless something else was told meanwhile. */
-const readNow = inTurn(async () => {
+async function readNow() {
   const { changes } = state, { now } = await ask('state');
   if (state.changes === changes) drawNow(now);
-});
+}
 /** What was shown is over. The other one may still go on. */
 function isOver() { setRec('idle'); readNow(); }
 async function keep() {
@@ -192,16 +192,17 @@ const HEARD = {
   no_call: () => say(t('No call is open'), t('Join a call to record it.')),
   account_name: (e) => { if (state.settings) state.settings.own_name = e.name; if (state.tab === 'settings') drawSettings(); },
   completed: async ({ id, backup, why }) => {
-    if (backup === 'failed') say(t('The copy to Drive failed'), inWords({ said: why }));
+    if (backup === 'failed' && state.settings?.backup_folder) say(t('The copy to Drive failed'), inWords({ said: why }));
     heard.set(id, { ...heard.get(id), backup });
     Object.assign(itemOf(id) ?? {}, { backup });
     const item = state.current;
     if (item?.id !== id) return;
     drawBackup();
     // The sound of a huddle is put together after it ends, and there was nothing to play here until then.
-    if (state.opened?.files.length || !(await ask('recording', { id }).catch(() => null))?.files.length) return;
-    await refresh();
-    if (state.current === item) readRec(item);
+    if (state.opened?.files.length) return;
+    const holds = await ask('recording', { id }).catch(() => null);
+    if (state.current !== item) return;
+    if (holds?.files.length) readRec(item); else if (holds && state.opened) { state.opened.recording = holds.recording; drawNotes(); }
   },
   deliveries: (e) => { hearPost(e); followSending(e); },
   huddles: () => readHuddles(),
@@ -282,8 +283,9 @@ function row(item, short) {
   mid.append(l1, el('p'), el('span', 'strip'), bar);
   b.append(th, faces, mid, el('span', 'dur'));
   r.append(b, get);
-  r.dataset.when = item.title ? when : '';
-  b.addEventListener('click', () => { if (state.tab !== 'library') show('library'); openRec(item, state.hits?.get(item.id)); });
+  // What was looked for stands in the list of all of them only.
+  r.dataset.when = item.title ? when : ''; r.dataset.sought = short ? 'yes' : '';
+  b.addEventListener('click', () => { if (state.tab !== 'library') show('library'); openRec(item, short && state.hits?.get(item.id)); });
   get.addEventListener('click', () => take(item));
   if (!rows.has(item.id)) rows.set(item.id, []);
   rows.get(item.id).push(r);
@@ -291,7 +293,7 @@ function row(item, short) {
   return r;
 }
 function paintRow(item, r) {
-  const { people, seg } = talk(item), p = r.querySelector('p'), strip = r.querySelector('.strip'), hit = state.hits?.get(item.id), now = doing(item);
+  const { people, seg } = talk(item), p = r.querySelector('p'), strip = r.querySelector('.strip'), hit = r.dataset.sought && state.hits?.get(item.id), now = doing(item);
   const names = people.length ? people.map((x) => x.name) : item.people;
   r.querySelector('.tag').hidden = item.id !== state.fresh;
   write(r.querySelector('.l1 span'), [isHuddle(item) ? t('Slack huddle') : '', r.dataset.when, names.length ? listNames(names) : ''].filter(Boolean).join(' · '));
@@ -384,7 +386,7 @@ function drawToday() {
   if (dayOf(now) === drawnOn) return;
   drawnOn = dayOf(now);
   if (state.current && state.opened) drawRec();
-  refresh(); readDay();
+  refresh(); readDay(); readSending();
 }
 window.addEventListener('focus', drawToday);
 setInterval(drawToday, 30_000);
@@ -452,6 +454,8 @@ async function readRec(item) {
   // Whatever plays goes on.
   if (!state.opened?.files.length) player.open(opened.recording, opened.files.map(srcOf));
   state.opened = opened;
+  // The list may have it from before its two sides were one sound.
+  if (opened.files.length) item.bytes = opened.recording.tracks.reduce((all, { bytes }) => all + bytes, 0);
   readText(item.id);
   said.set(item.id, linesOf(opened.transcript));
   drawRec();
@@ -497,10 +501,13 @@ function drawRec() {
   }
   const step = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((x) => D / x <= 5) || 7200;
   for (let x = 0; x < D; x += step) { const sp = el('span', '', clock(x)); sp.style.left = (x / D * 100).toFixed(2) + '%'; rl.appendChild(sp); }
+  drawNotes();
+  drawLines(); setAt();
+}
+function drawNotes() {
   const { problems } = state.opened.recording;
   $('notes').hidden = problems.length === 0;
   $('notes-list').replaceChildren(...problems.map((what) => el('div', '', note(what))));
-  drawLines(); setAt();
 }
 /** What the recorder notes in a recording, in the words of whoever wrote it, and what that is to a user. */
 const NOTES = [
@@ -554,7 +561,7 @@ function drawNoLines() {
 $('write-down').addEventListener('click', () => {
   const item = state.current;
   // How it goes on is told by itself.
-  ask('write-down', { id: item.id }).catch((e) => hearWords(item, { is: 'failed', why: { said: e } }));
+  ask('write-down', { id: item.id }).then(() => { if (state.current === item) readRec(item); }, (e) => hearWords(item, { is: 'failed', why: { said: e } }));
 });
 $('find').addEventListener('input', drawLines);
 $('lines').addEventListener('click', (e) => {

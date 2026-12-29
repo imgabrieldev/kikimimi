@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
+import { JSDOM } from "jsdom";
 
 const css = readFileSync(new URL("../../crates/app/ui/style.css", import.meta.url), "utf8");
 const DARK = "@media (prefers-color-scheme:dark)";
@@ -48,3 +49,12 @@ for (const [look, set] of [["light", light], ["dark", dark]]) {
     assert.deepEqual(ground.map(Number), bytes(named("rail")));
   });
 }
+
+it("has whatever went wrong in the colour of that", () => {
+  const { window } = new JSDOM(readFileSync(new URL("../../crates/app/ui/index.html", import.meta.url), "utf8"));
+  window.document.head.append(Object.assign(window.document.createElement("style"), { textContent: css }));
+  const errors = [...window.document.querySelectorAll(".error")];
+  for (const error of errors) error.hidden = false;
+  assert.deepEqual(errors.filter((error) => window.getComputedStyle(error).color !== "var(--bad)").map(({ id }) => id), []);
+  assert.ok(errors.length > 0);
+});

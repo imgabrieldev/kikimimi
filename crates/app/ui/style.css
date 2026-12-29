@@ -278,7 +278,7 @@ html.nw .tr{padding:12px 6px 4px}
 .post .then{margin-top:16px;padding-top:16px;border-top:1px solid var(--line);color:var(--tx2);font-size:13.5px}.then>span{flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
 .post .error{margin:12px 0 0}
 code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tx);background:var(--raise);padding:2px 6px;border-radius:5px;-webkit-user-select:text;user-select:text}
-.set #no-tool{color:var(--bad);margin:14px 0 0}
+.set .error{color:var(--bad)}.set #no-tool{margin:14px 0 0}
 html.nw .sr{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}html.nw .sr>div{grid-column:1/-1}
 .sr small .lk{font-size:13px;white-space:nowrap}
 html.nw .lamp.on .lk:not(.keep){display:none}

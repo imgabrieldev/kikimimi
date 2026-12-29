@@ -95,13 +95,14 @@ async function check(recordings, file, log, apart) {
   // `<when> <who> begins` and `<when> <who> ends`, in turn.
   const moments = [...(await readFile(log, "utf8")).matchAll(/^(\d{13}) .+ (?:begins|ends)$/gm)].map(([, when]) => when - recording.started_at);
   expect(moments.length === 2 * says.length, `Slack told ${moments.length} moments`);
-  const sides = await loudness(join(folder, "sound.mp4"));
+  const sides = await loudness(join(folder, "sound.mp4")), [voice] = await loudness(join(folder, "video.mp4")).catch(() => [[]]);
   for (const [i, { who, sound }] of says.entries()) {
     const [from, to] = moments.slice(2 * i, 2 * i + 2), [its, across] = who === USER ? [1, 0] : [0, 1], [played] = await loudness(sound);
     const late = Math.min(...lines.filter((line) => line.speaker === who).map((line) => Math.abs(line.start - from)));
-    const heard = (ms) => sides[its].slice(Math.max(0, Math.round((from + ms) / STEP_MS))).slice(0, played.length);
-    const places = Array.from({ length: 151 }, (_, step) => (step - 75) * STEP_MS).map((ms) => ({ ms, like: alike(played, heard(ms)) }));
+    const heard = (all, ms) => all.slice(Math.max(0, Math.round((from + ms) / STEP_MS))).slice(0, played.length);
+    const places = Array.from({ length: 151 }, (_, step) => (step - 75) * STEP_MS).map((ms) => ({ ms, like: alike(played, heard(sides[its], ms)) }));
     const { ms, like } = places.reduce((best, one) => (one.like > best.like ? one : best));
+    expect(alike(played, heard(voice, ms)) >= LIKE, `the sound of ${who} at ${from} ms in the video`);
     const loud = (side) => Math.sqrt(mean(sides[side].slice((from + 500) / STEP_MS, (to - 500) / STEP_MS).map((x) => x * x)));
     console.log(`${who} at ${from} ms: a line ${late} ms from there, the sound ${ms} ms from there and ${like.toFixed(2)} like what was played, ${loud(its).toFixed(4)} loud, and the other side ${loud(across).toFixed(4)}`);
     expect(late <= IN_STEP_MS, `${who} is ${late} ms out of step`);

@@ -319,6 +319,18 @@ it("shows the call while a huddle goes on beside it, and whichever is left after
   assert.equal((await says(null, { kind: "saved", id: HUDDLE.id }))[0], none);
 });
 
+it("says nothing beside the button of a huddle that ends behind a call, where it would be taken for the call", async () => {
+  answers.state = { ...first.state, now: on(CALL) };
+  await tell(on(CALL));
+  await tell(on(HUDDLE));
+  await tell({ kind: "saved", id: HUDDLE.id });
+  const said = [...lamp(), $("#lamp-k").hidden];
+  answers.state = first.state;
+  await tell({ kind: "saved", id: CALL.id });
+  $("#lamp-k").click();
+  assert.deepEqual(said, ["Gravando", "Continua gravando nas outras abas.", "Parar", true]);
+});
+
 it("says which of the two stopped by itself, and goes on showing the other one", async () => {
   const why = "O disco está cheio. O que já foi gravado está salvo.";
   const [ofHuddle, ofCall] = [["A gravação do huddle parou", why], ["A gravação parou", why]];
@@ -430,6 +442,22 @@ it("has another day when the window comes back in the morning, or when it stayed
   mock.timers.setTime(now);
 });
 
+it("has another day in when it was sent, and in when a meeting was last held", async () => {
+  const sent = { channel: DAILY.id, name: "daily", transcript: false, asked_at: now, state: { is: "sent", at: now - 5 * MINUTE }, progress: { limit: 0, parts: 0, posted: 0, until: 0 }, tries: 0, doing: null };
+  const weekly = { code: "abc-defg-hij", title: "Weekly", rhythm: { every: "day", days: [] }, minute: 570, days: 3, last: now - 90 * MINUTE, channel: null, transcript: false, last_sent: null };
+  answers.sending = { can_make: true, channels: [DAILY], meetings: [weekly] };
+  await tab("agenda");
+  await open(HUDDLE, { deliveries: [sent] });
+  const says = () => [text("#post-list small"), text("#series .sr small")], today = says();
+  await tell({ kind: "hidden" });
+  mock.timers.setTime(now + 20 * 60 * MINUTE);
+  window.dispatchEvent(new window.Event("focus"));
+  await settled();
+  const later = says();
+  mock.timers.setTime(now);
+  assert.deepEqual([today, later].map((all) => all.map((one) => /hoje|ontem/.exec(one)?.[0])), [["hoje", "hoje"], ["ontem", "ontem"]]);
+});
+
 // ---- its words, after it
 /** One that is not written down yet. Its words are none of what the lists have read already. */
 const NEW = item("20261223T160000Z-slack-huddle", { first_words: "" });
@@ -503,6 +531,18 @@ it("writes a huddle down when it is asked again, and says when it cannot", async
   assert.deepEqual([text("#no-lines-t"), isInSight($("#write-down"))], ["Não foi possível escrever o que foi dito. Não está mais na pasta do app.", true]);
 });
 
+it("does not say that it could not be written down while it is being written down", async () => {
+  const failed = { ...opened, recording: { ...opened.recording, problems: ["What was said could not be written down."] }, transcript: { lines: [] } };
+  await open(NEW, failed);
+  assert.equal(isInSight($("#notes")), true);
+  // The app takes the note out as soon as it is asked again (write_down::order).
+  answers["write-down"] = () => { answers.recording = { ...failed, recording: opened.recording }; };
+  $("#write-down").click();
+  await settled();
+  await tell({ kind: "words", id: NEW.id, words: writes(42) });
+  assert.deepEqual([text("#no-lines-t"), isInSight($("#notes"))], ["Escrevendo o que foi dito, 42%", false]);
+});
+
 it("puts the transcript in the page that is open as soon as it is there, and takes nothing out of the user's hands", async () => {
   const empty = { ...NEW, words: writes(98) };
   const sound = { recording: { ...opened.recording, tracks: [track("sound", "sound")] }, files: ["a"] };
@@ -557,6 +597,25 @@ it("has who spoke in the lists as soon as a huddle is written down", async () =>
   Object.assign(answers, { recordings: [{ ...ended, first_words: "Oi." }], recording: opened });
   await tell({ kind: "words", id: ended.id, words: { is: "none" } });
   assert.deepEqual(says(), ["Huddle do Slack · Ana, você e Outros", 3]);
+});
+
+it("says on Home what a recording is while something is looked for in Recordings, and opens it at its beginning", async () => {
+  Object.assign(answers, { recordings: [{ ...HUDDLE, first_words: "Primeira linha." }], recording: WITH_SOUND, search: [{ id: HUDDLE.id, line: { ...LINES[1], start: 9000, text: "o painel novo" } }] });
+  await tab("library");
+  $("#q-list").value = "painel";
+  $("#q-list").dispatchEvent(new window.Event("input"));
+  await settled();
+  const found = text("#days .ri p");
+  await tab("home");
+  const says = text("#recent .ri p");
+  $("#recent .rc").click();
+  await settled();
+  const at = player.currentTime;
+  $("#back").click();
+  $("#q-list").value = "";
+  $("#q-list").dispatchEvent(new window.Event("input"));
+  await settled();
+  assert.deepEqual([found, says, at < 1], ["o painel novo", "Primeira linha.", true]);
 });
 
 it("does not take what a huddle held before its words came for all of it", async () => {
@@ -646,11 +705,53 @@ it("plays a huddle whose sound came while its page was being opened, and says ho
   const answer = leaveOpen("recording");
   $("#days .rc").click();
   await settled();
-  Object.assign(answers, { recording: WITH_SOUND, recordings: [{ ...NEW, bytes: 9e6 }] });
+  const tracks = [{ ...track("sound", "sound"), bytes: 9e6 }];
+  Object.assign(answers, { recording: { ...WITH_SOUND, recording: { ...opened.recording, tracks } }, recordings: [{ ...NEW, bytes: 9e6 }] });
   await tell({ kind: "completed", id: NEW.id, backup: "off", why: "" });
   assert.deepEqual([plays(), text("#rec-size")], [true, "Neste computador, 9 MB"]);
   await answer(opened);
   assert.equal(plays(), true, "that was read before there was any");
+});
+
+it("says on the page that is open why a huddle has no sound yet, when that is known", async () => {
+  await open(NEW, {});
+  assert.equal(isInSight($("#notes")), false);
+  answers.recording = { ...opened, recording: { ...opened.recording, problems: ["The two sides are not one sound yet: the disk is full."] } };
+  await tell({ kind: "completed", id: NEW.id, backup: "later", why: "" });
+  const notes = () => [isInSight($("#notes")), text("#notes-list")], live = notes();
+  $("#back").click();
+  $("#days .rc").click();
+  await settled();
+  assert.deepEqual(live, notes(), "as somebody finds it who opens it now");
+});
+
+it("says how big a huddle is whose sound came while its page was not in sight", async () => {
+  const joined = { ...WITH_SOUND, recording: { ...opened.recording, tracks: [{ ...track("sound", "sound"), bytes: 23e6 }] } };
+  answers.recordings = [{ ...NEW, bytes: 350e6 }];
+  await tab("library");
+  Object.assign(answers, { recordings: [{ ...NEW, bytes: 23e6 }], recording: joined });
+  await tell({ kind: "completed", id: NEW.id, backup: "off", why: "" });
+  $("#days .rc").click();
+  await settled();
+  assert.equal(text("#rec-size"), "Neste computador, 23 MB");
+});
+
+it("says how big it is also when the list comes after its page", async () => {
+  const joined = { ...WITH_SOUND, recording: { ...opened.recording, tracks: [{ ...track("sound", "sound"), bytes: 23e6 }] } };
+  answers.recordings = [{ ...NEW, bytes: 350e6 }];
+  await tab("home");
+  answers.recording = joined;
+  await tell({ kind: "completed", id: NEW.id, backup: "off", why: "" });
+  const late = leaveOpen("recordings");
+  $("#recent .rc").click();
+  await settled();
+  await late([{ ...NEW, bytes: 23e6 }]);
+  assert.equal(text("#rec-size"), "Neste computador, 23 MB");
+});
+
+it("says how big its two sides are until they are one sound", async () => {
+  await open({ ...NEW, bytes: 350e6 }, {});
+  assert.equal(text("#rec-size"), "Neste computador, 350 MB");
 });
 
 it("leaves the page as the user has it when a recording has nothing to play, and is told of again", async () => {
@@ -667,21 +768,38 @@ it("leaves the page as the user has it when a recording has nothing to play, and
   assert.equal(all("#lines .ln").length, before.length - 1, "nor does it matter that it was deleted meanwhile");
 });
 
-it("opens the page the user went to, whatever comes of the one before", async () => {
-  Object.assign(answers, { recordings: [NEW, CALL], recording: opened });
-  await tab("library");
-  all("#days .rc")[0].click();
-  await settled();
+it("leaves the page as the user has it when the sound of a huddle comes", async () => {
+  await open(NEW, {});
+  $("#find").value = "ana";
+  $("#find").dispatchEvent(new window.Event("input"));
+  $("#main").scrollTop = 321;
   answers.recording = WITH_SOUND;
-  const answer = leaveOpen("recordings");
   await tell({ kind: "completed", id: NEW.id, backup: "off", why: "" });
-  $("#back").click();
-  const late = leaveOpen("recording");
-  all("#days .rc")[1].click();
-  await settled();
-  await answer([NEW, CALL]);
-  await late(opened);
-  assert.deepEqual([text("#rec-title"), all("#lines .ln").length], ["Weekly", 3]);
+  assert.deepEqual([plays(), $("#find").value, $("#main").scrollTop], [true, "ana", 321]);
+});
+
+it("opens the page the user went to, whatever comes of the one before", async () => {
+  // Each of them asks something for the first page, and is answered when the user is on the second.
+  const waits = {
+    recording: () => tell({ kind: "completed", id: NEW.id, backup: "off", why: "" }),
+    "write-down": () => $("#write-down").click(),
+  };
+  for (const [question, ask] of Object.entries(waits)) {
+    Object.assign(answers, { recordings: [NEW, CALL], recording: opened });
+    await tab("library");
+    all("#days .rc")[0].click();
+    await settled();
+    const answer = leaveOpen(question);
+    await ask();
+    $("#back").click();
+    const late = leaveOpen("recording");
+    all("#days .rc")[1].click();
+    await settled();
+    await answer(WITH_SOUND);
+    await late(opened);
+    assert.deepEqual([text("#rec-title"), all("#lines .ln").length], ["Weekly", 3], question);
+    $("#back").click();
+  }
 });
 
 it("stays in the list when the user goes back before a page is there", async () => {
@@ -733,9 +851,15 @@ it("says where a huddle is while its copy waits for the sound", async () => {
   assert.equal(text("#rec-size"), waits);
 });
 
-it("says that the copy to Drive failed, and why", async () => {
-  await tell({ kind: "completed", id: HUDDLE.id, backup: "failed", why: "the disk is full" });
-  assert.deepEqual(lamp().slice(0, 2), ["A cópia no Drive falhou", "O disco está cheio."]);
+it("says that the copy to Drive failed, and why, and nothing of Drive to who has no folder there", async () => {
+  const fails = async (backup_folder) => {
+    answers.settings = { ...settings, backup_folder };
+    await tab("settings");
+    await tell({ kind: "saved", id: HUDDLE.id });
+    await tell({ kind: "completed", id: HUDDLE.id, backup: "failed", why: "the disk is full" });
+    return lamp().slice(0, 2);
+  };
+  assert.deepEqual([await fails("/drive"), await fails("")], [["A cópia no Drive falhou", "O disco está cheio."], ["Gravação salva", ""]]);
 });
 
 it("says that nothing is recorded when the disk was full before it began", async () => {
@@ -903,6 +1027,14 @@ it("offers to send a huddle, and not the next one by itself", async () => {
   await open(CALL, {});
   $("#send").click();
   assert.deepEqual([isInSight($("#post-now")), isInSight($("#post-then"))], [true, true]);
+});
+
+it("shows how a recording was sent as soon as its page is opened, and nothing of that on the next page", async () => {
+  const sent = { channel: DAILY.id, name: "daily", transcript: false, asked_at: now, state: { is: "sent", at: now - 5 * MINUTE }, progress: { limit: 0, parts: 0, posted: 0, until: 0 }, tries: 0, doing: null };
+  await open(HUDDLE, { deliveries: [sent] });
+  assert.equal(isInSight($("#post")), true);
+  await open(CALL, {});
+  assert.equal(isInSight($("#post")), false);
 });
 
 it("does not take a huddle without a name for a meeting without one", async () => {

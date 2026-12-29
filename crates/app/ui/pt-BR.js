@@ -110,7 +110,7 @@ export const PORTUGUESE = {
   'The speech model could not be fetched. {why} The app tries again by itself.': 'Não foi possível baixar o modelo de fala. {why} O app tenta de novo sozinho.',
   'Record huddles': 'Gravar huddles',
   'Leave the huddle’s window open and use headphones, so that it is clear who is speaking. A huddle has no pictures here. Kikimimi tells nobody in it: telling the other people is up to you.': 'Deixe a janela do huddle aberta e use fones, para ficar claro quem está falando. Aqui um huddle não tem imagem. O Kikimimi não avisa ninguém nele: avisar as outras pessoas é com você.',
-  'A huddle has no sound and no words without ffmpeg, which is missing here. Open Terminal and run:': 'Sem o ffmpeg, que falta aqui, um huddle fica sem som e sem transcrição. Abra o Terminal e rode:',
+  'A huddle has no sound and no transcript without ffmpeg, which is missing here. Open Terminal and run:': 'Sem o ffmpeg, que falta aqui, um huddle fica sem som e sem transcrição. Abra o Terminal e rode:',
 
   // ---- the words of a huddle, after it ends
   'Writing down what was said, {n}%': 'Escrevendo o que foi dito, {n}%',
