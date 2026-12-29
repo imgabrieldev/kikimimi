@@ -47,11 +47,15 @@ for (const what of ["open", "join", "new-call", "meet-page"])
     void page.evaluate(() => window.__shell.on({ kind: "tab", tab: "call" }));
     return null;
   };
+/** Somewhere it is midday. The screens show one day, and the walk has meetings from two hours ago to an hour from now. */
+const hour = new Date().getUTCHours();
+// These names have the sign the other way round.
+const midday = `Etc/GMT${hour > 12 ? "+" : "-"}${Math.abs(12 - hour)}`;
 const service = await channels({ pause: 1500 });
 const { page, origin, asked, tell, desk, wouldEnd, close } = await openApp(folder, {
   answers: windowAnswers,
   env: { ...service.env, LANG: "pt_BR.UTF-8" },
-  look: { viewport: { width: 1360, height: 860 }, locale: "pt-BR", colorScheme: "light", permissions: ["clipboard-read", "clipboard-write"] },
+  look: { viewport: { width: 1360, height: 860 }, locale: "pt-BR", timezoneId: midday, colorScheme: "light", permissions: ["clipboard-read", "clipboard-write"] },
 });
 const failures = [];
 const expect = (ok, what) => ok || (failures.push(what), console.log("WRONG", what));
