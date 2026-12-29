@@ -852,6 +852,20 @@ mod tests {
     }
 
     #[test]
+    fn what_is_drawn_in_the_dock_is_taken_out_of_the_camera_while_the_encoder_is_behind_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let begins = folder.path().join("begins");
+        let mut b = Bench::with(folder.path(), &until(&begins));
+        b.goes(3000, whole(7), Some(Glance::Moved), 60);
+        b.goes(500, docked(7), Some(Glance::Moved), 180);
+        desk(|desk| desk.asked = 0);
+        b.goes(2000, docked(7), Some(Glance::Moved), 180);
+        let asked = desk(|desk| desk.asked);
+        assert!(asked > 20, "it was asked {asked} times in two seconds, and what is left in it comes later");
+        fs::write(begins, "").unwrap();
+    }
+
+    #[test]
     fn one_that_does_not_begin_has_room_for_so_many_and_makes_way_for_another() {
         let folder = tempfile::tempdir().unwrap();
         let [was, begins] = ["was", "begins"].map(|name| folder.path().join(name));
