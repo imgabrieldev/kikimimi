@@ -518,7 +518,8 @@ is over, as a huddle is, and on this computer alone. Settings have one choice fo
 **Apple's needs macOS 26 and, by all that is known, an Apple chip.** That is not enough to go by: two Macs with macOS
 26.7.3 that GitHub lends say that it is not available, and one of them has an Apple chip. Both are virtual, and others
 use it on real ones. So the app asks the system itself. macOS's recogniser for dictation, `DictationTranscriber`, does
-not take its place: the one with an Intel chip lists Portuguese for it, and could not fetch that.
+not take its place. The one with an Intel chip could not fetch Portuguese for it. On the one with an Apple chip it has
+9.9 in 100 words wrong in the recordings where Parakeet has 4.8, and it leaves words out after a pause.
 
 **Where Apple's cannot listen, it is as if the captions had been chosen:** nobody gets Parakeet's 670 MB for their calls
 without asking for them. The same holds while macOS does not get the language. Only a missing network and a full disk
