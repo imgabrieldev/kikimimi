@@ -7,8 +7,8 @@ import { inTurn, write } from './parts.js';
 import { fill } from './video.js';
 import { $, inWords, weight } from './words.js';
 
-/** What the app last said of it: how each of the two is that can listen to a recording, and which of them listens to calls
- *  and to huddles. A call that none listens to has what Meet wrote. What the user chose is asked of the settings. */
+/** What the app last said of it: how each of the two is that can listen to a recording, and which of them listens to
+ *  calls and to huddles. A call that none listens to has what Meet wrote. The settings have what the user chose. */
 export const transcription = { calls: null, huddles: null, apple: null, parakeet: null, chosen: () => 'apple' };
 
 /** Reads it again, draws it, and lets the other screens know. */
@@ -32,7 +32,7 @@ const OBSTACLE = {
   computer: t('This Mac does not have it. It comes with macOS 26 on a Mac with an Apple chip.'),
   language: t('It does not know the language chosen below.'),
 };
-/** What is said until what one of them needs is here. It is fetched once, and macOS does not say how much its own is. */
+/** What is said until what one of them needs is here. It is fetched once. macOS does not say how much its own is. */
 const ON_ITS_WAY = {
   apple: {
     missing: () => t('macOS fetches the language once, by itself.'),

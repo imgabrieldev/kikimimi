@@ -1,5 +1,5 @@
-// Who writes down what was said: what the settings say of each choice, and what the lists and the page of a recording say
-// while that goes on, in jsdom. The writing itself is the core's: tests/words.rs.
+// Who writes down what was said: what the settings say of each choice, and what the lists and the page of a recording
+// say while that goes on, in jsdom. The writing itself is the core's: tests/words.rs.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it, mock } from "node:test";
 import { openScreens, UI } from "./ui.mjs";
@@ -94,7 +94,7 @@ const open = async (one, opened) => {
 };
 await settled();
 const isUnsaid = $("#scribe-t").hidden && $("#model").hidden;
-// The app may go on fetching while the screens open, and says so before they know anything. The huddles are known first.
+// The app may go on fetching while the screens open, and says so before they know anything. Huddles are known first.
 const answer = leaveOpen("transcription");
 await tell({ kind: "transcription" });
 await answer(BOTH);
@@ -119,8 +119,8 @@ const GO_ON = "Nas chamadas, as legendas do Meet continuam ligadas, para saber q
 const INSTEAD = "No lugar dela, o Kikimimi transcreve os huddles, e as chamadas ficam com as legendas do Meet.";
 const FEW = "O Meet escreve as legendas durante a chamada. Huddle não tem legenda: quem transcreve é o Kikimimi.";
 const COMING = { is: "coming", share: 42, megabytes: 390 }, FETCHING = ["Baixando o modelo de fala, 42%. Ainda falta: 390 MB.", "42", false, false];
-/** The line under the choice, and then what is being fetched for it: its text, its bar, whether it is red, and whether the
- *  user can try again. */
+/** The line under the choice, and then what is being fetched for it: its text, its bar, whether it is red, and whether
+ *  the user can try again. */
 const card = async (chosen, now, slack = HUDDLES) => {
   Object.assign(answers, { settings: { ...settings, transcription: chosen }, transcription: now, huddles: slack });
   await tab("home");
@@ -477,7 +477,7 @@ for (const [wide, selector, id] of [[true, "#lines", "20261214T103000Z-abc-defg-
     await open(call, holds("captions", lines(2000)));
     // What is being said is far from what is read.
     player.currentTime = 19;
-    /** When what stands at the top was said, and how much of it is above the edge, after lines that far apart have come. */
+    /** When what stands at the top was said, and how much of it is above the edge, with new lines that far apart. */
     const after = async (scrolled, step) => {
       box.scrollTop = scrolled;
       Object.assign(answers, { recordings: [{ ...call, words: { is: "none" } }], recording: holds("apple", lines(step)) });

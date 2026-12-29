@@ -225,7 +225,7 @@ const HEARD = {
 };
 /** Who writes down what was said, and how that is for the huddles. */
 const readScribes = () => { readTranscription(); readHuddles(); };
-/** The app says how it is with the words of a recording. When they are there they are read, and whatever plays goes on. */
+/** The app says how it is with the words of a recording. They are read when they are there, and what plays goes on. */
 async function hearWords(item, words) {
   const { is } = item.words;
   item.words = words;
@@ -630,8 +630,8 @@ function bring(box, line) {
   const { top, bottom } = line.getBoundingClientRect(), sight = box.getBoundingClientRect();
   if (top < sight.top || bottom > sight.bottom - FADED) box.scrollTop += top - sight.top - sight.height / 3;
 }
-/** Goes back to where somebody was in the transcript once its lines are others: what was said at that moment stands where
- *  it stood. In a narrow window it is the screen that scrolls. */
+/** Goes back to where somebody was in the transcript once its lines are others: what was said at that moment stands
+ *  where it stood. In a narrow window it is the screen that scrolls. */
 function keepPlace() {
   const box = state.wide ? $('lines') : $('main'), { scrollTop } = box, edge = box.getBoundingClientRect().top;
   const lines = () => [...$('lines').children], topOf = (line) => line.getBoundingClientRect().top, saidAt = (line) => state.lines[line.dataset.i].t;

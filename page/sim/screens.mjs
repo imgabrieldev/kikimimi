@@ -484,7 +484,7 @@ for (const [choice, start] of [["captions", "O Meet escreve as legendas durante 
   await page.selectOption("#scribe", choice);
   await until(`somebody else can be chosen (${choice})`, async () => (await desk("settings")).transcription === choice && (await means(choice, start)));
 }
-// A call has what Meet wrote during it, and is written down by whoever listens to it. What is heard in it here is the same.
+// A call has what Meet wrote during it, and is written down by whoever listens to it. Here that hears the same.
 const [{ id: ofCall }] = await desk("recordings"), { transcript: captions } = await desk("recording", { id: ofCall });
 const heardOf = (isUser) => captions.lines.filter((line) => line.is_self === isUser).flatMap(({ text, start, end }) => {
   const said = text.split(" "), lasts = (end - start) / said.length;
@@ -504,6 +504,20 @@ await page.click("#write-down");
 await until("and somebody else can", async () => (await text("#words-t")) === "Transcrição da Apple" && (await text("#lamp-b")) === "A transcrição está pronta" && (await desk("recordings"))[0].words.is === "none");
 expect((await page.locator("#lines .ln").count()) > 0 && Math.abs((await at()) - 10) < 0.5, "with the lines in their place, and the recording where it was");
 await shot("recording-written");
+// A core that says who wrote it can also give back what Meet did, for whoever chooses that.
+if ((await desk("recording", { id: ofCall })).by) {
+  await tab("settings");
+  await page.selectOption("#scribe", "captions");
+  await until("whoever has Meet's captions chosen", () => means("captions", "O Meet escreve"));
+  await tab("library");
+  await page.click("#write-down");
+  await until("has them back in a call", async () => (await text("#words-t")) === "Legendas do Meet" && !(await page.isVisible("#write-down")));
+  expect((await page.locator("#lines .ln p").allInnerTexts()).join() === captions.lines.map((line) => line.text).join(), "as Meet wrote them");
+  await shot("recording-back");
+  await tab("settings");
+  await page.selectOption("#scribe", "apple");
+  await until("and can choose otherwise", () => means("apple", "Pronta."));
+}
 await tab("settings");
 await page.click("#drives button");
 await until("the folder found is chosen by a click", async () => (await desk("settings")).backup_folder.includes("GoogleDrive"));
@@ -725,8 +739,8 @@ const choicesEverywhere = async () => {
   }
   for (const what of ["settings", "transcription", "huddles"]) delete windowAnswers[what];
 };
-/** A call that has its captions, while it is written down and when that goes wrong: in the list, and under its transcript.
- *  Before that, one that has none. */
+/** A call that has its captions, while it is written down and when that goes wrong: in the list, and under its
+ *  transcript. Before that, one that has none. */
 const writingEverywhere = async () => {
   const [{ id }] = await desk("recordings"), tellWords = (words) => page.evaluate((e) => window.__shell.on(e), { kind: "words", id, words });
   const heightOf = async (what) => Math.round((await page.locator(what).first().boundingBox()).height);
