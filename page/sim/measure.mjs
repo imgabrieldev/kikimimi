@@ -92,7 +92,9 @@ export async function measure(folder, joinedAt, hadDeadRecorder) {
   const flashes = Math.floor(leaveAt / FLASH_EVERY_MS) - 1;
   for (const [who, times] of [["Ana", beeps.left[ANA.id]], ["Bia", beeps.left[BIA.id]], ["me", beeps.right]])
     expect(times.length >= flashes, `${times.length} beeps of ${who}, and at least ${flashes} were played`);
-  expect(heard(0, ME).length === 0, "my own voice is on the others' side");
+  // What encodes the sound writes the two sides together, and leaves about a tenth of one in the other.
+  const [leak, voice] = [0, 1].map((side) => Math.max(...loudness(samples, side, LOOKS[ME].tone)));
+  expect(leak < voice / 4, `my own voice is on the others' side, ${leak.toFixed(3)} loud, and ${voice.toFixed(3)} on mine`);
   expect(heard(1, ANA.id).length + heard(1, BIA.id).length === 0, "the others are on my side");
 
   const cameras = recording.tracks.filter((t) => t.media !== "sound");

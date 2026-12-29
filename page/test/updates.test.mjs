@@ -123,6 +123,12 @@ it("asks when the app may not do it by itself, and is told no", async () => {
   assert.equal(text("#news"), "O Kikimimi 0.3.0 chegouAtualizar", "a line stays beside the screens");
   await shown({ ...NEWER, window: true });
   assert.ok(isOpen(), "and when the app is opened once more, it asks once more");
+  const waiting = { ...NEWER, window: true, asked: true, how: { is: "waiting", for: "call" } };
+  answers.updates = { ...NONE, ...waiting };
+  await click("#update-do");
+  await click("#update-ok");
+  await shown(waiting);
+  assert.ok(!isOpen(), "whoever said yes has read it, and the app only waits for its moment");
   await shown({});
 });
 
@@ -183,19 +189,18 @@ it("tells the app of a text that is not saved", async () => {
   write("#webhook", "");
   assert.deepEqual(told(), [true, false]);
   write("#own-name", "Bia Souza");
+  answers.settings = { ...settings, own_name: "Ana Lima" };
   await tab("home");
   await tab("settings");
   assert.deepEqual(told(), [true, false, true, false], "the app wrote its own over it");
   asked.length = 0;
   $("#own-name").blur();
-  const name = $("#own-name").value;
-  assert.ok(name !== "");
-  write("#own-name", "Bia So");
+  write("#own-name", "Bia S");
+  assert.deepEqual(told(), [true], "what was there before the app wrote over it is not saved any more");
   $("#own-name").blur();
-  write("#own-name", name);
+  write("#own-name", "Ana Lima");
   assert.deepEqual(told(), [true, false], "it is again as it was");
   write("#own-name", "Bia S");
-  assert.deepEqual(told(), [true, false, true], "what it had before the app wrote over it is not saved");
   write("#own-name", "");
   assert.deepEqual(told(), [true, false, true, false], "what is empty has nothing to lose");
   asked.length = 0;

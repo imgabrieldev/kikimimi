@@ -534,8 +534,8 @@ The app is in daily use, on real calls. What was measured was measured in the si
       own. While that window is minimized, hidden or on another desktop, macOS gives no pictures of it, and nothing says
       who speaks.
 - [ ] Real huddles were recorded with one other person, and not yet with more. At every push the app records one of
-  three on a Mac that GitHub lends, in a stand-in for Slack where a computer's voice reads what each one says
-  (`scripts/mac-huddle.sh`).
+      three on a Mac that GitHub lends, in a stand-in for Slack where a computer's voice reads what each one says
+      (`scripts/mac-huddle.sh`).
 - [ ] **On macOS 26 a second or two of the others can be missing**, each time that the sound system stumbles and the tap
       falls silent. Without headphones the microphone hears those words, and then they stand under the user's name. On
       borrowed Macs, which are virtual, it happens about once a minute. How often it does on a real one is not known.
@@ -551,10 +551,10 @@ The app is in daily use, on real calls. What was measured was measured in the si
       was tried on six sentences, which a program mixed into the microphone as loud as they were, at a third and at a
       tenth of that. A real room was not tried. Where the others say no more than a word now and then while the user
       speaks, a third of those words stands as the user's.
-- [ ] **No update was seen on a real Mac.** The renames, the script and the way back run in the tests on Linux, with
-      stand-ins for `ditto`, `codesign` and `open`. What was only read in the sources of Tauri and tao is whether an app
-      that opens behind another or out of sight leaves the keyboard to the one in front. `scripts/mac-update.sh` looks
-      at all of it on a Mac that GitHub lends.
+- [ ] **No update was seen on a Mac that somebody uses.** On two that GitHub lends, with macOS 15 and 26, the new app
+      took the place of the old one, the old one came back when the new one did not start, and an app that was in front
+      kept the keyboard (`scripts/mac-update.sh`). Those Macs are virtual, and macOS's protection of its own system is
+      switched off there.
 - [ ] macOS may not let the app change what is in Applications ("App Management"). The app then says so and has a button
       for the right place in System Settings. What macOS itself shows at that moment was not seen.
 - [ ] The way back depends on the script. When it is ended in the minute that it waits, as by a restart of the Mac, a
@@ -565,9 +565,9 @@ The app is in daily use, on real calls. What was measured was measured in the si
 - [ ] What the user plays in Slack during a huddle, a voice message or a clip, is on the others' side of the sound. Its
       words stand as said by them, and leave with what is sent.
 - [ ] Two huddles with less than five seconds between them are one recording, and with less than 15 where nobody was
-  in sight before. So are two with less than a minute, when Slack keeps the microphone meanwhile and its window cannot
-  be read or has the user alone in it. One whose window was closed for some time before the user left it goes on until
-  Slack plays nothing any more, and a video that Slack plays right after it is part of it.
+      in sight before. So are two with less than a minute, when Slack keeps the microphone meanwhile and its window
+      cannot be read or has the user alone in it. One whose window was closed for some time before the user left it goes
+      on until Slack plays nothing any more, and a video that Slack plays right after it is part of it.
 - [ ] The two looks and the two languages are tested in Chromium. On a Mac, where the window has to pass the choice on
       to its pages, both looks were seen, and only in English.
 - [ ] Whether macOS asks before the app writes in Downloads was not seen. The app has the words for the question, and

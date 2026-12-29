@@ -1811,6 +1811,8 @@ SCREENS_MUTANTS = [
     ("unsaved.js", " && made !== was", ""),
     ("unsaved.js", " && inIt(field) === made", ""),
     ("unsaved.js", "made !== '' && ", ""),
+    ("unsaved.js", " && !isKept(target)", ""),
+    ("unsaved.js", "typed.get(field)?.made === inIt(field)", "typed.has(field)"),
     ("unsaved.js", "  if (on === told) return;\n", ""),
     ("unsaved.js", " && !target.closest('form')) { isSaved(target); tellUnsaved(); }", ") { isSaved(target); tellUnsaved(); }"),
     ("unsaved.js", ".forEach(isSaved); tellUnsaved(); }, true);", "; }, true);"),

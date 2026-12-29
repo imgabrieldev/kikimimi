@@ -85,11 +85,12 @@ fn an_app_that_does_not_end_is_ended() {
 /// One that ends at once, one that stands there and says nothing, and one that does not even hear that it should end.
 #[test]
 fn a_new_one_that_does_not_open_is_ended_and_the_old_one_comes_back() {
-    for does in ["exit 1", "", "trap '' TERM"] {
+    for does in ["exit 1", "trap 'echo > \"$hears\"; exit' TERM", "trap '' TERM"] {
         let bench = Bench::new();
         let mut made = bench.made("0.3.0");
-        let process = bench.programs().with_file_name("process");
-        made.program = format!("echo $$ > '{}'\n{does}\n{}", process.display(), made.program);
+        let [process, hears] = ["process", "hears"].map(|name| bench.programs().with_file_name(name));
+        let (id, heard) = (process.display(), hears.display());
+        made.program = format!("echo $$ > '{id}'\nhears='{heard}'\n{does}\n{}", made.program);
         let release = with(&bench, made);
         // Of another time.
         fs::write(bench.home.join("opened"), "0.3.0").unwrap();
@@ -108,6 +109,7 @@ fn a_new_one_that_does_not_open_is_ended_and_the_old_one_comes_back() {
         let is_there =
             Command::new("kill").args(["-0", process.trim()]).stderr(Stdio::null()).status().unwrap().success();
         assert!(!is_there, "two of them would write to the same folder");
+        assert_eq!(hears.exists(), does.contains("hears"), "it is told first, and has the time to put things in order");
         let updates = bench.updates();
         assert_eq!(updates.came_of_the_last(), Some(Came::FellBack { version: version("0.3.0") }));
         assert_eq!(in_place(&bench), "0.2.0");
