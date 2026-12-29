@@ -250,8 +250,8 @@ export class MeetPage {
   }
 
   /**
-   * A page without a single tile shows something else, or the user is on the way out. Nobody left for that, and they need
-   * not come back all at once.
+   * A page without a single tile shows something else, or the user is on the way out. Nobody left for that, and they
+   * need not come back all at once.
    */
   #tellGone(now: number, hasNone: boolean): void {
     for (const [participant, seen] of this.#lastSeen) {
@@ -262,7 +262,9 @@ export class MeetPage {
     }
   }
 
-  /** Once for each name, and only a picture that stays with it: a tile that changes hands has one's name over another's. */
+  /**
+   * Once for each name, and only a picture that stays with it: a tile that changes hands has one's name over another's.
+   */
   #keepPortraits(tiles: Tile[]): void {
     const before = this.#portraits;
     this.#portraits = new Map();

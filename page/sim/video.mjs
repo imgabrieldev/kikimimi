@@ -62,7 +62,10 @@ async function desk(env) {
   return { ask, settled, close };
 }
 
-/** Sends one recording to a channel with a limit, and gives back what is in the channel, and who the core says was there. */
+/**
+ * Sends one recording to a channel with a limit, and gives back what is in the channel, and who the core says was
+ * there.
+ */
 async function send(id, limit) {
   const service = await channels({ limit });
   const { ask, settled, close } = await desk(service.env);
@@ -125,20 +128,57 @@ function seen(grid) {
   return found;
 }
 
-/** The player's accent, and the circles of who has no picture, in the order of the faces. */
+/** The player's accent, and the circles of who has no picture. */
 const ACCENT = [177, 176, 255];
 const ROUNDS = [[252, 158, 180], [131, 195, 255], [233, 179, 100], [134, 211, 150], [207, 171, 249], [77, 212, 219], [255, 161, 145], [175, 181, 255], [194, 196, 105], [240, 160, 213]];
+const WIDTH = 1280;
 
-/** How many dots of a moment of a video have each of these colours. */
-async function dots(file, ms, colours) {
-  const pixels = await decode(["-ss", (ms / 1000).toFixed(3), "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24"]);
-  const counts = colours.map(() => 0);
-  for (let i = 0; i < pixels.length; i += 3)
-    colours.forEach((colour, k) => { if (colour.every((part, c) => Math.abs(part - pixels[i + c]) < 14)) counts[k] += 1; });
-  return counts;
+/** The circle of each: the app's colour for the name, or the next that is free. The user chooses last. */
+function roundsOf(faces) {
+  const used = new Set();
+  const choose = ({ name }) => {
+    let own = 7;
+    for (const letter of name) own = (own * 31 + letter.codePointAt(0)) >>> 0;
+    const free = ROUNDS.map((_, i) => (own + i) % ROUNDS.length).find((i) => !used.has(i)) ?? own % ROUNDS.length;
+    used.add(free);
+    return ROUNDS[free];
+  };
+  const chosen = new Map([...faces].sort((a, b) => a.is_user - b.is_user).map((face) => [face, choose(face)]));
+  return faces.map((face) => chosen.get(face));
 }
 
-/** Who is there without a camera is seen in their circle, and only then. Somebody has a border when somebody speaks. */
+const pictureAt = (file, ms) => decode(["-ss", (ms / 1000).toFixed(3), "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24"]);
+const isLike = (pixels, dot, colour, near = 14) => colour.every((part, c) => Math.abs(part - pixels[dot * 3 + c]) < near);
+
+/** How many dots of a picture have a colour, in all of it or in one tile. */
+function dots(pixels, colour, { left, top, right, bottom } = { left: 0, top: 0, right: WIDTH - 1, bottom: pixels.length / 3 / WIDTH - 1 }, near) {
+  let count = 0;
+  for (let y = top; y <= bottom; y += 1) for (let x = left; x <= right; x += 1) count += isLike(pixels, y * WIDTH + x, colour, near);
+  return count;
+}
+
+/**
+ * The tiles that have a border: each one is a line of the accent that nothing else touches. One that still comes or
+ * goes has another colour, and what is left of it here and there is no line around anything.
+ */
+function bordered(pixels) {
+  const waits = Uint8Array.from({ length: pixels.length / 3 }, (_, dot) => isLike(pixels, dot, ACCENT));
+  const tiles = [];
+  for (let first = 0; first < waits.length; first += 1) {
+    if (!waits[first]) continue;
+    const line = [first], tile = { left: WIDTH, top: Infinity, right: 0, bottom: 0 };
+    waits[first] = 0;
+    for (const dot of line) {
+      const [x, y] = [dot % WIDTH, Math.floor(dot / WIDTH)];
+      Object.assign(tile, { left: Math.min(tile.left, x), top: Math.min(tile.top, y), right: Math.max(tile.right, x), bottom: Math.max(tile.bottom, y) });
+      for (const next of [dot - 1, dot + 1, dot - WIDTH, dot + WIDTH]) if (waits[next]) { waits[next] = 0; line.push(next); }
+    }
+    if (tile.right - tile.left > 100 && tile.bottom - tile.top > 60) tiles.push(tile);
+  }
+  return tiles;
+}
+
+/** Whoever is there without a camera is seen in their circle, and only then. Whoever speaks has the border. */
 async function measureFaces(id, recording, faces, file, from, length) {
   const isIn = (stretches, at) => stretches.some(([begin, end]) => begin <= at && at < end);
   const isNear = (stretches, at, near) => stretches.some(([begin, end]) => begin - near <= at && at < end + near);
@@ -148,11 +188,23 @@ async function measureFaces(id, recording, faces, file, from, length) {
     return names.flatMap((tile, i) => (tile.name === face.name ? [[Math.max(track.offset, tile.at), Math.min(track.end, names[i + 1]?.at ?? track.end)]] : []));
   });
   const picture = (face) => decode(["-i", join(folder, id, basename(face.picture)), "-vf", "scale=1:1:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24"]);
-  const colours = await Promise.all(faces.map(async (face, i) => (face.picture ? [...(await picture(face))] : ROUNDS[i % ROUNDS.length])));
+  const rounds = roundsOf(faces);
+  const colours = await Promise.all(faces.map(async (face, i) => (face.picture ? [...(await picture(face))] : rounds[i])));
+  const filmedIn = (face) => (face.is_user ? LOOKS[ME] : LOOKS[[ANA, BIA, CAIO].find(({ name }) => name === face.name)?.id])?.color;
+  /** Whose tile it is, by their circle or by what their camera films. All of the cameras are white in a flash. */
+  const whose = (pixels, tile) => {
+    const seen = faces.map((face, i) => {
+      const camera = filmedIn(face);
+      return { name: face.name, count: Math.max(dots(pixels, colours[i], tile), camera ? dots(pixels, camera, tile, 40) : 0) };
+    });
+    const most = seen.reduce((a, b) => (a.count >= b.count ? a : b));
+    return most.count > 1000 ? most.name : dots(pixels, [255, 255, 255], tile, 40) > 10_000 ? "flash" : "nobody";
+  };
   // What changes is given its time: a picture may be a second early, and a face that comes or goes five late.
-  const story = [];
+  const [story, marked] = [[], []];
   for (let at = from + 500; at < from + length - 500; at += 1000) {
-    const [border, ...circles] = await dots(file, at - from, [ACCENT, ...colours]);
+    const pixels = await pictureAt(file, at - from);
+    const circles = colours.map((colour) => dots(pixels, colour));
     faces.forEach((face, i) => {
       const [filmed, here] = [cameras(face), face.here];
       const isFace = isIn(here, at - 5000) && isIn(here, at) && isIn(here, at + 1100) && !isNear(filmed, at, 1100);
@@ -161,11 +213,15 @@ async function measureFaces(id, recording, faces, file, from, length) {
       if (isNone) expect(circles[i] < 300, `${face.name} has a face at ${at}, with a camera or without being there: ${circles[i]} dots`);
       if (isFace) story.push(`${(at / 1000).toFixed(1)} ${face.name}`);
     });
+    const borders = bordered(pixels).map((tile) => whose(pixels, tile)).sort();
     const speaking = faces.filter((face) => isIn(face.speaks.map(([begin, end]) => [begin + 300, end - 100]), at) && isIn(face.here, at));
-    if (speaking.length > 0) expect(border > 1000, `${speaking.map((face) => face.name)} speaks at ${at} without a border: ${border} dots`);
-    if (!faces.some((face) => isNear(face.speaks, at, 300))) expect(border < 100, `somebody has a border at ${at}, and nobody speaks: ${border} dots`);
+    const near = faces.filter((face) => isNear(face.speaks, at, 300)).map((face) => face.name);
+    const isRight = speaking.every((face) => borders.includes(face.name) || borders.includes("flash")) && borders.every((name) => name === "flash" || near.includes(name));
+    expect(isRight && borders.length <= near.length, `${speaking.map((face) => face.name).join() || "nobody"} speaks at ${at}, and the border is on ${borders.join() || "nobody"}`);
+    if (borders.length > 0) marked.push(`${(at / 1000).toFixed(1)} ${borders.join("+")}`);
   }
   console.log(`  faces: ${story.join(", ") || "none"}`);
+  console.log(`  borders: ${marked.join(", ") || "none"}`);
 }
 
 const NAMES = { [ANA.id]: "Ana", [BIA.id]: "Bia", [CAIO.id]: "Caio", [ME]: "me", flash: "flash" };

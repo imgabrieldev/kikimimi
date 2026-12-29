@@ -1,5 +1,5 @@
-// The player's tiles in jsdom: who has one at each moment, in which place, and who is marked. How they look is checked in a
-// browser, by sim/screens.mjs.
+// The player's tiles in jsdom: who has one at each moment, in which place, and who is marked. How they look is checked
+// in a browser, by sim/screens.mjs.
 import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
 import { openScreens, UI } from "./ui.mjs";
@@ -17,20 +17,24 @@ const face = (name, more = {}) => ({ name, is_user: false, here: [[0, MINUTE]], 
 const ME = face("Davi Melo", { is_user: true });
 const box = document.getElementById("mosaic");
 let player;
-const open = ({ tracks = [], tiles = [], faces = [], screens = [] }) =>
-  player.open({ duration: MINUTE, code: "abc-defg-hij", tracks: [SOUND, ...tracks], tiles }, [SOUND, ...tracks].map(({ name }) => name), faces, screens);
+const open = ({ tracks = [], tiles = [], cameras_off = [], ...known }) => {
+  const recording = { duration: MINUTE, code: "abc-defg-hij", tracks: [SOUND, ...tracks], tiles, cameras_off };
+  player.open(recording, recording.tracks.map(({ name }) => name), known);
+};
 beforeEach(() => {
   player?.close();
   player = new Mosaic(box, "Você");
 });
 
-/** The tiles in sight, in the order of their places: `Ana` for a camera, `(Ana)` for a face, `!` for whoever is marked. */
+/**
+ * The tiles in sight, in the order of their places: `Ana` for a camera, `(Ana)` for a face, `!` for whoever is marked.
+ */
 function seen(at) {
   if (at !== undefined) player.currentTime = at;
   const boxes = [...box.querySelectorAll(".cell")].filter((one) => !one.hidden).sort((a, b) => a.style.order - b.style.order);
   return boxes.map((one) => {
     if (one.classList.contains("more")) return one.textContent;
-    const name = one.querySelector(".nm").textContent, isCamera = one.querySelector("video.on") !== null && !one.classList.contains("off");
+    const name = one.querySelector(".nm").textContent, isCamera = one.querySelector("video.on") !== null;
     return (isCamera ? name : `(${name})`) + (one.classList.contains("speaks") ? "!" : "");
   });
 }
@@ -41,6 +45,7 @@ it("has a face for whoever is there without a camera, for as long as they are", 
   assert.deepEqual(seen(59.9), ["(Você)", "(Ana Lima)", "(Bia)"], "to the very end");
   assert.deepEqual([seen(5), seen(20), seen(35), seen(59)], [["(Você)", "(Ana Lima)"], ["(Você)", "(Ana Lima)", "(Bia)"], ["(Você)", "(Ana Lima)"], ["(Você)", "(Ana Lima)", "(Bia)"]]);
   assert.equal(box.querySelector(".none"), null);
+  assert.equal(cellOf("Ana Lima").classList.contains("alone"), true, "on a ground that is not the black around it");
   assert.deepEqual([cellOf("Ana Lima").querySelector(".av").textContent, cellOf("Você").querySelector(".av.me") !== null], ["AL", true]);
 });
 
@@ -72,7 +77,7 @@ it("moves no camera in the page, which would stop it", () => {
 
 it("does not show the face of who left for the moment in which their seat has another name", () => {
   const faces = [face("Bia", { here: [[0, 30_000]] }), face("Caio", { here: [[30_000, MINUTE]] })];
-  open({ tracks: [track("camera-00", "camera")], tiles: [tile("camera-00", "Bia"), tile("camera-00", "Caio", 30_000)], faces });
+  open({ tracks: [track("camera-00", "camera")], tiles: [tile("camera-00", "Bia"), tile("camera-00", "Caio", 29_500)], faces });
   assert.deepEqual([seen(29.4), seen(29.6), seen(30.1)], [["Bia"], ["Caio"], ["Caio"]]);
 });
 
@@ -94,6 +99,33 @@ it("puts whoever is clicked in front, and keeps them there when their camera com
   assert.deepEqual([seen(20), inFront()], [["Ana Lima", "(Você)"], [true, "Ana Lima"]]);
   cellOf("Ana Lima").click();
   assert.deepEqual([inFront(), seen()], [[false, undefined], ["(Você)", "Ana Lima"]]);
+});
+
+it("makes the camera large that is clicked, of two that one person has", () => {
+  const tracks = [track("camera-00", "camera"), track("camera-01", "camera", 0, 30_000)];
+  open({ tracks, tiles: [tile("camera-00", "Ana Lima"), tile("camera-01", "Ana Lima")], faces: [face("Ana Lima"), face("Bia")] });
+  assert.deepEqual(seen(5), ["Ana Lima", "Ana Lima", "(Bia)"]);
+  const main = () => box.querySelector(".main video")?.getAttribute("src");
+  const click = (name) => box.querySelector(`video[src="${name}"]`).closest(".cell").click();
+  click("camera-01");
+  assert.equal(main(), "camera-01");
+  click("camera-00");
+  assert.equal(main(), "camera-00");
+  click("camera-01");
+  seen(40);
+  assert.equal(main(), "camera-00", "and the other one when it goes");
+  click("camera-00");
+  assert.equal(main(), undefined);
+});
+
+it("knows my other device by my name, and nobody else by the name I have here", () => {
+  const tracks = [track("camera-00", "camera"), track("camera-01", "camera")];
+  const tiles = [tile("camera-00", "Davi Melo"), tile("camera-01", "Você")];
+  const faces = [{ ...ME, speaks: [[1000, 9000]] }, face("Você")];
+  open({ tracks, tiles, faces, own_names: ["Davi", "Davi Melo"] });
+  assert.deepEqual(seen(5), ["Você!", "Você"]);
+  open({ tracks: tracks.slice(1), tiles, faces, own_names: ["Davi", "Davi Melo"] });
+  assert.deepEqual(seen(5), ["(Você)!", "Você"]);
 });
 
 const crowd = (count) => Array.from({ length: count }, (_, i) => face(`G${i}`, { speaks: [[0, i * 100]] }));
@@ -132,28 +164,13 @@ it("keeps the user's screen apart from their camera", () => {
   assert.deepEqual([seen(5), seen(20)], [["Você"], ["Você", "Você"]]);
 });
 
-it("shows the face of who turned the camera off, when its file goes on", (t) => {
-  const waiting = [], now = t.mock.method(performance, "now", () => clock);
-  let clock = 0;
-  media.requestVideoFrameCallback = function (act) { if (this.tagName === "VIDEO") waiting.push(act); };
-  t.after(() => { delete media.requestVideoFrameCallback; now.mock.restore(); });
-  open({ tracks: [track("camera-00", "camera")], tiles: [tile("camera-00", "Ana Lima")], faces: [face("Ana Lima", { here: [[0, 50_000]] })] });
-  const shows = (mediaTime) => waiting.splice(0).forEach((act) => act(0, { mediaTime }));
-  const look = (at) => { seen(at); clock += 400; player.meet([face("Ana Lima", { here: [[0, 50_000]] })]); return (player.playbackRate = 1, seen()); };
-  shows(10);
-  assert.deepEqual(look(12), ["Ana Lima"]);
-  shows(10);
-  assert.deepEqual(look(14), ["(Ana Lima)"]);
-  assert.deepEqual(seen(15), ["(Ana Lima)"], "and it does not blink when somebody goes on from there");
-  shows(20);
-  assert.deepEqual(look(20), ["Ana Lima"]);
-  assert.deepEqual(seen(30), ["Ana Lima"], "nor before the picture of another moment is there");
-  seen(20);
-  shows(20);
-  assert.deepEqual(look(55), [], "nor is there a tile for who left with it");
-  media.getVideoPlaybackQuality = () => ({ totalVideoFrames: 100 });
-  assert.deepEqual(look(45), ["Ana Lima"], "it has pictures, and the engine does not say so");
-  delete media.getVideoPlaybackQuality;
+it("shows the face of who turned the camera off, when its file goes on", () => {
+  const cameras_off = [{ track: "camera-00", from: 10_000, to: 25_000 }, { track: "camera-00", from: 40_000, to: MINUTE }, { track: "camera-01", from: 0, to: 9000 }];
+  const tracks = [track("camera-00", "camera"), track("camera-01", "camera")];
+  open({ tracks, tiles: [tile("camera-00", "Ana Lima")], cameras_off, faces: [face("Ana Lima", { here: [[0, 50_000]] }), face("Bia")] });
+  assert.deepEqual([seen(9.9), seen(10), seen(25)], [["Ana Lima", "(Bia)", ""], ["(Ana Lima)", "(Bia)", ""], ["Ana Lima", "(Bia)", ""]]);
+  assert.deepEqual(seen(5), ["Ana Lima", "(Bia)"], "nor is there a tile for the camera of nobody that is off");
+  assert.deepEqual(seen(55), ["(Bia)", ""], "or of who left with it");
 });
 
 it("says what it does today where there is nothing to show", () => {
@@ -161,7 +178,7 @@ it("says what it does today where there is nothing to show", () => {
   assert.equal(box.querySelector(".none").textContent, "Nenhuma câmera nesta gravação, só o som.");
   player.meet([face("Ana Lima")]);
   assert.deepEqual([box.querySelector(".none"), seen(5)], [null, ["(Ana Lima)"]], "until somebody is known");
-  player.open({ duration: MINUTE, code: "slack-huddle", tracks: [], tiles: [] }, [], [face("Ana Lima")]);
+  player.open({ duration: MINUTE, code: "slack-huddle", tracks: [], tiles: [] }, [], { faces: [face("Ana Lima")] });
   assert.match(box.querySelector(".none").textContent, /ainda não está pronto/);
   assert.deepEqual(seen(), []);
 });

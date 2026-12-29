@@ -7,8 +7,8 @@ const SIDE = 256;
 const LEAST_SIDE = 28;
 
 /**
- * Where the picture in a tile comes from: the largest square one with the middle of the tile inside it, of the server that
- * has everybody's. `null` while a camera is on.
+ * Where the picture in a tile comes from: the largest square one with the middle of the tile inside it, of the server
+ * that has everybody's. `null` while a camera is on.
  */
 export function portraitOf(tile: Element): string | null {
   if (hasCamera(tile)) return null;

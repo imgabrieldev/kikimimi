@@ -207,14 +207,33 @@ await until("a click puts one person in front", () => page.isVisible("#mosaic.so
 await shot("recording-solo");
 await page.locator(".cell.main").click();
 
-// The seat changes hands at 12 s, and the tile is named for who is in it. My camera is off from 14 to 18 s, and Duda, who
-// has none, speaks then and leaves at 19 s.
+// The seat changes hands at 12 s, and the tile is named for who is in it. My camera is off from 14 to 18 s, and Duda,
+// who has none, speaks then and leaves at 19 s.
 const goTo = (seconds) => page.evaluate(async (to) => { (await import("./app.js")).player.currentTime = to; }, seconds);
 const names = async () => (await page.locator(".cell:visible .nm").allInnerTexts()).sort().join();
 await page.click("#pp");
 await goTo(15.6);
 await page.waitForTimeout(1200);
 expect((await names()) === "Ana Lima,Caio Reis,Duda Ramos,Você", `at 15.6 s the tiles are ${await names()}`);
+// All along the call the tiles are of whoever the core says is there, and the marks of whoever it says speaks.
+const { faces: everybody } = await desk("recording", { id: (await desk("recordings")).at(-1).id });
+const during = (stretches, ms, near) => stretches.map(([from, to]) => [from - near, to + near]).some(([from, to]) => from <= ms && ms < to);
+for (let second = 1.5; second < 25; second += 1) {
+  await goTo(second);
+  const { there, marked } = await page.evaluate(() => {
+    const shown = [...document.querySelectorAll(".cell:not([hidden])")].map((one) => [one.querySelector(".nm").textContent, one.classList.contains("speaks")]);
+    return { there: shown.map(([name]) => name), marked: shown.filter(([, speaks]) => speaks).map(([name]) => name) };
+  });
+  for (const { name, is_user, here, speaks } of everybody) {
+    const called = is_user ? "Você" : name, isThere = there.includes(called), isMarked = marked.includes(called);
+    if (during(here, second * 1000, -700)) expect(isThere, `${called} is there at ${second} s: ${there}`);
+    if (!during(here, second * 1000, 700)) expect(!isThere, `${called} is not there at ${second} s: ${there}`);
+    if (during(speaks, second * 1000, -100)) expect(isMarked, `${called} speaks at ${second} s: ${marked}`);
+    if (!during(speaks, second * 1000, 100)) expect(!isMarked, `${called} does not speak at ${second} s: ${marked}`);
+  }
+}
+await goTo(15.6);
+await page.waitForTimeout(1200);
 const cell = (name) => page.locator(".cell:visible", { hasText: name });
 expect(await cell("Duda Ramos").locator("img").evaluate((image) => image.naturalWidth === 256), "who has a picture in Meet is there with it");
 expect(await cell("Você").locator(".av svg").isVisible(), "and I am a face while my camera is off");

@@ -23,7 +23,9 @@ export type FeedEvent =
 export interface App {
   tell(event: FeedEvent): Promise<void>;
   piece(track: string, seq: number, bytes: Uint8Array): Promise<void>;
-  /** The picture of somebody without a camera, in base64. It is no event: what is told of a call is written in its log. */
+  /**
+   * The picture of somebody without a camera, in base64. It is no event: what is told of a call is written in its log.
+   */
   portrait(name: string, data: string): Promise<void>;
 }
 
