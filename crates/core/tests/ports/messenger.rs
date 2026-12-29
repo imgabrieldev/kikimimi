@@ -200,6 +200,8 @@ fn discord() -> (Discord, Arc<Mutex<Vec<Message>>>) {
     let posted = Arc::new(Mutex::new(Vec::new()));
     let kept = posted.clone();
     let address = serve(move |request, _| {
+        let name = &request.headers["user-agent"];
+        assert!(name.starts_with("DiscordBot (https://") && name.ends_with(')'), "{name}");
         if request.line == "GET /webhooks/123/key-1" {
             return (200, "", json!({ "id": "123", "name": "Daily", "type": 1, "token": "key-1" }).to_string());
         }

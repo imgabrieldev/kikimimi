@@ -12,7 +12,7 @@ use crate::ports::driven::messenger::{GoOn, MessengerError};
 const FASTEST_BYTES_A_SECOND: u64 = 2_000_000;
 const PIECE: usize = 64 * 1024;
 
-pub fn agent() -> ureq::Agent {
+pub fn agent(name: &str) -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         // For each read and write, and not for a whole file. A service takes its time to store a large one.
@@ -23,7 +23,7 @@ pub fn agent() -> ureq::Agent {
         .max_idle_connections(0)
         // An address here has a key in it, and is followed nowhere else.
         .redirects(0)
-        .user_agent(concat!("Kikimimi/", env!("CARGO_PKG_VERSION")))
+        .user_agent(name)
         .build()
 }
 

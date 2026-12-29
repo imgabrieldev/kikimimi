@@ -12,6 +12,8 @@ use crate::ports::driven::messenger::{GoOn, Messenger, MessengerError, Post};
 /// What everybody may send. A boosted server takes more, and does not say so to a webhook.
 pub const USUAL_LIMIT: u64 = 20 * 1024 * 1024;
 const MOST_WORDS: usize = 2000;
+/// Discord asks every program to call itself this way.
+const NAME: &str = concat!("DiscordBot (https://github.com/imgabrieldev/kikimimi, ", env!("CARGO_PKG_VERSION"), ")");
 const HOSTS: [&str; 4] = ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"];
 
 pub struct Discord {
@@ -27,7 +29,7 @@ impl Default for Discord {
 
 impl Discord {
     pub fn at(base: impl Into<String>) -> Self {
-        Self { base: base.into(), http: http::agent() }
+        Self { base: base.into(), http: http::agent(NAME) }
     }
 
     fn address(&self, webhook: &str, token: &str) -> String {

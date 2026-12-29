@@ -50,7 +50,7 @@ fn page_for_a_bot(language: Language) -> String {
 
 impl Slack {
     pub fn at(base: impl Into<String>) -> Self {
-        Self { base: base.into(), http: http::agent() }
+        Self { base: base.into(), http: http::agent(concat!("Kikimimi/", env!("CARGO_PKG_VERSION"))) }
     }
 
     fn ask(&self, token: &str, method: &str, form: &[(&str, &str)]) -> Result<Value, MessengerError> {
