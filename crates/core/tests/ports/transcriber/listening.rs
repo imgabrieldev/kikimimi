@@ -112,7 +112,7 @@ fn at(words: &[Word]) -> Vec<(&str, i64, i64)> {
 
 /// Eight seconds. The others are at 440 Hz in the second and in the seventh of them, and the user is at 880 Hz in the
 /// fourth.
-fn talk() -> &'static [u8] {
+pub(super) fn talk() -> &'static [u8] {
     static TALK: OnceLock<Vec<u8>> = OnceLock::new();
     TALK.get_or_init(|| {
         let tone = |hertz, from, to| format!("0.3*sin({hertz}*2*PI*t)*between(t,{from},{to})");

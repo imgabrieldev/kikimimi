@@ -34,7 +34,8 @@ pub enum Obstacle {
 /// network once. `spoken` is the language, as Meet writes it: `pt-BR`. One that hears by itself which it is does not look at
 /// it.
 pub trait Transcriber: Send + Sync {
-    /// Asked often, and by whoever draws a screen: it looks at the disk at the most.
+    /// Asked often, and by whoever draws a screen. It looks no further than this computer. Only the first answer for a
+    /// language may take a moment, where macOS has to be asked for it.
     fn readiness(&self, spoken: &str) -> Readiness;
     /// Fetches what it lacks, and goes on from where it was when it was stopped before. `go_on` hears how much is here, in
     /// hundredths, and its `false` ends the work.

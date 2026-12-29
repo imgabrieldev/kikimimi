@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::{broken, Progress};
+use super::super::listening::{broken, Progress};
 use crate::adapters::driven::ffmpeg::other;
 use crate::domain::outbox::Trouble;
 use crate::ports::driven::transcriber::TranscriberError;

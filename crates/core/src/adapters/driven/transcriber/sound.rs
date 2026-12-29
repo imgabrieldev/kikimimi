@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
-use super::{broken, Progress};
+use super::listening::{broken, Progress};
 use crate::adapters::driven::ffmpeg::{Ffmpeg, Tools};
 use crate::domain::huddle::Side;
 use crate::domain::recording::Track;

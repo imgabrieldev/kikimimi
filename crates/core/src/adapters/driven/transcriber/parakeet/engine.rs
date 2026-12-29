@@ -16,8 +16,8 @@ use ort::session::Session;
 use ort::value::TensorRef;
 use ort::LoadDynamicError;
 
+use super::super::listening::Answer;
 use super::files::{library_name, DECODER, EAR, ENCODER, VOCABULARY};
-use super::Answer;
 use crate::domain::speech::Word;
 use crate::domain::OffsetMs;
 
