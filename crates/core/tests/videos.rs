@@ -399,6 +399,7 @@ fn a_call_that_is_still_going_on_has_no_video() {
     let open = Recording::begin(MeetingCode::parse("bbb-bbbb-bbb").unwrap(), "Now".into(), T0);
     b.store.create(&open).unwrap();
     b.videos.enlist(&open.id);
+    assert_eq!(b.of(&open), json!({ "is": "none" }), "nor does it wait for one");
     assert!(b.ask("make-video", &open).is_err() && !b.turn());
     assert!(b.videos.ask("make-video", &json!({ "id": "../x" })).unwrap().is_err());
     assert!(b.videos.ask("hold", &Value::Null).is_none());
