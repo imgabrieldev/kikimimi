@@ -4,6 +4,7 @@
 # time with something else in it, as a newer version has, and does it all again with the app's window closed: what macOS
 # allowed has to hold, and the app has to go on without its window.
 #   scripts/mac-huddle.sh <folder for what came of it>
+# TALKS=3 has them say the same three times, which tells more of what a sound system that stumbles does to it.
 # ⚠️ For a Mac that nobody uses, such as the ones that GitHub lends. It puts a stand-in where Slack is, changes the sound
 # devices, and writes what the user would allow into macOS's own list, which System Integrity Protection does not let it.
 set -euo pipefail
@@ -74,10 +75,12 @@ says() {
   printf '%s\t%s\t%s\n' "$who" "$sound" "$text" >> "$work/says"
   turns=$((turns + 1))
 }
-says "Ana Lima" "Bom dia, gente. Hoje nós vamos fechar o painel novo e depois olhar os alertas que chegaram de madrugada."
-says "Davi" "Pode deixar comigo. Eu termino o relatório até o fim da tarde e mando para vocês antes do jantar."
-says "Caio Reis" "Perfeito. Então amanhã a gente apresenta o resultado para o cliente e combina os próximos passos."
-says "Ana Lima" "Combinado. Obrigada pela ajuda de todos, e até a próxima semana."
+for _ in $(seq "${TALKS:-1}"); do
+  says "Ana Lima" "Bom dia, gente. Hoje nós vamos fechar o painel novo e depois olhar os alertas que chegaram de madrugada."
+  says "Davi" "Pode deixar comigo. Eu termino o relatório até o fim da tarde e mando para vocês antes do jantar."
+  says "Caio Reis" "Perfeito. Então amanhã a gente apresenta o resultado para o cliente e combina os próximos passos."
+  says "Ana Lima" "Combinado. Obrigada pela ajuda de todos, e até a próxima semana."
+done
 # The user has closed the huddle's window and is still in it. Nobody can tell who this is. No sentence has a number: the
 # model writes some of them as figures.
 says "Others" "Só mais uma coisa: eu vou chegar um pouco mais tarde amanhã, mas podem começar sem mim."
@@ -87,6 +90,46 @@ failures=0
 wrong() { echo "WRONG $1"; failures=$((failures + 1)); }
 of_the_app() { osascript -e "tell application \"System Events\" to tell process \"Kikimimi\" to $1"; }
 has_windows() { [[ $(of_the_app "count windows") == "$1" ]]; }
+# What the app's window has for a screen reader, one part a line. With words, it presses the first button that has them.
+parts() {
+  osascript - "${1:-}" << 'END'
+on run {soughtText}
+  set allText to ""
+  tell application "System Events" to tell process "Kikimimi"
+    repeat with onePart in (get entire contents of window 1)
+      try
+        set partText to role of onePart
+        try
+          set partText to partText & " " & (name of onePart as text)
+        end try
+        try
+          set partText to partText & " " & (value of onePart as text)
+        end try
+        try
+          set partText to partText & " " & (description of onePart as text)
+        end try
+        set allText to allText & partText & linefeed
+        set isButton to partText starts with "AXButton" or partText starts with "AXRadioButton"
+        if soughtText is not "" and isButton and partText contains soughtText then
+          click onePart
+          return "pressed " & partText
+        end if
+      end try
+    end repeat
+  end tell
+  return allText
+end run
+END
+}
+# What is asked for while the page draws itself again can be missing.
+press() {
+  local _
+  for _ in 1 2 3; do
+    if parts "$1" | grep -q "^pressed"; then return; fi
+    sleep 3
+  done
+  return 1
+}
 round() {
   open --stdout "$out/$1-app.txt" --stderr "$out/$1-app.txt" "$app"
   sleep 10
@@ -112,6 +155,17 @@ round() {
   sleep 3
   has_windows 1 || wrong "the window did not come back"
   screencapture -x "$out/$1-after.png" || true
+  # The recording opens, and the app goes on answering.
+  press "#deploy" || wrong "the recording is not in the list"
+  sleep 5
+  screencapture -x "$out/$1-opened.png" || true
+  parts > "$out/$1-opened.txt" || true
+  grep -q "termino o relatório" "$out/$1-opened.txt" || wrong "the recording did not open"
+  press "Settings" || wrong "there is no way to the settings"
+  sleep 5
+  screencapture -x "$out/$1-settings.png" || true
+  parts > "$out/$1-settings.txt" || true
+  grep -q "Every huddle is recorded" "$out/$1-settings.txt" || wrong "the settings did not open"
   ditto "$data/recordings" "$out/$1" || true
   pkill -x Kikimimi || wrong "the app was not open any more"
   rm -rf "$data/recordings" "$data/slack-windows.txt"
