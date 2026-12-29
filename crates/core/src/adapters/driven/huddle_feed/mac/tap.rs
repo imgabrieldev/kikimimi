@@ -9,9 +9,10 @@ use objc2::runtime::AnyClass;
 use objc2::AnyThread;
 use objc2_core_audio::{
     kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceNameKey, kAudioAggregateDeviceTapAutoStartKey,
-    kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat, AudioHardwareCreateAggregateDevice,
-    AudioHardwareDestroyAggregateDevice, AudioObjectID, CATapDescription, CATapMuteBehavior,
+    kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey, kAudioDevicePropertyBufferFrameSize,
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey,
+    kAudioTapPropertyFormat, AudioHardwareCreateAggregateDevice, AudioHardwareDestroyAggregateDevice, AudioObjectID,
+    CATapDescription, CATapMuteBehavior,
 };
 use objc2_core_audio_types::AudioStreamBasicDescription;
 use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CFType};
@@ -21,10 +22,13 @@ use super::super::mixdown;
 use super::super::ring::Given;
 use super::super::upkeep::Device;
 use super::device::{format, Opened, Running};
-use super::properties::{done, number, value, SYSTEM};
+use super::properties::{done, number, set_number, value, SYSTEM};
 
 /// What the tap and its device are called.
 const NAME: &str = "Kikimimi";
+/// How much the device hands over in one go. It would be an eighth of that. When the sound system of a macOS 26 stumbles,
+/// a tap can give zeros for good, and with this many it does so about half as often.
+const FRAMES: u32 = 4096;
 
 type Create = unsafe extern "C-unwind" fn(Option<&CATapDescription>, *mut AudioObjectID) -> i32;
 type Destroy = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
@@ -152,7 +156,10 @@ impl PrivateDevice {
         // SAFETY: the keys are the ones of an aggregate device, and each has what belongs to it.
         let status = unsafe { AudioHardwareCreateAggregateDevice(description.as_opaque(), NonNull::from(&mut id)) };
         done(status, "make a device for a tap")?;
-        Ok(Self(id))
+        let device = Self(id);
+        // One that does not take it still hears.
+        let _ = set_number(device.0, kAudioDevicePropertyBufferFrameSize, FRAMES);
+        Ok(device)
     }
 }
 

@@ -7,7 +7,7 @@ use std::ptr::{null, NonNull};
 use objc2_core_audio::{
     kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
     AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID, AudioObjectPropertyAddress,
-    AudioObjectPropertyScope, AudioObjectPropertySelector,
+    AudioObjectPropertyScope, AudioObjectPropertySelector, AudioObjectSetPropertyData,
 };
 
 /// What there is one of for the whole computer.
@@ -54,6 +54,22 @@ pub unsafe fn value<T: Copy>(object: AudioObjectID, what: AudioObjectPropertySel
     let is_whole = status == 0 && size as usize == size_of::<T>();
     // SAFETY: Core Audio says that it wrote all of it, and the caller that it is a `T`.
     is_whole.then(|| unsafe { value.assume_init() })
+}
+
+pub fn set_number(object: AudioObjectID, what: AudioObjectPropertySelector, number: u32) -> Result<(), String> {
+    let address = address(what, WHOLE);
+    // SAFETY: the address and the number outlive the call, and the size is the number's.
+    let status = unsafe {
+        AudioObjectSetPropertyData(
+            object,
+            NonNull::from(&address),
+            0,
+            null(),
+            size_of::<u32>() as u32,
+            NonNull::from(&number).cast(),
+        )
+    };
+    done(status, "set a number")
 }
 
 /// The objects that one names. `None` when Core Audio does not say.
