@@ -41,9 +41,10 @@ On the first launch, connect your Google account. A passkey does not work inside
 asks for the camera and the microphone. What you answer holds for the next version too: the script signs the app with a
 certificate that it makes once, on your Mac.
 
-The one video of each call is made by `ffmpeg`: `brew install ffmpeg`. Without it the app records and plays a call the
-same, and has nothing to download or to send. Until it is there a huddle has no sound, no words and no copy in Drive,
-and goes on taking the 700 MB an hour that it is recorded in.
+The one video of each call is made by `ffmpeg`: `brew install ffmpeg`. On a Mac with an Intel chip Homebrew builds it
+from its source, which takes an hour or more. Without it the app records and plays a call the same, and has nothing to
+download or to send. Until it is there a huddle has no sound, no words and no copy in Drive, and goes on taking the
+700 MB an hour that it is recorded in.
 
 ## Accounts
 

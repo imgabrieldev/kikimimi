@@ -378,10 +378,9 @@ The app is in daily use, on real calls. What was measured was measured in the si
       Two tiles with that name do not tell: nobody has seen yet what Meet writes on the user's own shared screen.
 - [ ] The adapters for Discord and Slack are tested against servers that answer as their documentation says, and not
       against the services themselves.
-- [ ] Discord's documentation asks a program to name itself `DiscordBot (<address>, <version>)`. This one says
-      `Kikimimi/<version>`, which Discord answers too.
-- [ ] **No real huddle was recorded yet, and nothing that listens to Slack ran on a Mac.** What Slack's window looks
-      like and how macOS's sound behaves was read in the code of others.
+- [ ] **No real huddle was recorded yet.** At every push the app records one on a Mac that GitHub lends, in a stand-in
+      for Slack where a computer's voice reads what each one says (`scripts/mac-huddle.sh`). What Slack's own window
+      looks like, and when Slack listens and plays, was read in the code of others.
 - [ ] Who is in a huddle is read by the names that Slack's own programmers gave the parts of its window. When they
       change, a huddle has its sound and its words, and nobody has a name. One in Slack's main window is then recorded
       only when it lasts five minutes, or when the user asks for it with "Record".
@@ -400,9 +399,8 @@ The app is in daily use, on real calls. What was measured was measured in the si
       Slack keeps the microphone meanwhile and its window cannot be read or has the user alone in it. A video that Slack
       plays right after a huddle is part of it, and nobody saw yet whether Slack always stops playing when one is over.
 - [ ] The two looks and the two languages are tested in Chromium. On a Mac, where the window has to pass the choice on
-      to its pages, only the dark one in English was seen.
+      to its pages, both looks were seen, and only in English.
 - [ ] Whether macOS asks before the app writes in Downloads was not seen. The app has the words for the question, and
       for a no.
 - [ ] A meeting whose link changes every day is not seen as one that repeats.
 - [ ] A video is only made and sent while the app is open. One that was cut goes on when it opens again.
-- [ ] Whether what the user allowed holds from one install to the next, as D23 has it, was not seen yet.
