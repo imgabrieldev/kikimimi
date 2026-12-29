@@ -70,7 +70,7 @@ fn while_heard(word: &Word, others: &[Word]) -> Others {
 }
 
 /// The same word, or one that only ends in another way, as a word that is heard badly often does.
-fn are_alike(one: &str, other: &str) -> bool {
+pub(super) fn are_alike(one: &str, other: &str) -> bool {
     let shared = one.chars().zip(other.chars()).take_while(|(a, b)| a == b).count();
     one == other || (shared >= 3 && shared * 2 >= one.chars().count().max(other.chars().count()))
 }

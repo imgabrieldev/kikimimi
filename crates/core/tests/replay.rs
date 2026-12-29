@@ -23,3 +23,16 @@ fn a_kept_huddle_says_who_said_what() {
     let by_name = [&replay[..], &["Davi Dias".to_string()]].concat();
     assert_eq!(run(&by_name), Ok(format!("{others}    6.5 Davi Dias: Boa.\n")));
 }
+
+#[test]
+fn a_kept_call_has_the_words_of_its_sound_and_the_names_of_its_captions() {
+    let printed = run(&["replay".into(), kept("a-call"), "Davi Melo".into()]).unwrap();
+    let lines = [
+        "    1.0 Ana Lima: Bom dia, gente.",
+        "    2.0 Ana Lima: Fechou o painel?",
+        "    3.4 Caio Reis: Fechou.",
+        "    4.0 Caio Reis: Ontem à noite.",
+        "    6.0 Davi Melo: Que bom, eu aviso o cliente.",
+    ];
+    assert_eq!(printed.lines().collect::<Vec<_>>(), lines);
+}

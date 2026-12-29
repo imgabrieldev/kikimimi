@@ -47,11 +47,7 @@ impl Transcript {
         own_name: &str,
         is_of_another: &dyn Fn(&str) -> bool,
     ) -> Self {
-        let mut fold = Fold::default();
-        for change in changes {
-            fold.apply(change, is_of_another);
-        }
-        fold.finish(started_at, own_name)
+        Fold::of(changes, is_of_another).finish(started_at, own_name)
     }
 
     /// For somebody else to read. "You", as Meet calls a user whose name nobody knew, would be whoever reads it.
@@ -72,6 +68,31 @@ impl Transcript {
         }
         names
     }
+}
+
+/// What Meet wrote down of one person.
+#[derive(Debug)]
+pub(super) struct Captions {
+    pub speaker: Speaker,
+    /// What each word is compared by, and when it was first seen.
+    pub words: Vec<(String, OffsetMs)>,
+}
+
+/// Word by word what Meet wrote down, of each person in the order in which it first did.
+pub(super) fn by_speaker<'a>(
+    changes: impl IntoIterator<Item = &'a CaptionChange>,
+    started_at: EpochMs,
+    is_of_another: &dyn Fn(&str) -> bool,
+) -> Vec<Captions> {
+    let mut all: Vec<Captions> = Vec::new();
+    for stretch in Fold::of(changes, is_of_another).stretches {
+        let words = stretch.settled.into_iter().chain(stretch.words).map(|word| (word.key, word.at - started_at));
+        match all.iter_mut().find(|one| one.speaker == stretch.speaker) {
+            Some(one) => one.words.extend(words),
+            None => all.push(Captions { speaker: stretch.speaker, words: words.collect() }),
+        }
+    }
+    all
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +143,14 @@ struct Fold {
 }
 
 impl Fold {
+    fn of<'a>(changes: impl IntoIterator<Item = &'a CaptionChange>, is_of_another: &dyn Fn(&str) -> bool) -> Self {
+        let mut fold = Self::default();
+        for change in changes {
+            fold.apply(change, is_of_another);
+        }
+        fold
+    }
+
     fn apply(&mut self, change: &CaptionChange, is_of_another: &dyn Fn(&str) -> bool) {
         for row in &change.gone {
             if let Some(index) = self.open.remove(row) {
@@ -484,6 +513,21 @@ mod tests {
         let lines = Transcript::from_changes(&both, START, "Davi", &|name| name == "You").lines;
         let whose = |line: &Line| (line.speaker.clone(), line.is_self);
         assert_eq!([whose(&lines[0]), whose(&lines[1])], [("You".into(), false), ("Davi".into(), true)]);
+    }
+
+    #[test]
+    fn what_somebody_was_captioned_with_is_told_word_by_word() {
+        let steps = changes(&[
+            (0, &[(1, "Ana", "Primeiro o orçamento. Depois a gente olha.")], &[]),
+            (800, &[(1, "Ana", "Depois a gente olha. Certo?"), (2, "You", "Sim.")], &[]),
+            (900, &[(3, "Ana", "Ótimo.")], &[1]),
+        ]);
+        let told = by_speaker(&steps, START, &|_| false);
+        let of = |who: usize| told[who].words.iter().map(|(word, at)| (word.as_str(), *at)).collect::<Vec<_>>();
+        let first = ["primeiro", "o", "orçamento", "depois", "a", "gente", "olha"].map(|word| (word, 0));
+        assert_eq!(of(0), [&first[..], &[("certo", 800), ("ótimo", 900)]].concat());
+        assert_eq!((of(1), told[1].speaker.is_self, told.len()), (vec![("sim", 800)], true, 2));
+        assert!(!by_speaker(&steps, START, &|name| name == "You")[1].speaker.is_self);
     }
 
     #[test]

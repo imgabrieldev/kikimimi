@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
+use super::call::{is_nameless, is_out_of_the_sound};
 use super::feed::{FeedEvent, TrackMedia};
 use super::huddle::people;
 use super::mosaic::is_screen;
@@ -110,13 +111,25 @@ fn met<'a>(all: &'a mut Vec<Met>, name: &str, is_user: bool) -> &'a mut Met {
     &mut all[place]
 }
 
+/// The names that stood on the tiles of the others in a call.
+pub(super) fn others_in_sight(recording: &Recording, events: &[FeedEvent], own_name: &str) -> Vec<String> {
+    let tiles = tiles(recording, events).into_iter();
+    let others = tiles.filter(|tile| !is_of_the_user(tile, recording, own_name));
+    others.map(|tile| read_speaker(tile.name).name).collect()
+}
+
+fn is_of_the_user(tile: &Tile, recording: &Recording, own_name: &str) -> bool {
+    let is_label = read_speaker(tile.name).is_self && !recording.is_of_another(tile.name);
+    tile.is_own || is_label || recording.own_names(own_name).contains(&tile.name)
+}
+
 /// By their tiles, and by what was said by whoever had none.
 fn in_meet(recording: &Recording, events: &[FeedEvent], transcript: &Transcript, own_name: &str) -> Vec<Met> {
     let own_names = recording.own_names(own_name);
+    let is_exact = is_out_of_the_sound(events);
     let mut all = Vec::new();
     for tile in tiles(recording, events) {
-        let is_label = read_speaker(tile.name).is_self && !recording.is_of_another(tile.name);
-        let is_user = tile.is_own || is_label || own_names.contains(&tile.name);
+        let is_user = is_of_the_user(&tile, recording, own_name);
         let shown = read_speaker(tile.name).name;
         let name = if is_user && !own_name.is_empty() { own_name } else { &shown };
         let one = met(&mut all, name, is_user);
@@ -126,14 +139,23 @@ fn in_meet(recording: &Recording, events: &[FeedEvent], transcript: &Transcript,
     for line in &transcript.lines {
         let is_user = line.is_self || own_names.contains(&line.speaker.as_str());
         let one = met(&mut all, &line.speaker, is_user);
-        one.speaks.push(captioned(line));
-        one.here.push(captioned(line));
+        let said = if is_exact { Stretch { from: line.start, to: line.end } } else { captioned(line) };
+        one.speaks.push(said);
+        one.here.push(said);
     }
     // Meet takes people off its page in a large call, and beside a shared screen. Whoever comes back was there
     // meanwhile.
     for one in &mut all {
         one.here = ends(&one.here);
     }
+    let (nameless, mut all): (Vec<Met>, Vec<Met>) = all.into_iter().partition(|one| is_nameless(&one.name));
+    let in_sight = joined(all.iter().filter(|one| !one.is_user).flat_map(|one| one.here.clone()), 0);
+    // Beside somebody with a name they would be one more than there were.
+    all.extend(nameless.into_iter().map(|one| Met {
+        here: without(one.here, &in_sight),
+        speaks: without(one.speaks, &in_sight),
+        ..one
+    }));
     all
 }
 
@@ -265,6 +287,7 @@ mod tests {
     use super::super::huddle::{Sighting, Window};
     use super::super::meeting::MeetingCode;
     use super::super::portrait::Portrait;
+    use super::super::speech::{Engine, Speech, Word};
     use super::super::transcript::Line;
     use super::super::EpochMs;
     use super::*;
@@ -463,6 +486,33 @@ mod tests {
         lines.lines[2].text = lines.lines[1].text.clone();
         let all = faces(&call(), &[tile(0, "Ana")], &lines, "Davi");
         assert_eq!(speaks(&all), [("Ana", vec![(8000, 9500), (19_000, 21_700), (29_000, 35_000)])]);
+    }
+
+    /// Something listened to the sound of the call afterwards.
+    fn listened() -> FeedEvent {
+        let word = Word { start: 9000, end: 9300, text: "Oi".into() };
+        let speech = Speech { others: vec![word], user: Vec::new() };
+        FeedEvent::Speech { t: START + LENGTH, speech, by: Engine::Apple }
+    }
+
+    #[test]
+    fn a_border_is_as_exact_as_the_words_are() {
+        let lines = [(9000, 12_000, "Ana"), (20_000, 20_100, "Davi")];
+        let of_captions = in_call(&[tile(0, "Você"), tile(0, "Ana")], &lines);
+        assert_eq!(speaks(&of_captions), [("Davi", vec![(19_000, 20_500)]), ("Ana", vec![(8000, 12_000)])]);
+        let of_the_sound = in_call(&[tile(0, "Você"), tile(0, "Ana"), listened()], &lines);
+        assert_eq!(speaks(&of_the_sound), [("Davi", vec![(20_000, 20_500)]), ("Ana", vec![(9000, 12_000)])]);
+    }
+
+    #[test]
+    fn whoever_nobody_could_tell_has_a_face_only_while_nobody_else_is_there() {
+        let events = [tile(20_000, "Ana"), gone(40_000, "Ana"), listened()];
+        let lines = [(5000, 8000, "Outros"), (30_000, 31_000, "Outros"), (39_000, 45_000, "Outros")];
+        let all = in_call(&events, &lines);
+        assert_eq!(here(&all), [("Outros", vec![(5000, 20_000), (40_000, 45_000)]), ("Ana", vec![(20_000, 40_000)])]);
+        assert_eq!(speaks(&all)[0].1, [(5000, 8000), (40_000, 45_000)]);
+        assert_eq!(in_call(&events, &lines[1..2]).len(), 1, "one more than there were");
+        assert_eq!(in_call(&events[1..], &[(5000, 8000, "Others")]).len(), 1, "in the other language too");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! is silent there while Meet has them muted. In a huddle it is not: Slack mutes itself, and not the microphone. In what
 //! leaves the computer it has to be.
 
+use super::call::{captioned, is_out_of_the_sound};
 use super::feed::FeedEvent;
 use super::huddle::people;
 use super::recording::Recording;
@@ -23,9 +24,10 @@ const SEEN_LATE_MS: OffsetMs = 500;
 const UNHEARD_MS: OffsetMs = 1_000;
 
 /// The stretches where the others could hear the user, in order. Meet's button says it. While nobody can see the button,
-/// only what Meet wrote down as said by the user counts, because Meet writes nothing of who is muted. In a huddle it is
-/// while Slack showed them as speaking, and to the end of each sentence that was heard: when Slack stops showing it is not
-/// exact, and would cut off a last word.
+/// only what Meet wrote down as said by the user counts, because Meet writes nothing of who is muted. That something was
+/// heard in the sound does not count: it says nothing of who was muted. In a huddle it is while Slack showed them as
+/// speaking, and to the end of each sentence that was heard: when Slack stops showing it is not exact, and would cut off
+/// a last word.
 pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Transcript) -> Vec<Stretch> {
     let length = recording.duration;
     if recording.code.is_huddle() {
@@ -43,6 +45,7 @@ pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Trans
             readings.push((t - recording.started_at, *muted));
         }
     }
+    let captioned = captioned(recording, events, "");
     let mut open = Vec::new();
     for (i, (at, muted)) in readings.iter().enumerate() {
         let next = readings.get(i + 1);
@@ -62,7 +65,7 @@ pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Trans
                     Some((muted_at, Some(true))) => (*at, muted_at + CAPTIONED_LATE_MS),
                     _ => (at - TOLD_LATE_MS, OffsetMs::MIN),
                 };
-                let own = transcript.lines.iter().filter(|line| line.is_self && line.start >= since);
+                let own = captioned.lines.iter().filter(|line| line.is_self && line.start >= since);
                 open.extend(own.map(|line| Stretch {
                     from: (line.start - CAPTIONED_LATE_MS).max(from),
                     to: (line.end + LAST_WORD_MS).min(to),
@@ -73,13 +76,17 @@ pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Trans
     inside(open, length)
 }
 
-/// The transcript as the others in the call would know it. What Meet wrote down they all heard. That of a huddle has also
-/// what the user said while they were muted.
+/// The transcript as the others in the call would know it. What Meet wrote down they all heard. One that is out of the
+/// sound, as that of a huddle always is, has also what the user said while they were muted.
 pub fn heard_by_all(recording: &Recording, events: &[FeedEvent], mut transcript: Transcript) -> Transcript {
-    if recording.code.is_huddle() {
-        let heard = shown_speaking(recording, events);
-        transcript.lines.retain(|line| !line.is_self || is_heard(line, &heard));
-    }
+    let heard = if recording.code.is_huddle() {
+        shown_speaking(recording, events)
+    } else if is_out_of_the_sound(events) {
+        own_voice(recording, events, &transcript)
+    } else {
+        return transcript;
+    };
+    transcript.lines.retain(|line| !line.is_self || is_heard(line, &heard));
     transcript
 }
 
@@ -108,6 +115,7 @@ fn inside(stretches: impl IntoIterator<Item = Stretch>, length: OffsetMs) -> Vec
 
 #[cfg(test)]
 mod tests {
+    use super::super::caption::{CaptionChange, CaptionRow};
     use super::super::huddle::{transcript, Sighting, Tile, Window};
     use super::super::language::Language;
     use super::super::meeting::MeetingCode;
@@ -125,18 +133,31 @@ mod tests {
         Recording { duration: 60_000, ..call }
     }
 
-    /// The user's stretches in a call of a minute, out of what the button said and when they were captioned.
-    fn heard_in(call: &Recording, readings: &[(i64, Option<bool>)], own_lines: &[(i64, i64)]) -> Vec<(i64, i64)> {
-        let events: Vec<_> =
-            readings.iter().map(|(t, muted)| FeedEvent::Microphone { t: START + t, muted: *muted }).collect();
-        let line = |start, end, is_self| Line { start, end, speaker: "x".into(), is_self, text: "x".into() };
-        let mut lines: Vec<_> = own_lines.iter().map(|(start, end)| line(*start, *end, true)).collect();
-        lines.push(line(50_000, 55_000, false));
-        own_voice(call, &events, &Transcript { lines }).iter().map(|s| (s.from, s.to)).collect()
+    fn button(readings: &[(i64, Option<bool>)]) -> Vec<FeedEvent> {
+        readings.iter().map(|(t, muted)| FeedEvent::Microphone { t: START + t, muted: *muted }).collect()
     }
 
-    fn heard(readings: &[(i64, Option<bool>)], own_lines: &[(i64, i64)]) -> Vec<(i64, i64)> {
-        heard_in(&call(), readings, own_lines)
+    /// A caption whose first word is there at one moment, and its last one at another.
+    fn caption(speaker: &str, (from, to): (i64, i64)) -> Vec<FeedEvent> {
+        let row = |t: i64, words: i64| {
+            let text = (0..words).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ");
+            let rows = vec![CaptionRow { row: from as u64, speaker: speaker.into(), text }];
+            FeedEvent::Captions(CaptionChange { t: START + t, rows, gone: Vec::new() })
+        };
+        let times = (from..to).step_by(1000).chain([to]);
+        times.zip(1..).map(|(t, words)| row(t, words)).collect()
+    }
+
+    /// The user's stretches in a call of a minute, out of what the button said and when they were captioned.
+    fn heard_in(call: &Recording, readings: &[(i64, Option<bool>)], captions: &[(i64, i64)]) -> Vec<(i64, i64)> {
+        let mut events = button(readings);
+        events.extend(captions.iter().flat_map(|caption_of| caption("You", *caption_of)));
+        events.extend(caption("Ana", (50_000, 55_000)));
+        own_voice(call, &events, &captioned(call, &events, "Davi")).iter().map(|s| (s.from, s.to)).collect()
+    }
+
+    fn heard(readings: &[(i64, Option<bool>)], captions: &[(i64, i64)]) -> Vec<(i64, i64)> {
+        heard_in(&call(), readings, captions)
     }
 
     #[test]
@@ -167,8 +188,8 @@ mod tests {
         // The toolbar hides at 10 s, the user mutes with the keyboard at about 26 s, and it is seen at 40 s.
         let readings = [(400, ON), (10_000, UNSEEN), (40_000, MUTED)];
         assert_eq!(heard(&readings, &[]), [(0, 8_500)], "nothing says that they were still heard");
-        let lines = [(9000, 12_000), (20_000, 25_000), (39_500, 39_900)];
-        assert_eq!(heard(&readings, &lines), [(0, 12_800), (18_000, 25_800), (37_500, 38_500)]);
+        let captions = [(9000, 12_000), (20_000, 25_000), (39_500, 39_900)];
+        assert_eq!(heard(&readings, &captions), [(0, 12_800), (18_000, 25_800), (37_500, 38_500)]);
     }
 
     #[test]
@@ -203,6 +224,53 @@ mod tests {
         assert_eq!(heard(&readings, &[(15_000, 16_000)]), [(0, 8_500), (13_000, 16_800), (29_200, 60_000)]);
         // Told again, it is one reading and leaves no hole.
         assert_eq!(heard(&[(400, ON), (10_000, ON)], &[]), [(0, 60_000)]);
+    }
+
+    /// What somebody who listened to the sound afterwards heard the user say.
+    fn heard_in_the_sound(lines: &[(i64, i64)]) -> (FeedEvent, Transcript) {
+        let word = |(start, end): &(i64, i64)| Word { start: *start, end: *end, text: "x".into() };
+        let speech = Speech { others: Vec::new(), user: lines.iter().map(word).collect() };
+        let line = |(start, end): &(i64, i64)| Line {
+            start: *start,
+            end: *end,
+            speaker: "Davi".into(),
+            is_self: true,
+            text: "x".into(),
+        };
+        let lines = lines.iter().map(line).collect();
+        (FeedEvent::Speech { t: START + 90_000, speech, by: Engine::Apple }, Transcript { lines })
+    }
+
+    #[test]
+    fn what_was_heard_in_the_sound_opens_no_microphone() {
+        // Nobody can tell from it whether the user was muted. The button is never seen.
+        let (speech, transcript) = heard_in_the_sound(&[(5000, 9000), (20_000, 21_000)]);
+        let mut events = vec![speech];
+        assert_eq!(own_voice(&call(), &events, &transcript), []);
+        events.extend(caption("You", (20_500, 21_500)));
+        assert_eq!(own_voice(&call(), &events, &transcript), [Stretch { from: 18_500, to: 22_300 }]);
+    }
+
+    #[test]
+    fn what_the_user_said_while_muted_in_a_call_is_told_to_nobody() {
+        // They mute at about 20 s, and speak again at about 40 s.
+        let said = [(5000, 9000), (17_000, 19_500), (18_800, 20_000), (25_000, 26_000), (39_500, 41_000)];
+        let (speech, mut transcript) = heard_in_the_sound(&said);
+        transcript.lines.push(Line {
+            start: 25_000,
+            speaker: "Ana".into(),
+            is_self: false,
+            ..transcript.lines[0].clone()
+        });
+        let mut events = button(&[(400, ON), (20_000, MUTED), (40_000, ON)]);
+        let told = |events: &[FeedEvent]| {
+            let told = heard_by_all(&call(), events, transcript.clone());
+            told.lines.iter().map(|line| (line.speaker.clone(), line.start)).collect::<Vec<_>>()
+        };
+        assert_eq!(told(&events).len(), 6, "what Meet wrote down they all heard");
+        events.push(speech);
+        let own = [5000, 17_000, 39_500].map(|start| ("Davi".to_string(), start));
+        assert_eq!(told(&events), [&own[..], &[("Ana".to_string(), 25_000)]].concat());
     }
 
     fn huddle() -> Recording {

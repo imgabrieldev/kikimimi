@@ -10,7 +10,7 @@ use super::OffsetMs;
 /// What it costs to say that a word is somebody's: how far it is from the moments they spoke in, and no more than this.
 pub(super) const FAR_MS: OffsetMs = 2_000;
 /// What it costs to say that nobody knows whose it is.
-const NOBODY_MS: OffsetMs = 900;
+pub(super) const NOBODY_MS: OffsetMs = 900;
 /// What it costs when Slack showed two people at that moment and this one for longer. Whoever says a word while another
 /// one speaks is shown for that word alone.
 const LONGER_MS: OffsetMs = 300;

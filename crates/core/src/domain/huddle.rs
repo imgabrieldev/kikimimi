@@ -169,7 +169,7 @@ pub fn are_others_unheard(recording: &Recording, events: &[FeedEvent]) -> bool {
 }
 
 /// What was heard in it, as it was written down the last time.
-fn heard(events: &[FeedEvent]) -> Option<&Speech> {
+pub(super) fn heard(events: &[FeedEvent]) -> Option<&Speech> {
     events.iter().rev().find_map(|event| match event {
         FeedEvent::Speech { speech, .. } => Some(speech),
         _ => None,
@@ -177,7 +177,7 @@ fn heard(events: &[FeedEvent]) -> Option<&Speech> {
 }
 
 /// For each word of the user's, after how many silences it comes.
-fn between_silences(words: &[Word]) -> Vec<Option<usize>> {
+pub(super) fn between_silences(words: &[Word]) -> Vec<Option<usize>> {
     let (mut after, mut last) = (0, None);
     let place = |word: &Word| {
         after += usize::from(last.replace(word.end).is_some_and(|last| word.start - last >= THINKS_MS));
