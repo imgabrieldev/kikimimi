@@ -289,6 +289,10 @@ nobody is found in its windows, the app notes how they are built: the kinds of t
 with no text and nobody's name or id (`slack-windows.txt`). It tells as well what changed on the day Slack changes its
 page.
 
+A tap can stop hearing without saying so, and then it gives zeros. Silence looks the same, so zeros alone are only
+doubted after 15 seconds. When Slack's window shows one of the others speaking all the while, four seconds are enough,
+and the tap is opened again. A recording in which others were shown speaking and no word of theirs was heard says so.
+
 A huddle goes to a channel by hand alone. Nothing in Slack's window tells the team's huddle from a private talk.
 
 **Rules out** the pictures of a huddle, one in a browser, one on a macOS older than 14.2, and answering one here.
@@ -381,6 +385,9 @@ The app is in daily use, on real calls. What was measured was measured in the si
 - [ ] **No real huddle was recorded yet.** At every push the app records one on a Mac that GitHub lends, in a stand-in
       for Slack where a computer's voice reads what each one says (`scripts/mac-huddle.sh`). What Slack's own window
       looks like, and when Slack listens and plays, was read in the code of others.
+- [ ] **On macOS 26 the others can go unheard.** In one of about twelve huddles on borrowed Macs the tap gave zeros from
+      the start, and every word stood under the user's name. What makes it fall silent is not known. It is opened again
+      sooner since, and nobody saw yet whether that is enough.
 - [ ] Who is in a huddle is read by the names that Slack's own programmers gave the parts of its window. When they
       change, a huddle has its sound and its words, and nobody has a name. One in Slack's main window is then recorded
       only when it lasts five minutes, or when the user asks for it with "Record".
