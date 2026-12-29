@@ -1,5 +1,5 @@
-//! Colours on a picture in the layout `yuv420p`: the light of every dot, and after it the colours, blue and then red, at
-//! half the resolution.
+//! Colours on a picture in the layout `yuv420p`: the light of every dot, and after it the colours, blue and then red,
+//! at half the resolution.
 
 use crate::domain::video::Size;
 

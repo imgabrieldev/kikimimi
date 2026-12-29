@@ -65,7 +65,8 @@ fn contract(maker: &dyn VideoMaker) {
             heard.borrow_mut().push(share);
             true
         })
-        .unwrap();
+        .unwrap()
+        .files;
     assert_eq!(made.len(), 2, "one for each part");
     assert!(made.iter().all(|video| (1..=MIB).contains(&video.length().unwrap())));
     let heard = heard.into_inner();
@@ -139,7 +140,7 @@ impl Bench {
     }
 
     fn made(&self, order: &VideoOrder) -> Vec<PathBuf> {
-        let made = self.maker.make(order, &|_| true).unwrap();
+        let made = self.maker.make(order, &|_| true).unwrap().files;
         let on_disk = |content| match content {
             Content::OnDisk(path) => path,
             Content::Here(_) => panic!("a video is not held in memory"),
@@ -199,8 +200,8 @@ impl Still {
 /// The app's accent, and what is behind a face.
 const ACCENT: [u8; 3] = [177, 176, 255];
 const TILE: [u8; 3] = [36, 35, 60];
-/// The circles of the first three.
-const ROUNDS: [[u8; 3]; 3] = [[252, 158, 180], [131, 195, 255], [233, 179, 100]];
+/// The circles of Ana, Bia and Caio.
+const ROUNDS: [[u8; 3]; 3] = [[240, 160, 213], [77, 212, 219], [175, 181, 255]];
 
 /// How loud a tone is from one second of a video to another.
 fn loudness(video: &Path, tone: f64, from: f64, to: f64) -> f64 {
@@ -357,7 +358,11 @@ fn a_camera_that_was_turned_off_is_not_a_frozen_face() {
     call.duration = 46_000;
     call.tracks[2] = Track { offset: 0, end: 46_000, ..call.tracks[2].clone() };
     call.tracks.remove(1);
-    let video = &bench.make(&call, &plan(Stretch { from: 0, to: 46_000 }, MIB), &[])[0];
+    let plan = plan(Stretch { from: 0, to: 46_000 }, MIB);
+    let off = bench.maker.make(&order(&call, &plan, &[]), &|_| true).unwrap().cameras_off;
+    let off: Vec<_> = off.iter().map(|off| (off.track.as_str(), off.from / 1000, off.to / 1000)).collect();
+    assert_eq!(off, [("camera-01", 15, 30)], "and the player is told");
+    let video = &bench.make(&call, &plan, &[])[0];
     let seen = [1.0, 15.5, 17.0, 29.0, 30.5, 45.0].map(|at| colour(video, at, 0.1, 0.1));
     assert_eq!(seen, ["Bia", "Bia", "nobody", "nobody", "Bia", "Bia"]);
 }

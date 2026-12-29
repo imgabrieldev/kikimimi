@@ -394,7 +394,11 @@ impl Desk {
         if matches!(event, FeedEvent::Agenda { .. }) {
             self.new_agenda();
         } else if of_the_call {
-            self.with_recorder(|recorder| recorder.event(event));
+            let account = self.reception.name_of_calling();
+            self.with_recorder(|recorder| {
+                recorder.set_account(account);
+                recorder.event(event)
+            });
         }
     }
 
@@ -645,11 +649,16 @@ impl Desk {
         // Nobody can play one side alone. It becomes part of the sound soon after the huddle.
         opened.recording.tracks.retain(|track| track.side().is_none());
         let files: Vec<_> = opened.recording.tracks.iter().map(|track| self.file(id, &track.file_name())).collect();
+        for i in 0..opened.recording.tiles.len() {
+            opened.recording.tiles[i].at = opened.recording.named_from(&opened.recording.tiles[i]);
+        }
         let own_name = self.settings().own_name;
         let faces = library::faces(self.ports.store.as_ref(), &opened, &own_name).map_err(text)?;
         let screens = opened.recording.tracks.iter().filter(|track| shows_screen(track)).map(|track| &track.name);
         let screens = json!(screens.collect::<Vec<_>>());
+        let own_names = json!(opened.recording.own_names(&own_name));
         let mut answer = json!(opened);
+        answer["own_names"] = own_names;
         answer["faces"] = faces.iter().map(|face| self.face(id, face)).collect();
         answer["screens"] = screens;
         // The app's window opens it in the Finder.

@@ -15,7 +15,7 @@ use recorder_core::domain::huddle::{Sighting, Tile, Window};
 use recorder_core::domain::language::Language::Portuguese;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::Trouble;
-use recorder_core::domain::recording::{Recording, RecordingState};
+use recorder_core::domain::recording::{CameraOff, Recording, RecordingState};
 use recorder_core::domain::transcript::{Line, Transcript};
 use recorder_core::domain::video::Stretch;
 use recorder_core::ports::driven::recording_store::RecordingStore;
@@ -111,6 +111,8 @@ impl Bench {
 #[test]
 fn a_call_has_its_video_after_it_ends_and_the_screens_hear_how_it_goes() {
     let b = bench(MemoryVideoMaker::default());
+    let off = CameraOff { track: "camera-00".into(), from: 1000, to: 12_000 };
+    b.maker.cameras_off.lock().unwrap().push(off.clone());
     let call = b.ended(0);
     assert!(b.turn() && !b.turn());
     let told: Vec<Value> = b.told.lock().unwrap().iter().map(|told| told["video"].clone()).collect();
@@ -124,6 +126,7 @@ fn a_call_has_its_video_after_it_ends_and_the_screens_hear_how_it_goes() {
     );
     assert_eq!(made.when, "quarta, 23 de dezembro, 11:30", "and not a name that the user can change afterwards");
     assert!(b.store.video(&call.id).is_ok() && !b.kept(&call).video_due);
+    assert_eq!(b.kept(&call).cameras_off, [off], "whoever made it has seen every picture");
     // As when the app opens again.
     b.videos.enlist(&call.id);
     assert!(!b.turn());

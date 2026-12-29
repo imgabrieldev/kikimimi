@@ -1,5 +1,5 @@
-//! The border of whoever speaks. It is put on a copy of each picture on its way through, so all that can be is worked out
-//! before: which bytes of the picture it is.
+//! The border of whoever speaks. It is put on a copy of each picture on its way through, so all that can be is worked
+//! out before: which bytes of the picture it is.
 
 use std::ops::Range;
 

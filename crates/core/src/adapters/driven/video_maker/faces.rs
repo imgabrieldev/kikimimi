@@ -1,12 +1,15 @@
 //! The tile of somebody without a camera: their picture cut round, or their initials in a colour of their own.
 
+use std::collections::BTreeSet;
+
 use super::labels;
 use super::paint::{Colour, Patch};
+use crate::domain::faces::Face;
 use crate::domain::video::Size;
 
 /// As in the player, `oklch(.27 .045 285)`: a little lighter than the ground.
 const TILE: [u8; 3] = [36, 35, 60];
-/// The app's `HUES` in `words.js`, at the light that `.av` has.
+/// The app's `HUES` in `words.js`, at the light that `.av` has, in the same order: a name has one colour in both.
 const ROUNDS: [[u8; 3]; 10] = [
     [252, 158, 180],
     [131, 195, 255],
@@ -61,13 +64,28 @@ impl Portrait {
     }
 }
 
-/// Somebody's tile. `who` is their place among the faces, which their colour comes from, and `below` how much of the
-/// tile's height their name takes.
-pub fn face(size: Size, below: usize, who: usize, name: &str, portrait: Option<&Portrait>) -> Patch {
+/// Which colour each of them has: the one that the app has for that name too, or the next that is free. The user is the
+/// last to choose, since the app has no colour for them.
+pub fn colours(faces: &[Face]) -> Vec<usize> {
+    let mut colours = vec![0; faces.len()];
+    let mut used = BTreeSet::new();
+    let (user, others): (Vec<usize>, Vec<usize>) = (0..faces.len()).partition(|who| faces[*who].is_user);
+    for who in others.into_iter().chain(user) {
+        let hash = |all: u32, letter: char| all.wrapping_mul(31).wrapping_add(letter.into());
+        let own = faces[who].name.chars().fold(7, hash) as usize;
+        let mut free = (own..own + ROUNDS.len()).map(|colour| colour % ROUNDS.len());
+        colours[who] = free.find(|colour| !used.contains(colour)).unwrap_or(own % ROUNDS.len());
+        used.insert(colours[who]);
+    }
+    colours
+}
+
+/// Somebody's tile. `colour` is one of [`colours`], and `below` how much of the tile's height their name takes.
+pub fn face(size: Size, below: usize, colour: usize, name: &str, portrait: Option<&Portrait>) -> Patch {
     if let Some(portrait) = portrait {
         return tile(size, below, |side| Box::new(move |x, y| portrait.scaled(side, x, y)));
     }
-    let round = Colour::of(ROUNDS[who % ROUNDS.len()]);
+    let round = Colour::of(ROUNDS[colour]);
     tile(size, below, |side| {
         let ink = labels::in_the_middle(&initials(name), side as f32 * LETTERS, side).unwrap_or_else(|| nobody(side));
         Box::new(move |x, y| round.under(Colour::of(INITIALS), ink[y * side + x]))
@@ -148,13 +166,31 @@ mod tests {
 
     #[test]
     fn everybody_has_a_circle_of_their_own_colour_on_a_dark_tile() {
-        for who in [0, 1, 9, 10] {
-            let patch = face(SIZE, 0, who, "Ana Lima", None);
-            assert!(is(dot(&patch, 160, 60), ROUNDS[who % 10]), "{who}: {:?}", dot(&patch, 160, 60));
+        for colour in [0, 1, 9] {
+            let patch = face(SIZE, 0, colour, "Ana Lima", None);
+            assert!(is(dot(&patch, 160, 60), ROUNDS[colour]), "{colour}: {:?}", dot(&patch, 160, 60));
             assert!([(4, 4), (315, 175), (160, 40), (100, 90)].iter().all(|(x, y)| is(dot(&patch, *x, *y), TILE)));
             let row: Vec<u8> = (120..200).map(|x| dot(&patch, x, 90)[0]).collect();
             assert!(row.iter().any(|light| *light < 60), "the letters are in it: {row:?}");
         }
+    }
+
+    #[test]
+    fn a_name_has_the_colour_that_it_has_in_the_app() {
+        let named = |name: &str| Face {
+            name: name.into(),
+            is_user: name == "Davi",
+            here: Vec::new(),
+            speaks: Vec::new(),
+            picture: None,
+        };
+        let of = |names: &[&str]| colours(&names.iter().map(|name| named(name)).collect::<Vec<_>>());
+        // As `hue` in `words.js` says it.
+        assert_eq!(of(&["Ana Lima", "Bia", "Caio Reis", "Duda Ramos", "Zé 🎉"]), [4, 5, 2, 9, 3]);
+        assert_eq!(of(&["Davi", "Bia", "Ana"]), [6, 5, 9], "Davi and Bia have the same one, and the user gives way");
+        let many: Vec<String> = (0..12).map(|i| format!("P{i}")).collect();
+        let all = of(&many.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(all[..10].iter().collect::<BTreeSet<_>>().len(), 10, "{all:?}");
     }
 
     #[test]

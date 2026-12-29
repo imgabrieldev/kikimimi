@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use super::faces::Face;
 use super::feed::TrackMedia;
-use super::recording::{Recording, Track};
+use super::recording::{CameraOff, Recording, Track};
 use super::video::{Size, Stretch};
 use super::OffsetMs;
 
@@ -17,8 +17,6 @@ const LEAST_SHOT_MS: OffsetMs = 1_000;
 /// A face that comes or goes is not in sight at once when something else changed less than this before. Each change
 /// starts a program, and in a call of many somebody always comes or goes.
 const LEAST_FACES_MS: OffsetMs = 5_000;
-/// The page names a tile a little after it changed hands.
-const NAMED_LATE_MS: OffsetMs = 500;
 /// How much of the width, in hundredths, the cameras take beside a shared screen.
 const BESIDE_SCREEN: u32 = 18;
 /// More tiles than these are too small to tell who is in them. Beside a shared screen they are in one column.
@@ -38,6 +36,7 @@ pub struct Look {
     size: Size,
     /// When there is something to see in it, in the file's own time.
     seen: Vec<Stretch>,
+    length: OffsetMs,
 }
 
 impl Look {
@@ -57,8 +56,23 @@ impl Look {
         if is_screen(size) || on < LEAST_ON_MS {
             seen = vec![whole];
         }
-        Self { size, seen }
+        Self { size, seen, length: whole.to }
     }
+}
+
+/// When each camera was off although its file goes on. The player has only a file that stands still, and no way to know
+/// why.
+pub fn cameras_off(recording: &Recording, looks: &BTreeMap<String, Look>) -> Vec<CameraOff> {
+    let of_a_track = |track: &Track| {
+        let look = looks.get(&track.name)?;
+        let ends = look.seen.iter().map(|seen| seen.to);
+        let begins = look.seen.iter().skip(1).map(|seen| seen.from).chain([look.length]);
+        let holes = ends.zip(begins).filter(|(from, to)| from < to);
+        let off =
+            |(from, to)| CameraOff { track: track.name.clone(), from: track.offset + from, to: track.offset + to };
+        Some(holes.map(off).collect::<Vec<_>>())
+    };
+    recording.tracks.iter().filter_map(of_a_track).flatten().collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,11 +163,11 @@ pub fn shots(
     own_name: &str,
     frame: Size,
 ) -> Vec<Shot> {
-    let length = recording.duration;
+    let (length, own_names) = (recording.duration, recording.own_names(own_name));
     let mut shots: Vec<Shot> = Vec::new();
     for (from, settled) in changes(recording, looks, faces) {
         let seen = seen_at(recording, looks, own_name, settled);
-        let tiles = tiles(sitters(seen, faces, settled), faces, from, frame);
+        let tiles = tiles(sitters(seen, faces, &own_names, settled), faces, from, frame);
         match shots.last_mut() {
             Some(before) if before.looks_like(&tiles) => {}
             last => {
@@ -171,7 +185,7 @@ pub fn shots(
 fn changes(recording: &Recording, looks: &BTreeMap<String, Look>, faces: &[Face]) -> Vec<(OffsetMs, OffsetMs)> {
     let both_ends = |stretch: Stretch| [stretch.from, stretch.to];
     let cameras = recording.tracks.iter().flat_map(|track| seen_of(track, looks)).flat_map(both_ends);
-    let names = recording.tiles.iter().map(|tile| tile.at - NAMED_LATE_MS);
+    let names = recording.tiles.iter().map(|name| recording.named_from(name));
     let people = faces.iter().flat_map(|face| face.here.iter().copied()).flat_map(both_ends);
     let mut moments: Vec<_> = cameras.chain(names).map(|at| (at, false)).chain(people.map(|at| (at, true))).collect();
     let is_in_time = |at: OffsetMs| at > 0 && at <= recording.duration - LEAST_SHOT_MS;
@@ -218,7 +232,7 @@ fn seen_at<'a>(
             continue;
         }
         let own = file.media == TrackMedia::OwnCamera;
-        let named = |name: &&super::recording::TileName| name.tile == file.tile() && name.at - NAMED_LATE_MS <= at;
+        let named = |name: &&super::recording::TileName| name.tile == file.tile() && recording.named_from(name) <= at;
         let name = match recording.tiles.iter().rfind(named) {
             _ if own => own_name.to_string(),
             known => known.map(|tile| tile.name.clone()).unwrap_or_default(),
@@ -246,20 +260,17 @@ pub fn is_screen(size: Size) -> bool {
 }
 
 /// Who has a tile at a moment, in the order in which they came. A camera that nobody is known to have is after them.
-fn sitters<'a>(seen: Vec<Seen<'a>>, faces: &[Face], at: OffsetMs) -> Vec<Sitter<'a>> {
+fn sitters<'a>(seen: Vec<Seen<'a>>, faces: &[Face], own_names: &[&str], at: OffsetMs) -> Vec<Sitter<'a>> {
     let of_a_picture = |seen: Seen<'a>| {
-        let is_own = seen.file.media == TrackMedia::OwnCamera;
+        // The user can be in the call twice, and their other device is one more camera there.
+        let is_own = seen.file.media == TrackMedia::OwnCamera || own_names.contains(&seen.name.as_str());
         let is_theirs = |face: &Face| if is_own { face.is_user } else { !face.is_user && face.name == seen.name };
         let who = faces.iter().position(is_theirs).filter(|_| !is_screen(seen.size));
         Sitter { who, name: seen.name.clone(), seen: Some(seen) }
     };
     let mut sitters: Vec<Sitter> = seen.into_iter().map(of_a_picture).collect();
     for (who, face) in faces.iter().enumerate().filter(|(_, face)| is_among(at, &face.here)) {
-        // A shared screen is no camera of theirs. What it is called, when nobody of that name ever spoke, is no person.
-        let is_in_sight = |sitter: &Sitter| {
-            sitter.who == Some(who) || sitter.is_screen() && sitter.name == face.name && face.speaks.is_empty()
-        };
-        if !sitters.iter().any(is_in_sight) {
+        if !sitters.iter().any(|sitter| sitter.who == Some(who)) {
             sitters.push(Sitter { who: Some(who), name: face.name.clone(), seen: None });
         }
     }
@@ -486,10 +497,13 @@ mod tests {
             ]
         );
         assert_eq!(at(&call.shots()[3].tiles[1]), 150_000, "from the first picture after the hole");
+        let off = |from, to| CameraOff { track: "camera-01".into(), from, to };
+        assert_eq!(cameras_off(&call.0, &call.1), [off(70_000, 160_000), off(210_000, 300_000)], "in the call's time");
         let short = Call::of(60_000)
             .camera("camera-00", 0, 60_000)
             .with_pictures("camera-00", &[(0, 20_000), (29_000, 51_000)]);
         assert_eq!(short.story(), ["0-60000 camera-00"], "a bad connection is not a camera turned off");
+        assert_eq!(cameras_off(&short.0, &short.1), []);
     }
 
     #[test]
@@ -497,7 +511,9 @@ mod tests {
         let slides = [(0, 2000), (60_000, 61_000), (200_000, 203_000)];
         let call = |size| {
             let call = Call::of(300_000).file("camera-00", TrackMedia::Camera, size, 0, 300_000);
-            call.with_pictures("camera-00", &slides).story()
+            let call = call.with_pictures("camera-00", &slides);
+            assert_eq!(cameras_off(&call.0, &call.1), []);
+            call.story()
         };
         assert_eq!(call(SCREEN), ["0-300000 camera-00"]);
         assert_eq!(call(CAMERA), ["0-300000 camera-00"], "one as small as a camera too");
@@ -603,17 +619,29 @@ mod tests {
     }
 
     #[test]
-    fn the_users_camera_is_theirs_whatever_somebody_else_is_called() {
+    fn every_camera_of_the_users_is_theirs() {
         let call = Call::of(60_000)
             .person("Davi", 0, 60_000, 0)
             .file("camera-00", TrackMedia::OwnCamera, CAMERA, 0, 60_000)
             .camera("camera-01", 0, 60_000)
             .named(0, "camera-01", "Davi");
         let who = |call: &Call| call.shots()[0].tiles.iter().map(|tile| tile.who).collect::<Vec<_>>();
-        assert_eq!((call.story().len(), who(&call)), (1, vec![Some(0), None]));
-        let mut other = Call::of(60_000).person("Davi", 0, 60_000, 0).camera("camera-01", 0, 60_000);
-        other = other.named(0, "camera-01", "Davi");
-        assert_eq!(other.story(), ["0-60000 Davi,camera-01"], "and it does not hide them");
+        assert_eq!((call.story().len(), who(&call)), (1, vec![Some(0), Some(0)]), "with a phone in there too");
+        let named = |name: &str| {
+            let call = Call::of(60_000).person("Davi", 0, 60_000, 0).camera("camera-01", 0, 60_000);
+            let mut call = call.named(0, "camera-01", name);
+            call.0.account_name = "Davi Melo".into();
+            call.story()
+        };
+        assert_eq!([named("Davi"), named("Davi Melo")], [["0-60000 camera-01"]; 2], "or with nothing but a phone");
+        assert_eq!(named("You"), ["0-60000 Davi,camera-01"], "a guest can go by that");
+    }
+
+    #[test]
+    fn who_turns_the_camera_on_is_not_there_twice_until_it_has_a_name() {
+        let call = Call::of(60_000).person("Ana", 0, 60_000, 0).camera("camera-00", 10_000, 60_000);
+        let call = call.named(11_500, "camera-00", "Ana");
+        assert_eq!(call.story(), ["0-10000 Ana", "10000-60000 camera-00"]);
     }
 
     #[test]
@@ -692,13 +720,10 @@ mod tests {
 
     #[test]
     fn who_shares_a_screen_without_a_camera_is_beside_it() {
-        let screen = |spoken| {
-            let call = Call::of(60_000).person("Ana", 0, 60_000, spoken).named(0, "camera-00", "Ana");
-            call.file("camera-00", TrackMedia::Camera, SCREEN, 0, 60_000)
-        };
-        assert_eq!(screen(2000).story(), ["0-60000 Ana,camera-00"]);
-        assert_eq!(screen(2000).shots()[0].tiles[1].who, None, "the screen itself does not speak");
-        assert_eq!(screen(0).story(), ["0-60000 camera-00"], "what only the screen is called is no person");
+        let call = Call::of(60_000).person("Ana", 0, 60_000, 0).named(0, "camera-00", "Ana");
+        let call = call.file("camera-00", TrackMedia::Camera, SCREEN, 0, 60_000);
+        assert_eq!(call.story(), ["0-60000 Ana,camera-00"]);
+        assert_eq!(call.shots()[0].tiles[1].who, None, "the screen itself does not speak");
     }
 
     #[test]

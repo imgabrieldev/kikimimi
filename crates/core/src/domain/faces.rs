@@ -10,19 +10,20 @@ use super::huddle::people;
 use super::mosaic::is_screen;
 use super::recording::{Recording, Track};
 use super::speaker::read_speaker;
-use super::transcript::Transcript;
+use super::transcript::{Line, Transcript};
 use super::video::{joined, Size, Stretch};
 use super::OffsetMs;
 
 /// How much later than it was said a caption shows. It is up to two seconds, and a border has to be right most of the
 /// time, where what decides of the user's microphone has to be right at the worst of times.
 const CAPTIONED_LATE_MS: OffsetMs = 1_000;
+/// How long a word takes. A short caption comes whole, and then its end is no later than its start.
+const WORD_MS: OffsetMs = 300;
 /// A silence this long is a breath, and whoever takes one still speaks.
 const BREATH_MS: OffsetMs = 1_000;
 /// Even a "yes" is seen.
 const SHORTEST_MS: OffsetMs = 500;
-/// Whoever is away for less than this was there all along: Meet moves its tiles, and can show another name in one of them
-/// for a moment.
+/// Whoever is out of a huddle's window for less than this was there all along.
 const AWAY_MS: OffsetMs = 5_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,8 +99,8 @@ fn inside(stretches: Vec<Stretch>, length: OffsetMs) -> Vec<Stretch> {
     inside.filter(|one| one.from < one.to).collect()
 }
 
-/// The one of this name among them, who is met here if nobody of it was. The user is one, whatever they are called. They
-/// can be in there twice, and on the other device Meet calls them by their name.
+/// The one of this name among them, who is met here if nobody of it was. The user is one, whatever they are called.
+/// They can be in there twice, and on the other device Meet calls them by their name.
 fn met<'a>(all: &'a mut Vec<Met>, name: &str, is_user: bool) -> &'a mut Met {
     let is_same = |one: &Met| one.name == name || (is_user && one.is_user);
     let place = all.iter().position(is_same).unwrap_or_else(|| {
@@ -111,32 +112,36 @@ fn met<'a>(all: &'a mut Vec<Met>, name: &str, is_user: bool) -> &'a mut Met {
 
 /// By their tiles, and by what was said by whoever had none.
 fn in_meet(recording: &Recording, events: &[FeedEvent], transcript: &Transcript, own_name: &str) -> Vec<Met> {
+    let own_names = recording.own_names(own_name);
     let mut all = Vec::new();
     for tile in tiles(recording, events) {
-        let is_user = tile.is_own || is_users(recording, tile.name, own_name);
+        let is_label = read_speaker(tile.name).is_self && !recording.is_of_another(tile.name);
+        let is_user = tile.is_own || is_label || own_names.contains(&tile.name);
         let shown = read_speaker(tile.name).name;
         let name = if is_user && !own_name.is_empty() { own_name } else { &shown };
         let one = met(&mut all, name, is_user);
         one.label = tile.name.to_string();
         one.here.push(Stretch { from: tile.from, to: tile.to.unwrap_or(recording.duration) });
     }
-    let with_tile = all.len();
     for line in &transcript.lines {
-        let said = Stretch { from: line.start - CAPTIONED_LATE_MS, to: line.end };
-        let one = met(&mut all, &line.speaker, line.is_self);
-        one.speaks.push(said);
-        one.here.push(said);
+        let is_user = line.is_self || own_names.contains(&line.speaker.as_str());
+        let one = met(&mut all, &line.speaker, is_user);
+        one.speaks.push(captioned(line));
+        one.here.push(captioned(line));
     }
-    for one in &mut all[with_tile..] {
+    // Meet takes people off its page in a large call, and beside a shared screen. Whoever comes back was there
+    // meanwhile.
+    for one in &mut all {
         one.here = ends(&one.here);
     }
     all
 }
 
-/// Whether a tile with this on it is the user's. A guest can type any name, and that of Meet's for the user too.
-fn is_users(recording: &Recording, label: &str, own_name: &str) -> bool {
-    let is_label = read_speaker(label).is_self && !recording.is_of_another(label);
-    is_label || (!own_name.is_empty() && label == own_name)
+/// When a line was said. Whoever goes to its start in the player sees who says it.
+fn captioned(line: &Line) -> Stretch {
+    let from = line.start - CAPTIONED_LATE_MS;
+    let words = line.text.split_whitespace().count() as OffsetMs;
+    Stretch { from, to: line.end.max(from + words * WORD_MS).max(line.start + SHORTEST_MS) }
 }
 
 /// From the first of these to the last.
@@ -195,12 +200,13 @@ fn tiles<'a>(recording: &Recording, events: &'a [FeedEvent]) -> Vec<Tile<'a>> {
 /// when they spoke.
 fn in_huddle(recording: &Recording, events: &[FeedEvent], transcript: &Transcript, own_name: &str) -> Vec<Met> {
     let has_words = |is_user: bool| transcript.lines.iter().any(|line| line.is_self == is_user);
+    let hidden = hidden(recording, events);
     let mut all: Vec<Met> = Vec::new();
     for person in people(recording, events).into_iter().filter(|person| person.is_user || !person.name.is_empty()) {
         let shown = if person.is_user { read_speaker(&person.name).name } else { person.name };
         let name = if person.is_user && !own_name.is_empty() { own_name } else { &shown };
         let one = met(&mut all, name, person.is_user);
-        one.here.extend(person.seen);
+        one.here.extend(person.seen.into_iter().map(|seen| through(seen, &hidden)));
         if !has_words(person.is_user) {
             one.speaks.extend(person.spoke);
         }
@@ -221,6 +227,27 @@ fn in_huddle(recording: &Recording, events: &[FeedEvent], transcript: &Transcrip
         nameless.speaks = nameless.speaks.iter().flat_map(|said| without(vec![*said], &in_sight)).collect();
     }
     all
+}
+
+/// When no window of Slack's had the huddle in it. Whoever closes it is still in there, and macOS lists only the
+/// windows of the desktop in sight.
+fn hidden(recording: &Recording, events: &[FeedEvent]) -> Vec<Stretch> {
+    let has_people = |event: &FeedEvent| match event {
+        FeedEvent::Huddle { t, seen } => {
+            Some((t - recording.started_at, seen.window.as_ref().is_some_and(|window| !window.tiles.is_empty())))
+        }
+        _ => None,
+    };
+    let sightings: Vec<_> = events.iter().filter_map(has_people).collect();
+    let ends = sightings.iter().skip(1).map(|(at, _)| *at).chain([recording.duration]);
+    let each = sightings.iter().zip(ends).filter(|((_, has_people), _)| !has_people);
+    joined(each.map(|((from, _), to)| Stretch { from: *from, to: to.max(*from) }), 0)
+}
+
+/// Whoever was in sight until the window went is taken to be there until it is back, and says who is.
+fn through(seen: Stretch, hidden: &[Stretch]) -> Stretch {
+    let went = hidden.iter().filter(|hidden| (seen.from..=seen.to).contains(&hidden.from)).map(|hidden| hidden.to);
+    Stretch { to: went.fold(seen.to, OffsetMs::max), ..seen }
 }
 
 /// What is left of these when the others are taken out of them.
@@ -314,12 +341,10 @@ mod tests {
         let whole = vec![(0, LENGTH)];
         assert_eq!(
             here(&in_call(&events, &[])),
-            [
-                ("Davi", whole.clone()),
-                ("Bia", vec![(10_000, 30_000), (50_000, LENGTH)]),
-                ("Ana", vec![(20_000, LENGTH)])
-            ],
+            [("Davi", whole.clone()), ("Bia", vec![(10_000, LENGTH)]), ("Ana", vec![(20_000, LENGTH)])],
+            "Meet takes whoever is there off its page too, and only who does not come back is gone"
         );
+        assert_eq!(here(&in_call(&events[..4], &[]))[1], ("Bia", vec![(10_000, 30_000)]));
         let never_told = here(&in_call(&events[..3], &[])).into_iter().map(|(_, here)| here[0].1).collect::<Vec<_>>();
         assert_eq!(never_told, [LENGTH; 3], "a log that says nothing of who went");
     }
@@ -363,12 +388,18 @@ mod tests {
         }
         let unnamed = faces(&call(), &[tile(0, "Você")], &said(&[]), "");
         assert_eq!((unnamed[0].name.as_str(), unnamed[0].is_user), ("Você", true));
+        let on_two = faces(&call(), &[tile(0, "Davi (You)"), tile_of(0, "phone", "Davi", None)], &said(&[]), "");
+        assert_eq!((on_two.len(), on_two[0].is_user), (1, true), "nor does anybody know their name");
         let renamed = faces(&call(), &[tile(0, "Você")], &said(&[(9000, 9000, "Davi")]), "Davi Melo");
-        assert_eq!(speaks(&renamed), [("Davi Melo", vec![(8000, 9000)])], "a transcript has the name of its day");
+        assert_eq!(speaks(&renamed), [("Davi Melo", vec![(8000, 9500)])], "a transcript has the name of its day");
         let mut lines = said(&[(9000, 9000, "Davi"), (20_000, 20_000, "Davi")]);
         lines.lines[1].is_self = false;
         let twice = faces(&call(), &[tile(0, "Você"), tile_of(0, "phone", "Davi", None)], &lines, "Davi");
-        assert_eq!(speaks(&twice), [("Davi", vec![(8000, 9000), (19_000, 20_000)])], "with a phone in there too");
+        assert_eq!(speaks(&twice), [("Davi", vec![(8000, 9500), (19_000, 20_500)])], "with a phone in there too");
+        lines.lines[1].speaker = "Davi Melo".into();
+        let account = Recording { account_name: "Davi Melo".into(), ..call() };
+        let elsewhere = faces(&account, &[tile(0, "Davi Melo")], &lines, "Davi");
+        assert_eq!(speaks(&elsewhere), speaks(&twice), "and Meet shows the name of the account");
     }
 
     #[test]
@@ -406,8 +437,8 @@ mod tests {
         let all = in_call(&[tile(0, "Ana"), gone(20_000, "Ana")], &lines);
         assert_eq!(
             here(&all),
-            [("Ana", vec![(0, 20_000), (29_000, 31_000)]), ("Caio", vec![(9000, 45_000)])],
-            "and whoever speaks after their tile went is there for that"
+            [("Ana", vec![(0, 31_000)]), ("Caio", vec![(9000, 45_000)])],
+            "and whoever speaks after their tile went had not gone"
         );
     }
 
@@ -421,8 +452,17 @@ mod tests {
             (30_000, 30_000, "Ana"),
         ];
         let all = in_call(&[tile(0, "Ana"), tile(0, "Bia")], &lines);
-        let spoke = vec![(0, 500), (9000, 15_000), (16_100, 18_000), (29_000, 30_000)];
+        let spoke = vec![(0, 700), (9000, 15_000), (16_100, 18_000), (29_000, 30_500)];
         assert_eq!(speaks(&all), [("Ana", spoke), ("Bia", vec![])]);
+    }
+
+    #[test]
+    fn a_caption_that_came_whole_has_a_border_for_as_long_as_its_words_take() {
+        let mut lines = said(&[(9000, 9000, "Ana"), (20_000, 20_000, "Ana"), (30_000, 35_000, "Ana")]);
+        lines.lines[1].text = "Eu vejo isso com a Bia hoje à tarde".into();
+        lines.lines[2].text = lines.lines[1].text.clone();
+        let all = faces(&call(), &[tile(0, "Ana")], &lines, "Davi");
+        assert_eq!(speaks(&all), [("Ana", vec![(8000, 9500), (19_000, 21_700), (29_000, 35_000)])]);
     }
 
     #[test]
@@ -468,6 +508,28 @@ mod tests {
         assert!(all[0].is_user && !all[1].is_user);
         let last = in_a_huddle(&events, &[(LENGTH - 100, LENGTH, "Ana")]);
         assert_eq!(speaks(&last)[1].1, [(LENGTH - 500, LENGTH)], "a word at the very end is seen too");
+    }
+
+    #[test]
+    fn nobody_leaves_a_huddle_when_its_window_does() {
+        let FeedEvent::Huddle { t, seen: mut nothing } = seen(20_000, &[]) else { unreachable!() };
+        nothing.window = None;
+        let unread = FeedEvent::Huddle { t, seen: nothing };
+        let away = [seen(0, &["Davi (you)", "Ana", "Bia"]), seen(10_000, &[]), unread];
+        let whole = |name| (name, vec![(0, LENGTH)]);
+        assert_eq!(here(&in_a_huddle(&away, &[])), [whole("Davi"), whole("Ana"), whole("Bia")]);
+        let back = [&away[..], &[seen(40_000, &["Davi (you)", "Ana"])]].concat();
+        let all = in_a_huddle(&back, &[(30_000, 31_000, "Outros")]);
+        assert_eq!(here(&all), [whole("Davi"), whole("Ana"), ("Bia", vec![(0, 40_000)])], "until it says who left");
+        let alone = [seen(0, &["Davi (you)", "Ana"]), seen(5000, &["Davi (you)"]), seen(10_000, &[])];
+        assert_eq!(here(&in_a_huddle(&alone, &[]))[1], ("Ana", vec![(0, 5000)]), "who left before that did leave");
+    }
+
+    #[test]
+    fn whoever_is_out_of_a_huddles_window_for_a_moment_was_there_all_along() {
+        let away = |back| [seen(0, &["Davi (you)", "Ana"]), seen(10_000, &["Davi (you)"]), seen(back, &["Ana"])];
+        assert_eq!(here(&in_a_huddle(&away(15_000), &[]))[1], ("Ana", vec![(0, LENGTH)]));
+        assert_eq!(here(&in_a_huddle(&away(15_001), &[]))[1], ("Ana", vec![(0, 10_000), (15_001, LENGTH)]));
     }
 
     #[test]

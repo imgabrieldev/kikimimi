@@ -7,10 +7,16 @@ use super::feed::TrackMedia;
 use super::huddle::Side;
 use super::meeting::{MeetingCode, UNNAMED_HUDDLE};
 use super::portrait::Portrait;
+use super::speaker::is_self_label;
 use super::{EpochMs, OffsetMs};
 
 /// When a picture changes hands, the page can read the next one's name over it for a moment.
 const SETTLED_MS: OffsetMs = 5_000;
+/// The page names a tile a little after it changed hands.
+const NAMED_LATE_MS: OffsetMs = 500;
+/// The first name of a camera comes later than that: the file begins with its first picture, and the page looks once a
+/// second.
+const FIRST_NAMED_LATE_MS: OffsetMs = 1_500;
 /// What a side of a huddle is kept as while it comes: samples of 16 bits in one channel, and nothing around them.
 const SAMPLES: &str = "audio/pcm;rate=";
 
@@ -135,6 +141,15 @@ pub struct TileName {
     pub name: String,
 }
 
+/// A stretch in which the file of a camera goes on without pictures, because the camera was turned off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameraOff {
+    /// The name of its track.
+    pub track: String,
+    pub from: OffsetMs,
+    pub to: OffsetMs,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recording {
     pub id: RecordingId,
@@ -151,6 +166,13 @@ pub struct Recording {
     /// The pictures of who had one in Meet and no camera on.
     #[serde(default)]
     pub portraits: Vec<Portrait>,
+    /// Known once the one video was made, since that reads every picture.
+    #[serde(default)]
+    pub cameras_off: Vec<CameraOff>,
+    /// The name of the account that the call was taken with. Meet shows it to the others, and it can be another one
+    /// than the user goes by in the app.
+    #[serde(default)]
+    pub account_name: String,
     /// The files were rewritten so that a player can jump in them at once.
     #[serde(default)]
     pub seekable: bool,
@@ -185,6 +207,8 @@ impl Recording {
             tracks: Vec::new(),
             tiles: Vec::new(),
             portraits: Vec::new(),
+            cameras_off: Vec::new(),
+            account_name: String::new(),
             seekable: false,
             video_due: true,
             copy_due: true,
@@ -219,6 +243,21 @@ impl Recording {
         }
         self.tiles.push(TileName { at, tile: tile.to_string(), name: name.to_string() });
         true
+    }
+
+    /// From when on the picture of a tile was that of the person with this name. The page reads it later.
+    pub fn named_from(&self, name: &TileName) -> OffsetMs {
+        let began = self.tracks.iter().filter(|track| track.tile() == name.tile).map(|track| track.offset).min();
+        let before = self.tiles.iter().take_while(|one| *one != name).any(|one| one.tile == name.tile);
+        let first = began.filter(|began| !before && name.at <= began + FIRST_NAMED_LATE_MS);
+        first.unwrap_or(OffsetMs::MAX).min(name.at - NAMED_LATE_MS)
+    }
+
+    /// What the user is called on a tile of theirs, as far as it is known. Meet's own word for them is not among these:
+    /// a guest can go by that.
+    pub fn own_names<'a>(&'a self, own_name: &'a str) -> Vec<&'a str> {
+        let known = [own_name, &self.account_name].into_iter();
+        known.filter(|name| !name.is_empty() && !is_self_label(name)).collect()
     }
 
     /// Whether this name stood under somebody else's picture. A guest can type any, and that of Meet's for the user too.
@@ -309,6 +348,34 @@ mod tests {
         assert!(recording.name_tile(4000, "camera-00", "Bia"));
         assert!(recording.name_tile(6000, "camera-00", "Ana"));
         assert_eq!(recording.tiles.iter().map(|t| t.at).collect::<Vec<_>>(), [0, 4000, 6000]);
+    }
+
+    #[test]
+    fn a_picture_is_of_whoever_is_named_soon_after_it_came() {
+        let mut call = Recording::begin(code(), String::new(), 0);
+        let track = |name: &str, offset| Track { offset, ..Track::of_side(Side::User, name.into(), 1, offset) };
+        call.tracks = vec![track("camera-01.2", 40_000), track("camera-01", 10_000), track("camera-02", 10_000)];
+        for (at, tile, name) in [
+            (11_200, "camera-01", "Ana"),
+            (11_500, "camera-01", "Bia"),
+            (11_501, "camera-02", "Caio"),
+            (90, "x", "Duda"),
+        ] {
+            call.name_tile(at, tile, name);
+        }
+        let from: Vec<_> = call.tiles.iter().map(|name| call.named_from(name)).collect();
+        assert_eq!(from, [10_000, 11_000, 11_001, -410], "the first name of a camera is there with it");
+        call.tiles[0].at = 9_000;
+        assert_eq!(call.named_from(&call.tiles[0]), 8_500);
+    }
+
+    #[test]
+    fn the_user_goes_by_two_names_and_never_by_meets_word_for_them() {
+        let mut call = Recording::begin(code(), String::new(), 0);
+        assert_eq!(call.own_names("Davi"), ["Davi"]);
+        call.account_name = "Davi Melo".into();
+        assert_eq!(call.own_names("Davi"), ["Davi", "Davi Melo"]);
+        assert_eq!((call.own_names(""), call.own_names("Você")), (vec!["Davi Melo"], vec!["Davi Melo"]));
     }
 
     #[test]

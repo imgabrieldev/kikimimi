@@ -64,7 +64,10 @@ fn make(
     let when = moment(&recording, ports.clock.local_offset(recording.started_at), language);
     let order =
         VideoOrder { recording: &recording, own_name, faces: &faces, when: &when, own_voice: &own_voice, plan: &plan };
-    ports.maker.make(&order, go_on)?.into_iter().try_for_each(|video| ports.store.save_video(id, video)).map_err(unread)
+    let made = ports.maker.make(&order, go_on)?;
+    made.files.into_iter().try_for_each(|video| ports.store.save_video(id, video)).map_err(unread)?;
+    ports.store.change(id, &|recording| recording.cameras_off.clone_from(&made.cameras_off)).map_err(unread)?;
+    Ok(())
 }
 
 fn unread(error: StorageError) -> VideoError {

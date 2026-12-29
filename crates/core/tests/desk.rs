@@ -361,12 +361,17 @@ fn the_player_is_told_who_was_there_and_which_picture_is_a_screen() {
         event["t"] = json!(T0 + at);
         b.desk.event(Page::Own(AccountId::FIRST), serde_json::from_value(event).unwrap());
     };
-    let started = |track: &str, width: u32, height: u32| json!({ "kind": "track_started", "track": track, "media": "camera", "mime": "video/mp4", "width": width, "height": height });
+    let started = |track: &str, width: u32, height: u32| {
+        let what = json!({ "kind": "track_started", "track": track, "media": "camera", "mime": "video/mp4" });
+        let size = json!({ "width": width, "height": height });
+        Value::Object([what, size].iter().flat_map(|part| part.as_object().unwrap().clone()).collect())
+    };
     let tile = |name: &str| json!({ "kind": "tile", "participant": name, "name": name });
     say(1000, tile("Você"));
     say(2000, tile("Bia"));
     say(2500, started("camera-01", 1920, 1080));
     say(2500, started("camera-02", 640, 360));
+    say(3400, json!({ "kind": "tile", "participant": "Caio", "name": "Caio", "track": "camera-02" }));
     for track in ["camera-01", "camera-02"] {
         b.desk.piece(AccountId::FIRST, track, 0, b"cam");
     }
@@ -378,13 +383,17 @@ fn the_player_is_told_who_was_there_and_which_picture_is_a_screen() {
     let id = b.ask("recordings", Value::Null).unwrap()[0]["id"].clone();
     let opened = b.ask("recording", json!({ "id": id })).unwrap();
     assert_eq!(opened["screens"], json!(["camera-01"]));
+    assert_eq!(opened["own_names"], json!(["Ana"]));
+    let tiles = json!([{ "at": 2500, "tile": "camera-02", "name": "Caio" }]);
+    assert_eq!(opened["recording"]["tiles"], tiles, "since the camera is there, and not since the page looked");
     let picture = format!("/recordings/{}/face-00.jpg", id.as_str().unwrap());
     let length = opened["recording"]["duration"].clone();
     assert_eq!(
         opened["faces"],
         json!([
             { "name": "Ana", "is_user": true, "here": [[0, length]], "speaks": [[0, 500]], "picture": null },
-            { "name": "Bia", "is_user": false, "here": [[2000, 20_000]], "speaks": [[8000, 9000]], "picture": picture },
+            { "name": "Bia", "is_user": false, "here": [[2000, 20_000]], "speaks": [[8000, 9500]], "picture": picture },
+            { "name": "Caio", "is_user": false, "here": [[3400, length]], "speaks": [], "picture": null },
         ])
     );
 }
@@ -1288,6 +1297,21 @@ fn a_calendar_is_of_one_account_and_the_others_meetings_are_beside_it() {
     let agenda = b.ask("agenda", Value::Null).unwrap();
     let day: Vec<_> = agenda["meetings"].as_array().unwrap().iter().map(|m| (&m["title"], &m["ways"])).collect();
     assert_eq!(day, [(&json!("Standup"), &json!([{ "account": 2, "card": "s_1" }])), (&json!("Weekly"), &json!([]))]);
+}
+
+#[test]
+fn a_call_keeps_the_name_that_its_account_has_in_meet() {
+    let b = bench(MemoryRecordingStore::default());
+    let is = |name: &str| json!({ "kind": "account", "t": T0, "name": name, "address": format!("{name}@example.com") });
+    b.says(is("Ana"));
+    b.ask("connect-account", Value::Null).unwrap();
+    let work = AccountId(2);
+    b.desk.event(Page::SignIn(work), serde_json::from_value(is("Ana Lima")).unwrap());
+    b.ask("open", json!({ "link": "aaa-aaaa-aaa", "account": 2 })).unwrap();
+    let call = json!({ "kind": "presence", "t": T0, "code": "aaa-aaaa-aaa", "title": "Meet", "in_call": true });
+    b.desk.event(Page::Own(work), serde_json::from_value(call).unwrap());
+    let id = b.ask("state", Value::Null).unwrap()["now"]["id"].clone();
+    assert_eq!(b.ask("recording", json!({ "id": id })).unwrap()["own_names"], json!(["Ana", "Ana Lima"]));
 }
 
 #[test]

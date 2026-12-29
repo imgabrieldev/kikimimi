@@ -1,5 +1,5 @@
-//! The picture somebody has in Meet, where they have no camera on. It comes from a page, so nothing about it is believed:
-//! neither what kind of file it is nor how much there is of it.
+//! The picture somebody has in Meet, where they have no camera on. It comes from a page, so nothing about it is
+//! believed: neither what kind of file it is nor how much there is of it.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,8 @@ pub struct Portrait {
     pub file: String,
 }
 
-/// What a picture is kept as, beside the ones that are there. `None` for one that is not: the first of each person stays.
+/// What a picture is kept as, beside the ones that are there. `None` for one that is not: the first of each person
+/// stays.
 pub fn portrait(kept: &[Portrait], name: &str, bytes: &[u8]) -> Option<Portrait> {
     let is_named = !name.trim().is_empty() && name.len() <= LONGEST_NAME;
     let is_new = kept.len() < MOST && kept.iter().all(|one| one.name != name);

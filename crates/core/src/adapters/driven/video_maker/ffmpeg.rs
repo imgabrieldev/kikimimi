@@ -28,12 +28,12 @@ use super::paint::Patch;
 use crate::adapters::driven::ffmpeg::{other, seconds, Ffmpeg, Tools};
 use crate::adapters::driven::recording_store::folder::only_for_the_owner;
 use crate::domain::feed::TrackMedia;
-use crate::domain::mosaic::{shots, Look, Place, Shot, Shows, Tile};
+use crate::domain::mosaic::{cameras_off, shots, Look, Place, Shot, Shows, Tile};
 use crate::domain::outbox::Trouble;
-use crate::domain::recording::{RecordingId, Track};
+use crate::domain::recording::{CameraOff, RecordingId, Track};
 use crate::domain::video::{Size, Stretch, AHEAD_SECONDS, PICTURES_A_SECOND, SOUND_BITS};
 use crate::domain::OffsetMs;
-use crate::ports::driven::video_maker::{VideoError, VideoMaker, VideoOrder};
+use crate::ports::driven::video_maker::{Made, VideoError, VideoMaker, VideoOrder};
 use crate::ports::driven::Content;
 
 /// How `ffprobe` calls the first picture and the first sound of a file.
@@ -69,7 +69,7 @@ impl VideoMaker for FfmpegVideoMaker {
         Tools::find().is_some()
     }
 
-    fn make(&self, order: &VideoOrder, go_on: &dyn Fn(u32) -> bool) -> Result<Vec<Content>, VideoError> {
+    fn make(&self, order: &VideoOrder, go_on: &dyn Fn(u32) -> bool) -> Result<Made, VideoError> {
         let tools = Tools::find().ok_or(VideoError::Failed(Trouble::NoTool))?;
         let work = self.work.join(order.recording.id.as_str());
         fs::create_dir_all(&work).map_err(broken)?;
@@ -157,6 +157,7 @@ struct Job<'a> {
     shots: Vec<Shot>,
     /// Where each camera's file begins, by its name.
     starts: BTreeMap<String, OffsetMs>,
+    cameras_off: Vec<CameraOff>,
     /// The pictures of those who are in sight without a camera, by their place among the faces.
     portraits: BTreeMap<usize, Portrait>,
     go_on: &'a dyn Fn(u32) -> bool,
@@ -191,6 +192,7 @@ impl<'a> Job<'a> {
             starts.insert(track.file_name(), probed.start);
         }
         let shots = shots(order.recording, &looks, order.faces, order.own_name, order.plan.frame);
+        let cameras_off = cameras_off(order.recording, &looks);
         let mut portraits = BTreeMap::new();
         for (who, face) in order.faces.iter().enumerate() {
             let is_theirs = |tile: &Tile| tile.shows == Shows::Face && tile.who == Some(who);
@@ -201,10 +203,22 @@ impl<'a> Job<'a> {
             portraits.extend(picture.and_then(|picture| tools.portrait(&recording.join(picture))).map(|it| (who, it)));
         }
         let all = order.plan.parts.iter().map(|part| count(*part)).sum();
-        Ok(Self { tools, order, recording, work, shots, starts, portraits, go_on, done: Cell::new(0), all })
+        Ok(Self {
+            tools,
+            order,
+            recording,
+            work,
+            shots,
+            cameras_off,
+            starts,
+            portraits,
+            go_on,
+            done: Cell::new(0),
+            all,
+        })
     }
 
-    fn run(&self) -> Result<Vec<Content>, VideoError> {
+    fn run(self) -> Result<Made, VideoError> {
         let plan = self.order.plan;
         self.may_go_on()?;
         self.voice()?;
@@ -219,7 +233,7 @@ impl<'a> Job<'a> {
             self.done.set(plan.parts[..=i].iter().map(|part| count(*part)).sum());
             made.push(Content::OnDisk(path));
         }
-        Ok(made)
+        Ok(Made { files: made, cameras_off: self.cameras_off })
     }
 
     fn may_go_on(&self) -> Result<(), VideoError> {
@@ -383,13 +397,16 @@ impl<'a> Job<'a> {
 
     /// The tiles without a camera, whole and with their names.
     fn faces<'s>(&self, shot: &'s Shot) -> Vec<(Patch, &'s Place)> {
+        let colours = faces::colours(self.order.faces);
         let drawn = |tile: &'s Tile| {
             let place = &tile.place;
             let size = Size { width: place.width, height: place.height };
             let label = self.label(tile);
             let below = label.as_ref().map_or(0, |(_, _, y)| (place.y + place.height) as usize - y);
             let mut patch = match (&tile.shows, tile.who) {
-                (Shows::Face, Some(who)) => faces::face(size, below, who, &tile.name, self.portraits.get(&who)),
+                (Shows::Face, Some(who)) => {
+                    faces::face(size, below, colours[who], &tile.name, self.portraits.get(&who))
+                }
                 (Shows::More(count), _) => faces::more(size, *count),
                 _ => return None,
             };

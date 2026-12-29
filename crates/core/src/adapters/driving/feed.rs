@@ -1,10 +1,10 @@
 //! The app without its window: a call and the screens' questions over standard input and output, one JSON a line. The
 //! simulated call uses it. It is all of the first account.
 //!
-//! In: `{"event": …}`, `{"piece": {"track", "seq", "data"}}`, `{"lost": null}`,
-//! `{"portrait": {"name", "data"}}`, `{"question": {"number", "what", "data"}}`. Of Slack, for which there is a stand-in: `{"slack": …}` with what the user
-//! allows, `{"look": …}` with how it is now, `{"heard": {"side", "at", "rate", "data"}}`, and `{"speech": …}` with the words
-//! that are found in it later.
+//! In: `{"event": …}`, `{"piece": {"track", "seq", "data"}}`, `{"portrait": {"name", "data"}}`, `{"lost": null}` and
+//! `{"question": {"number", "what", "data"}}`. Of Slack, for which there is a stand-in: `{"slack": …}` with what the user
+//! allows, `{"look": …}` with how it is now, `{"heard": {"side", "at", "rate", "data"}}`, and `{"speech": …}` with the
+//! words that are found in it later.
 //! Out: `{"ask": "begin"}` and the rest of what the feed is asked, `{"notice": …}`, `{"answer": 1, "value": …}`.
 
 use std::io::{BufRead, Write};

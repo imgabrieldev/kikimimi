@@ -218,6 +218,13 @@ impl Reception {
         self.book().pages.calling()
     }
 
+    /// The name of that account. Empty when its page never said it.
+    pub fn name_of_calling(&self) -> String {
+        let book = self.book();
+        let account = book.pages.calling().and_then(|id| book.accounts.get(id));
+        account.map(|account| account.name.clone()).unwrap_or_default()
+    }
+
     pub fn is_calling(&self, id: AccountId) -> bool {
         self.calling() == Some(id)
     }

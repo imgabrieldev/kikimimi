@@ -89,7 +89,8 @@ pub fn send(ports: &SendPorts, errand: &Errand, tell: Tell) -> Result<(), Messen
                     own_voice: &own_voice,
                     plan: &plan,
                 };
-                ports.maker.make(&order, &|share| tell(News::Making(share))).map_err(|error| match error {
+                let made = ports.maker.make(&order, &|share| tell(News::Making(share)));
+                made.map(|made| made.files).map_err(|error| match error {
                     VideoError::Failed(why) => why.into(),
                     VideoError::Stopped => MessengerError::Stopped,
                 })?
