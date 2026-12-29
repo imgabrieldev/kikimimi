@@ -352,7 +352,7 @@ export const PORTUGUESE = {
   'Connect': 'Conectar',
   'Disconnect': 'Desconectar',
   'Answer in the browser that has just opened.': 'Responda no navegador que acabou de abrir.',
-  'The file google-client.json is missing in the app’s folder. The README says how to make it.': 'Falta o arquivo google-client.json na pasta do app. O README explica como criar.',
+  'The file google-client.json is missing in the app’s folder. The guide says how to make it.': 'Falta o arquivo google-client.json na pasta do app. O guia explica como criar.',
   'It did not connect. Try again.': 'Não conectou. Tente de novo.',
   'Google account': 'Conta do Google',
 

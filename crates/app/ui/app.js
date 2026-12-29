@@ -717,7 +717,7 @@ $('agenda-do').addEventListener('click', async () => {
   button.disabled = true;
   if (!on) $('agenda-says').textContent = t('Answer in the browser that has just opened.');
   try { day.agenda = await ask(on ? 'disconnect-agenda' : 'connect-agenda'); drawAgendaSettings(); } catch (e) {
-    $('agenda-says').textContent = /no calendar/.test(String(e)) ? t('The file google-client.json is missing in the app’s folder. The README says how to make it.') : t('It did not connect. Try again.');
+    $('agenda-says').textContent = /no calendar/.test(String(e)) ? t('The file google-client.json is missing in the app’s folder. The guide says how to make it.') : t('It did not connect. Try again.');
   }
   button.disabled = false;
 });

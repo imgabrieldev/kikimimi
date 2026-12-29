@@ -1,0 +1,225 @@
+# Guide
+
+What to know after [installing Kikimimi](../README.md#install).
+
+- [Accounts](#accounts)
+- [A recording](#a-recording)
+- [Your microphone while you are muted](#your-microphone-while-you-are-muted)
+- [Without ffmpeg](#without-ffmpeg)
+- [Sending to Discord or Slack](#sending-to-discord-or-slack)
+- [Slack huddles](#slack-huddles)
+- [A copy in Google Drive](#a-copy-in-google-drive)
+- [The calendar](#the-calendar)
+- [Where things are](#where-things-are)
+
+The app is in the language of your computer, English or Brazilian Portuguese. You can also choose one in Settings.
+
+## Accounts
+
+"Connect an account" is beside the screens and in Settings. It asks what to connect:
+
+- **Google**, for Meet. You can connect as many accounts as you have.
+- **Slack**, for its huddles.
+- Discord, Microsoft Teams and Zoom are in the list too, as not supported yet.
+
+A passkey does not work inside the app. Choose the password when Google asks.
+
+The app opens Meet's first page with each Google account by itself, every ten minutes and where you do not see it. It
+shows the day's meetings of all of them in one list.
+
+- A meeting of the list opens with the account that has it.
+- A link that you paste opens with the account you pick beside it.
+- During a call no other page is opened.
+- Meet's page is in sight only in a call, or when you ask for it.
+
+"Remove", in Settings, ends the account's session at Google and erases it on your Mac.
+
+## A recording
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pictures/recording-dark.png">
+  <img src="pictures/recording.png" alt="A recording: everybody's camera side by side, who spoke when, and the transcript, which follows">
+</picture>
+
+A Meet call that you take inside the app is recorded with:
+
+- the sound, and each camera in a file of its own
+- a transcript with everyone's name, read from Meet's captions
+- one `.mp4` with everybody in it, which the app makes after the call
+
+The app shows how far that video is. It stops making it during another call, and goes on after it. Where no camera is
+on, the picture has the day and the hour. "Download" puts a copy in Downloads.
+
+**A recording is kept until you delete it.** The app never does that by itself. An hour of call takes up to about 560 MB
+for the video alone.
+
+## Your microphone while you are muted
+
+While Meet has you muted, your microphone is silent in the video. **`sound.mp4` may still have what you said while
+muted.**
+
+Two things to know about the video:
+
+- Meet hides its buttons when the pointer rests, and the app cannot see then whether you are muted. Of those moments
+  the video has only what you said that got a caption.
+- A guest who types "You" as their name and has no camera on is taken for you. Their words stand under your name, and in
+  those moments they let your microphone in.
+
+For huddles, see [what has your voice](#what-has-your-voice).
+
+## Without ffmpeg
+
+`ffmpeg` makes the one video of each call, and the sound of a huddle. Install it with `brew install ffmpeg`. On a Mac
+with an Intel chip Homebrew builds it from its source, which takes an hour or more.
+
+Until it is there:
+
+- A call is recorded and plays the same, and has nothing to download or to send.
+- A huddle has no sound, no words and no copy in Drive. It goes on taking the 700 MB an hour that it is recorded in.
+
+## Sending to Discord or Slack
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pictures/meetings-dark.png">
+  <img src="pictures/meetings.png" alt="The meetings that repeat, each with the channel that its recordings go to">
+</picture>
+
+**By itself.** A meeting that was recorded on two days shows up in Meetings, under "Meetings that repeat". Pick a
+channel there. From then on the video of each recording of it is posted when the call ends, with the transcript if you
+turn it on. A call shorter than a minute, or that nobody else joined, is not posted automatically.
+
+**By hand.** Any recording can be sent from its own page.
+
+Everybody in the channel can watch it. With the video go the meeting's name, when it was and who spoke, and never its
+Meet link.
+
+You add channels in Settings.
+
+### A Discord channel
+
+1. In the channel's settings, open Integrations, then Webhooks, and make one.
+2. Paste its address in the app.
+
+A file there has up to 20 MB, so a long call goes in several. For one thread, or a post of a forum, end the address with
+`?thread_id=` and the thread's id.
+
+### A Slack channel
+
+1. A button opens Slack's page for making a bot, with everything filled in.
+2. Install the bot in your workspace. Some workspaces need an administrator to approve it.
+3. Paste the token that starts with `xoxb-` in the app.
+
+In a private channel, write `/invite @Kikimimi` first.
+
+## Slack huddles
+
+You start and answer huddles in Slack, as before. Kikimimi records them from the outside, by itself:
+
+- What Slack plays is the others.
+- Your microphone is you.
+- Slack's window says who is there and who speaks.
+
+No other sound of the Mac is recorded. **The cameras and the shared screens of a huddle are not recorded yet**: a huddle
+has its sound and its words.
+
+### What it needs
+
+- macOS 14.2 or newer.
+- Slack's own app. A huddle in a browser is not recorded.
+- Two permissions more than a call: to hear what Slack plays, and to read its window, for the names. Settings has a
+  button for each, and says what is missing without it.
+- [ffmpeg](#without-ffmpeg).
+
+### During a huddle
+
+- **Use headphones**, or your microphone hears the others too.
+- **Leave the huddle's window open.** The names are in it. Without it the recording goes on, and whoever speaks is
+  "Others".
+- Kikimimi has to be open, but its window does not. Closing the window ends a Meet call, and the app goes on listening
+  for huddles. A click on it in the Dock brings the window back, and ⌘Q quits.
+- When recording huddles is off, or Slack's app is not on the Mac, closing the window quits the app.
+- The recording ends by itself about five seconds after you leave the huddle. It can take longer when the huddle's
+  window was closed.
+
+### The words
+
+The words come after the huddle, from a speech model on your Mac. It is fetched once, by itself, when you have Slack's
+app: about 670 MB.
+
+It knows Portuguese, English and 23 more languages, and tells by itself which one it hears. Portuguese with an accent
+can come out as English.
+
+### What has your voice
+
+Your microphone is recorded while you are muted too. The recording has all of it, and so has its copy in Drive.
+
+What you send, download or copy has your voice and your words only where Slack showed you speaking.
+
+### Sending and size
+
+No huddle goes to a channel by itself: open it and press "Send".
+
+An hour takes about 700 MB while it goes on, and about 70 MB after, with its video.
+
+## A copy in Google Drive
+
+In Settings you can choose a folder that Google Drive keeps in step. The app makes a folder there called
+`Meeting Recorder`, with the sound, the cameras and the transcript of each recording, and without the video.
+
+## The calendar
+
+The day's meetings come from Meet's own first page, with each account that is connected. There is nothing to set up.
+That page gives titles and times, and no guests.
+
+You can connect Google Calendar if you want the guests too, or a list that does not depend on how Meet's page looks. It
+is of one Google account: the meetings of the others go on coming from Meet's page. You make a client for it yourself:
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project and turn on the Google Calendar
+   API.
+2. In the consent screen, add your own account as a test user. While that screen says "Testing", Google ends the
+   permission after seven days, and the app asks you to connect again.
+3. Create an OAuth client of the type **Desktop app** and download its JSON.
+4. Save it as `google-client.json` in [the app's folder](#where-things-are), and press Connect in Settings.
+
+The button is only there once the file is.
+
+## Where things are
+
+In `~/Library/Application Support/dev.imgabriel.meeting-recorder/`:
+
+| | |
+|---|---|
+| `recordings/<when>-<code>/` | one folder a call, with the files below |
+| `catalog.db` | the index of the list and the search. Deleting it is safe: it is made again from the folders |
+| `settings.json` | what is chosen in Settings: the name, the languages, light or dark, the backup folder |
+| `accounts.json` | the number, the name and the address of each account |
+| `sending.json` | the channels, which meeting goes to which, and how each sending went. **It has the keys of the channels**, and only you can read it |
+| `speech/` | the speech model that writes [huddles](#the-words) down. When it is deleted it is fetched again |
+| `sending/` | the videos that are being made or are on their way to a channel. None stays there |
+| `google-client.json` | put there by hand, for [the calendar](#the-calendar) |
+| `google-token.json` | the calendar's permission, read only |
+| `signing/` | the certificate that the app is signed with, its key and its password (below) |
+| `slack-windows.txt` | how Slack's windows are built (below). Deleting it is safe |
+
+The folder of a recording has:
+
+| | |
+|---|---|
+| `video.mp4` | the one video of everybody |
+| `sound.mp4` | the sound |
+| `camera-NN.mp4` | each camera |
+| `transcript.md`, `transcript.json` | the transcript |
+| `events.jsonl` | the log that the transcript is made from |
+| `pieces.jsonl` | when each piece arrived |
+| `recording.json` | what the recording is |
+| `others.pcm`, `own.pcm` | the two sides of a huddle, apart, while it goes on |
+
+**Google's sessions.** WebKit keeps the session of each account, in your Library. **It opens the whole account**, to any
+program that runs as the same user. "Remove", in Settings, ends it.
+
+**`signing/`.** The install script makes the certificate once, on your Mac, so that macOS keeps your answers from one
+version to the next. **With these files a program can pass for this one before macOS**, and only you can read them. When
+the folder is deleted, macOS asks for everything again after the next install.
+
+**`slack-windows.txt`.** The app writes it when Slack makes a sound and nobody is found in its windows. It says which
+parts the windows have, with no text and no name. It is for teaching the app what it does not know yet.
