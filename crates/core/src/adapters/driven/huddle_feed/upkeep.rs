@@ -13,6 +13,15 @@ pub trait Device {
     fn is_as_it_was(&self) -> bool;
 }
 
+/// What Slack does with a side at the moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    No,
+    Yes,
+    /// Its window also shows that somebody speaks who is on that side.
+    Speaks,
+}
+
 /// How long a device may give nothing, or nothing but zeros, while Slack is busy with the same side. After that it is
 /// opened again.
 #[derive(Debug, Clone, Copy)]
@@ -22,6 +31,11 @@ pub struct Rules {
     /// The first pause between two times that this is done because of the zeros, and the longest.
     pauses: [Duration; 2],
 }
+
+/// The same for zeros while somebody is shown as speaking, and its pauses. Slack goes on showing it for some seconds
+/// after they stopped.
+const SPEAKS: Duration = seconds(4);
+const SPEAKS_PAUSES: [Duration; 2] = [seconds(4), seconds(30)];
 
 /// What Slack plays is all zeros while nobody says anything.
 pub const OTHERS: Rules = Rules { nothing: seconds(3), zeros: seconds(15), pauses: [seconds(30), seconds(30)] };
@@ -73,20 +87,26 @@ struct Tried<S> {
     /// When something came last, and when that was no zero.
     came: Duration,
     sounded: Duration,
+    /// When there was no doubt last: it sounded, or nobody was shown as speaking.
+    fitted: Duration,
 }
 
 impl<S> Tried<S> {
     fn new(source: S, now: Duration) -> Self {
-        Self { source, at: now, given: Given::default(), came: now, sounded: now }
+        Self { source, at: now, given: Given::default(), came: now, sounded: now, fitted: now }
     }
 
     /// While Slack is not busy it is no wonder that nothing comes.
-    fn hear(&mut self, now: Duration, given: Given, is_busy: bool) {
-        if given.samples != self.given.samples || !is_busy {
+    fn hear(&mut self, now: Duration, given: Given, busy: Busy) {
+        let sounds = given.sounds != self.given.sounds;
+        if given.samples != self.given.samples || busy == Busy::No {
             self.came = now;
         }
-        if given.sounds != self.given.sounds || !is_busy {
+        if sounds || busy == Busy::No {
             self.sounded = now;
+        }
+        if sounds || busy != Busy::Speaks {
+            self.fitted = now;
         }
         self.given = given;
     }
@@ -99,11 +119,13 @@ pub struct Upkeep<S, D> {
     tried: Option<Tried<S>>,
     lost: Pause,
     zeros: Pause,
+    speaks: Pause,
 }
 
 impl<S: PartialEq, D: Device> Upkeep<S, D> {
     pub fn new(rules: Rules) -> Self {
-        Self { rules, device: None, tried: None, lost: Pause::new(LOST), zeros: Pause::new(rules.pauses) }
+        let [lost, zeros, speaks] = [LOST, rules.pauses, SPEAKS_PAUSES].map(Pause::new);
+        Self { rules, device: None, tried: None, lost, zeros, speaks }
     }
 
     /// Does what has to be done now. `clock` is asked again after a device was opened, because that can take seconds.
@@ -111,14 +133,14 @@ impl<S: PartialEq, D: Device> Upkeep<S, D> {
         &mut self,
         clock: impl Fn() -> Duration,
         wanted: Option<S>,
-        is_busy: bool,
+        busy: Busy,
         open: impl FnOnce(&S) -> Option<D>,
     ) {
         let Some(wanted) = wanted else {
             (self.device, self.tried) = (None, None);
             return;
         };
-        if !self.is_due(clock(), &wanted, is_busy) {
+        if !self.is_due(clock(), &wanted, busy) {
             return;
         }
         // Two of them at once could be in each other's way.
@@ -129,13 +151,13 @@ impl<S: PartialEq, D: Device> Upkeep<S, D> {
         self.tried = Some(Tried::new(wanted, now));
     }
 
-    fn is_due(&mut self, now: Duration, wanted: &S, is_busy: bool) -> bool {
+    fn is_due(&mut self, now: Duration, wanted: &S, busy: Busy) -> bool {
         let Some(tried) = self.tried.as_mut().filter(|tried| tried.source == *wanted) else {
-            (self.lost, self.zeros) = (Pause::new(LOST), Pause::new(self.rules.pauses));
+            [self.lost, self.zeros, self.speaks] = [LOST, self.rules.pauses, SPEAKS_PAUSES].map(Pause::new);
             return true;
         };
         let Some(device) = &self.device else { return self.lost.is_over(now) };
-        tried.hear(now, device.given(), is_busy);
+        tried.hear(now, device.given(), busy);
         if !device.is_as_it_was() || now - tried.came >= self.rules.nothing {
             return self.lost.is_over(now);
         }
@@ -144,12 +166,15 @@ impl<S: PartialEq, D: Device> Upkeep<S, D> {
         }
         if tried.sounded == now {
             self.zeros.be_short_again();
+            self.speaks.be_short_again();
         }
-        let is_due = now - tried.sounded >= self.rules.zeros && self.zeros.is_over(now);
-        if is_due {
+        let is_silent = now - tried.sounded >= self.rules.zeros && self.zeros.is_over(now);
+        let is_deaf = now - tried.fitted >= SPEAKS && self.speaks.is_over(now);
+        if is_silent || is_deaf {
             self.zeros.begin(now);
+            self.speaks.begin(now);
         }
-        is_due
+        is_silent || is_deaf
     }
 }
 
@@ -210,6 +235,16 @@ mod tests {
     }
     use Does::*;
 
+    impl From<bool> for Busy {
+        fn from(is_busy: bool) -> Self {
+            if is_busy {
+                Self::Yes
+            } else {
+                Self::No
+            }
+        }
+    }
+
     struct Fake {
         does: Rc<Cell<Does>>,
         given: Rc<Cell<Given>>,
@@ -258,15 +293,16 @@ mod tests {
         }
 
         /// One turn after the other until `until`, in seconds.
-        fn turns(&mut self, until: f64, wanted: Option<&'static str>, is_busy: bool, does: Does) {
+        fn turns(&mut self, until: f64, wanted: Option<&'static str>, busy: impl Into<Busy>, does: Does) {
+            let busy = busy.into();
             self.does.set(does);
             while self.now < Duration::from_secs_f64(until) {
-                self.turn(wanted, is_busy);
+                self.turn(wanted, busy);
                 self.now += TURN;
             }
         }
 
-        fn turn(&mut self, wanted: Option<&'static str>, is_busy: bool) {
+        fn turn(&mut self, wanted: Option<&'static str>, busy: Busy) {
             let Given { samples, sounds } = self.given.get();
             self.given.set(match self.does.get() {
                 Fail | Nothing => Given { samples, sounds },
@@ -281,7 +317,7 @@ mod tests {
                 let device = Fake { does: self.does.clone(), given: self.given.clone(), log: self.log.clone() };
                 (self.does.get() != Fail).then_some(device)
             };
-            self.upkeep.tend(|| clock.get(), wanted, is_busy, open);
+            self.upkeep.tend(|| clock.get(), wanted, busy, open);
             self.now = clock.get();
         }
 
@@ -387,6 +423,40 @@ mod tests {
         assert_eq!(side.opened().len(), 5, "never more often, whatever came in between");
         side.turns(136.0, Some("a"), true, Zeros);
         assert_eq!(side.opened().last().unwrap(), "a at 135");
+    }
+
+    #[test]
+    fn a_tap_that_does_not_hear_whoever_is_shown_as_speaking_is_opened_again_after_four_seconds() {
+        let mut side = Side::new(OTHERS);
+        side.turns(5.0, Some("a"), true, Zeros);
+        side.turns(120.0, Some("a"), Busy::Speaks, Zeros);
+        assert_eq!(side.opened(), at([0.0, 8.5, 12.5, 20.5, 36.5, 66.5, 96.5]), "nobody was shown as speaking at 4.5");
+        side.turns(130.0, Some("a"), Busy::Speaks, Sound);
+        side.turns(134.0, Some("a"), Busy::Speaks, Zeros);
+        assert_eq!(side.opened()[7..], at([133.5]), "it helped, so there is no pause");
+        side.turns(163.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened().len(), 8, "and then it has half a minute, when nobody is shown as speaking");
+        side.turns(164.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened()[8..], at([163.5]));
+        side.turns(200.0, Some("a"), Busy::Speaks, Zeros);
+        side.turns(205.0, Some("b"), Busy::Speaks, Zeros);
+        let last: Vec<_> = side.opened().into_iter().rev().take(2).collect();
+        assert_eq!(last, ["b at 204", "b at 200"], "another one is new");
+    }
+
+    #[test]
+    fn a_tap_is_left_alone_when_whoever_is_shown_as_speaking_has_stopped() {
+        let mut side = Side::new(OTHERS);
+        for begins in [0.0, 10.0, 20.0, 30.0] {
+            side.turns(begins + 2.0, Some("a"), Busy::Speaks, Sound);
+            side.turns(begins + 5.5, Some("a"), Busy::Speaks, Zeros);
+            side.turns(begins + 10.0, Some("a"), true, Zeros);
+        }
+        assert_eq!(side.opened(), at([0.0]));
+        side.turns(42.0, Some("a"), Busy::Speaks, Zeros);
+        side.turns(44.0, Some("a"), false, Zeros);
+        side.turns(46.0, Some("a"), Busy::Speaks, Zeros);
+        assert_eq!(side.opened(), at([0.0]), "and when Slack plays nothing");
     }
 
     #[test]

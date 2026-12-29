@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::finish::Unfinished;
 use super::live::{started, Notice};
 use crate::domain::feed::FeedEvent;
-use crate::domain::huddle::{Heard, Side, Sighting, Tile};
+use crate::domain::huddle::{Heard, Side, Sighting, Tile, OTHERS_UNHEARD};
 use crate::domain::huddle_watch::{HuddleSignal, HuddleWatch};
 use crate::domain::meeting::MeetingCode;
 use crate::domain::recording::{Recording, Track};
@@ -30,7 +30,6 @@ const WRITE_EVERY_MS: i64 = 1_000;
 /// In a shorter one it is no wonder that somebody said nothing.
 const LONG_ENOUGH_MS: OffsetMs = 30_000;
 
-const OTHERS_UNHEARD: &str = "Nothing was heard of the others.";
 const USER_UNHEARD: &str = "Nothing was heard of the microphone.";
 const NOBODY_SEEN: &str = "Slack's window could not be read, so nobody has a name here.";
 

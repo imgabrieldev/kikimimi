@@ -21,6 +21,11 @@ const BLINK_MS: OffsetMs = 600;
 /// it, and that is away while somebody stops to think.
 const THINKS_MS: OffsetMs = 1_500;
 
+/// What is noted of a huddle in which not one sound of the others was heard, or not one word while they spoke.
+pub const OTHERS_UNHEARD: &str = "Nothing was heard of the others.";
+/// How long Slack shows them as speaking before it is strange that no word of theirs was heard.
+const STRANGE_MS: OffsetMs = 5_000;
+
 /// The two sounds of a huddle. The others come out of Slack and the user goes into the microphone, so nobody has to find
 /// out which of them it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -65,6 +70,11 @@ impl Window {
         let (kind, rest) = self.title.split_once(": ").unwrap_or_default();
         let is_one_word = !kind.is_empty() && kind.chars().all(char::is_alphabetic);
         rest.split(" - ").next().filter(|_| is_one_word).unwrap_or_default().trim()
+    }
+
+    /// Somebody other than the user is shown as speaking, so there is something to hear.
+    pub fn has_others_speaking(&self) -> bool {
+        self.tiles.iter().any(|tile| tile.speaks && !tile.is_user)
     }
 }
 
@@ -116,6 +126,14 @@ pub fn transcript(recording: &Recording, events: &[FeedEvent], own_name: &str, l
     told.extend(lines(&said, &between_silences(&said), |_| own_name.to_string(), true));
     told.sort_by_key(|line| line.start);
     Transcript { lines: told }
+}
+
+/// Whether Slack showed the others as speaking and not one word of theirs was heard.
+pub fn are_others_unheard(recording: &Recording, events: &[FeedEvent]) -> bool {
+    let people = people(recording, events);
+    let spoke = people.iter().filter(|person| !person.is_user).flat_map(|person| &person.spoke);
+    let all: OffsetMs = spoke.map(|stretch| stretch.to - stretch.from).sum();
+    all >= STRANGE_MS && heard(events).is_some_and(|speech| speech.others.is_empty())
 }
 
 /// What was heard in it, as it was written down the last time.
@@ -236,6 +254,16 @@ mod tests {
         ] {
             assert_eq!(Window { title: title.into(), tiles: Vec::new() }.subject(), subject, "{title}");
         }
+    }
+
+    #[test]
+    fn the_user_is_none_of_the_others_who_speak() {
+        let has = |tiles: [(bool, bool); 2]| {
+            let tiles = tiles.map(|(is_user, speaks)| Tile { name: String::new(), is_user, speaks }).into();
+            Window { title: String::new(), tiles }.has_others_speaking()
+        };
+        assert!(has([(true, false), (false, true)]));
+        assert!(!has([(true, true), (false, false)]));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! a thread of its own.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -11,7 +12,7 @@ use objc2_core_audio::AudioObjectID;
 use super::super::ring::Reader;
 use super::super::runs::{HostClock, Line};
 use super::super::threads::Threads;
-use super::super::upkeep::{Choice, Tapped, Upkeep, OTHERS, USER};
+use super::super::upkeep::{Busy, Choice, Tapped, Upkeep, OTHERS, USER};
 use super::clock;
 use super::device::Opened;
 use super::microphone::{self, Microphone};
@@ -33,11 +34,11 @@ pub struct Recording {
 }
 
 impl Recording {
-    /// `None` when the system gives no thread.
-    pub fn begin(taps: Taps) -> Option<Self> {
+    /// `None` when the system gives no thread. `others_speak` is what Slack's window shows of the others.
+    pub fn begin(taps: Taps, others_speak: Arc<AtomicBool>) -> Option<Self> {
         let (mut threads, track) = (Threads::new(), Track::new());
         let lines = track.lines.clone();
-        let mut others = Others::new(taps, track.clone());
+        let mut others = Others::new(taps, track.clone(), others_speak);
         let mut user = User::new(track);
         threads.begin(move |turn| autoreleasepool(|_| others.tend(turn)))?;
         threads.begin(move |turn| autoreleasepool(|_| user.tend(turn)))?;
@@ -115,14 +116,15 @@ struct Played {
 struct Others {
     taps: Taps,
     track: Track,
+    speak: Arc<AtomicBool>,
     tapped: Tapped<AudioObjectID>,
     may_hear: bool,
     upkeep: Upkeep<Played, Tap>,
 }
 
 impl Others {
-    fn new(taps: Taps, track: Track) -> Self {
-        Self { taps, track, tapped: Tapped::default(), may_hear: false, upkeep: Upkeep::new(OTHERS) }
+    fn new(taps: Taps, track: Track, speak: Arc<AtomicBool>) -> Self {
+        Self { taps, track, speak, tapped: Tapped::default(), may_hear: false, upkeep: Upkeep::new(OTHERS) }
     }
 
     fn tend(&mut self, turn: usize) {
@@ -137,12 +139,17 @@ impl Others {
         let ids = |slack: &Vec<Process>| slack.iter().map(|process| process.id).collect();
         self.tapped.see(slack.as_ref().filter(|_| is_looked_at).map(ids), output());
         self.track.keep_time();
-        let Self { taps, track, tapped, may_hear, upkeep } = self;
+        let busy = match slack.iter().flatten().any(|process| process.plays) {
+            true if self.speak.load(Ordering::Relaxed) => Busy::Speaks,
+            true => Busy::Yes,
+            false => Busy::No,
+        };
+        let Self { taps, track, tapped, may_hear, upkeep, .. } = self;
         let played = Played { tapped: tapped.clone(), may_hear: *may_hear, clock: track.clock };
         upkeep.tend(
             || track.began.elapsed(),
             Some(played).filter(|played| !played.tapped.processes.is_empty()),
-            slack.iter().flatten().any(|process| process.plays),
+            busy,
             |played| track.connected(Side::Others, Tap::open(*taps, &played.tapped.processes)),
         );
     }
@@ -181,7 +188,7 @@ impl User {
         upkeep.tend(
             || track.began.elapsed(),
             device.map(|device| Spoken { device, may_listen: *may_listen, clock: track.clock }),
-            listening.count() > 0,
+            if listening.count() > 0 { Busy::Yes } else { Busy::No },
             |spoken| track.connected(Side::User, Microphone::open(spoken.device)),
         );
     }

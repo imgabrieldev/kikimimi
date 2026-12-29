@@ -2,7 +2,7 @@
 
 use super::show_again;
 use crate::domain::feed::FeedEvent;
-use crate::domain::huddle::transcript;
+use crate::domain::huddle::{are_others_unheard, transcript, OTHERS_UNHEARD};
 use crate::domain::language::Language;
 use crate::domain::outbox::Trouble;
 use crate::domain::recording::{Recording, RecordingId, RecordingState};
@@ -71,10 +71,15 @@ pub fn write_down(
     let events = ports.store.events(id).map_err(unread)?;
     let transcript = transcript(&recording, &events, own_name, language);
     let is_unseen = heard_by_all(&recording, &events, transcript.clone()) != transcript;
+    let is_unheard = are_others_unheard(&recording, &events);
     let done = |recording: &mut Recording| {
         recording.words_due = false;
         if is_unseen {
             recording.note_problem(USER_UNSEEN);
+        }
+        // Its end notes the same when there was not even a sound.
+        if is_unheard && !recording.problems.iter().any(|problem| problem == OTHERS_UNHEARD) {
+            recording.note_problem(OTHERS_UNHEARD);
         }
     };
     ports.store.save_transcript(id, &transcript).map_err(unread)?;

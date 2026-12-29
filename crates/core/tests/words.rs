@@ -209,6 +209,37 @@ fn what_slack_did_not_show_the_user_saying_is_told_and_stays_here() {
 }
 
 #[test]
+fn it_is_told_when_no_word_was_heard_of_others_who_were_shown_speaking() {
+    let of_the_user = MemoryTranscriber::hearing(Speech { others: vec![], user: said(12_000, "Bom dia, Ana.") });
+    let b = bench_with(of_the_user);
+    let speaks_until = |id: &RecordingId, from: i64, to: i64| {
+        for (at, speaks) in [(from, true), (to, false)] {
+            let tiles = vec![Tile { name: "Ana".into(), is_user: false, speaks }];
+            let window = Some(Window { title: String::new(), tiles });
+            let seen = Sighting { microphone: true, playing: true, window };
+            let t = b.store.load(id).unwrap().started_at + at;
+            b.store.append_event(id, &FeedEvent::Huddle { t, seen }).unwrap();
+        }
+    };
+    let (short, long) = (b.huddle(0, true).id, b.huddle(60, true).id);
+    speaks_until(&short, 20_000, 25_000);
+    speaks_until(&long, 20_000, 26_000);
+    let problems = |id: &RecordingId| {
+        order(b.store.as_ref(), id).unwrap();
+        b.write(id, Portuguese).unwrap();
+        b.store.load(id).unwrap().problems
+    };
+    assert_eq!(problems(&short), [] as [&str; 0], "it can have been a cough");
+    assert_eq!(problems(&long), ["Nothing was heard of the others."]);
+    b.store.change(&long, &|recording| recording.note_problem("Nothing was heard of the microphone.")).unwrap();
+    assert_eq!(problems(&long).len(), 2, "and it is told once");
+    let heard = bench();
+    let id = heard.huddle(0, true).id;
+    heard.write(&id, Portuguese).unwrap();
+    assert_eq!(heard.store.load(&id).unwrap().problems, [] as [&str; 0]);
+}
+
+#[test]
 fn who_nobody_can_tell_has_a_name_in_the_users_language() {
     let b = bench();
     for (minutes, language, others) in [(0, Portuguese, "Outros"), (60, English, "Others")] {
