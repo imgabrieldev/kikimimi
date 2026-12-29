@@ -24,6 +24,7 @@
     <div id="side"></div>
     <button class="add" data-connect data-ic="plus">Connect an account</button>
   </section>
+  <div class="news" id="news" hidden><div role="status"><b id="news-t"></b><small id="news-s"></small></div><button class="lk" id="news-do">Update</button></div>
   <div class="lamp" id="lamp">
     <i class="dot"></i>
     <div class="txt"><div role="status"><b id="lamp-b"></b><small id="lamp-s"></small></div><span class="load" id="lamp-bar" role="progressbar" aria-labelledby="lamp-s" hidden><i></i></span><button class="lk" id="lamp-k" hidden></button></div>
@@ -236,6 +237,16 @@
         <p id="agenda-says"></p>
         <div class="line"><button class="gbtn" id="agenda-do"></button></div>
       </section>
+      <section class="card" id="updates-card"><h2>Updates</h2>
+        <p id="updates-mine"></p>
+        <div id="updates-can" hidden>
+          <p class="state" id="updates-says" role="status"></p>
+          <p class="error" id="updates-bad" role="alert" hidden></p>
+          <div class="line"><button class="btn" id="updates-do" hidden>Update</button><button class="gbtn" id="updates-look">Check for updates</button><button class="gbtn" id="updates-allow" hidden>Open System Settings</button><button class="lk" id="updates-new">What is new</button></div>
+          <button class="switch" id="updates-on" role="switch" aria-checked="true"><i></i>Update by itself</button>
+          <p class="state">Kikimimi then updates when you open it, or when nobody has used the Mac for two minutes. Never during a call or a huddle, and never while something is still being done with a recording.</p>
+        </div>
+      </section>
     </div>
   </section>
 </main>
@@ -249,6 +260,17 @@
     <button class="kind" disabled><span><b translate="no">Microsoft Teams</b><small>Not supported yet</small></span></button>
     <button class="kind" disabled><span><b translate="no">Zoom</b><small>Not supported yet</small></span></button>
     <button class="gbtn" id="connect-no">Cancel</button>
+  </div>
+</dialog>
+
+<dialog id="update" aria-labelledby="update-t">
+  <div>
+    <h2 id="update-t"></h2>
+    <p id="update-says" role="status"></p>
+    <p class="error" id="update-bad" role="alert" hidden></p>
+    <button class="lk" id="update-new">What is new</button>
+    <span class="load" id="update-bar" role="progressbar" aria-labelledby="update-t" hidden><i></i></span>
+    <div class="line"><button class="gbtn" id="update-no" autofocus>Not now</button><button class="gbtn" id="update-allow" hidden>Open System Settings</button><button class="btn" id="update-ok" hidden>OK</button><button class="btn" id="update-do" hidden>Update</button></div>
   </div>
 </dialog>
 </body>

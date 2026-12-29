@@ -32,11 +32,11 @@ async function serve() {
 /** Longer than the core takes for any answer. */
 const PATIENCE_MS = 30_000;
 
-/** The core as a process, asked what the screens ask. `heard` gets what it tells without being asked. */
+/** The core as a process, asked what the screens ask. `heard` gets what it tells without being asked. It says when the app would end for a newer version, and here it goes on. */
 function openCore(folder, env, heard) {
   const core = spawn(process.env.RECORDER ?? "../target/debug/recorder", ["record", folder], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
   const waiting = new Map();
-  let number = 0;
+  let number = 0, ends = false;
   const tell = (message) => core.stdin.write(`${JSON.stringify(message)}\n`);
   const desk = (what, data = null) =>
     new Promise((done, failed) => {
@@ -45,14 +45,15 @@ function openCore(folder, env, heard) {
       setTimeout(() => failed(new Error(`the core does not answer "${what}"`)), PATIENCE_MS).unref();
     });
   createInterface({ input: core.stdout }).on("line", (line) => {
-    const { answer: to, value, error, notice } = JSON.parse(line);
+    const { answer: to, value, error, notice, quit } = JSON.parse(line);
+    if (quit === null) ends = true;
     if (notice) heard(notice);
     if (to === undefined) return;
     const { done, failed } = waiting.get(to);
     if (error === undefined) done(value);
     else failed(new Error(error));
   });
-  return { tell, desk, close: () => core.stdin.end() };
+  return { tell, desk, wouldEnd: () => ends, close: () => core.stdin.end() };
 }
 
 /**
@@ -93,5 +94,5 @@ export async function openApp(folder, { answers = {}, env = {}, look = {} } = {}
     core.close();
     files.close();
   };
-  return { page, origin: files.origin, asked, tell: core.tell, desk: core.desk, close };
+  return { page, origin: files.origin, asked, tell: core.tell, desk: core.desk, wouldEnd: core.wouldEnd, close };
 }

@@ -44,7 +44,7 @@ for (const what of ["open", "join", "new-call", "meet-page"])
     return null;
   };
 const service = await channels({ pause: 1500 });
-const { page, origin, asked, tell, desk, close } = await openApp(folder, {
+const { page, origin, asked, tell, desk, wouldEnd, close } = await openApp(folder, {
   answers: windowAnswers,
   env: { ...service.env, LANG: "pt_BR.UTF-8" },
   look: { viewport: { width: 1360, height: 860 }, locale: "pt-BR", colorScheme: "light", permissions: ["clipboard-read", "clipboard-write"] },
@@ -393,6 +393,11 @@ await until("the language is saved", async () => (await desk("settings")).captio
 await page.click("#drives button");
 await until("the folder found is chosen by a click", async () => (await desk("settings")).backup_folder.includes("GoogleDrive"));
 expect((await page.inputValue("#look")) === "system", "the app is light or dark as the computer is");
+expect((await text("#updates-card")).includes("Este é o Kikimimi") && (await text("#updates-says")) === "Esta é a versão mais nova.", "there is no newer version than this");
+await page.click("#updates-look");
+await until("the app is asked to look for one", async () => hasAsked("look-for-updates", null) && (await text("#updates-says")) === "Esta é a versão mais nova.");
+await page.click("#updates-on");
+await until("nobody has to have the app update by itself", async () => (await desk("settings")).update_by_itself === false);
 await page.selectOption("#look", "dark");
 await until("unless one of them is chosen", async () => (await desk("settings")).look === "dark");
 await shot("settings");
@@ -413,6 +418,68 @@ for (const name of TABS) {
   await shot(`dark-${name}`);
 }
 await page.emulateMedia({ colorScheme: "light" });
+
+// A newer version, in each of the moments that are over too soon to be seen otherwise.
+const NEWER = { mine: "0.2.0", can: true, newest: "0.3.0", how: { is: "found" }, window: false, asked: false, by_itself: false, came: null };
+const failedFor = (kind) => ({ is: "failed", at: "placing", why: { kind } });
+const updatesAre = async (more) => {
+  windowAnswers.updates = () => ({ ...NEWER, ...more });
+  await page.evaluate(() => window.__shell.on({ kind: "updates" }));
+};
+const inWindowOf = async (width, height) => {
+  await page.setViewportSize({ width, height });
+  await page.evaluate((wide) => window.__shell.on({ kind: "shape", wide, pad: 0, seq: 3 }), width >= 960);
+};
+const newerVersion = async ({ here, coming, asks, updated }) => {
+  const lang = await page.getAttribute("html", "lang"), take = (name) => shot(`update-${name}-${lang}`);
+  await updatesAre({ window: true, by_itself: true, how: { is: "coming", share: 42 } });
+  await until("a window says that there is a newer version", async () => (await page.isVisible("#update")) && (await text("#update-t")) === here && (await text("#update-says")).endsWith(coming));
+  // Whoever was writing when it came must not open a page in the browser with the next key.
+  await until("the button that says no has the keyboard", () => page.evaluate(() => document.activeElement?.id === "update-no"));
+  await take("coming");
+  await updatesAre({ window: true, how: failedFor("not_allowed") });
+  await until("and why it does not come", () => page.isVisible("#update-allow"));
+  await take("refused");
+  await updatesAre({ window: true });
+  await until("or asks for it", async () => (await text("#update-do")) === asks);
+  await take("asks");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await take("asks-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await inWindowOf(380, 560);
+  await take("asks-380");
+  const window = await page.locator("#update").boundingBox(), row = await page.locator("#update .line").boundingBox();
+  expect(window.x >= 0 && window.x + window.width <= 380 && row.x + row.width <= window.x + window.width, "it has room in a narrow window");
+  windowAnswers.updates = () => NEWER;
+  await page.click("#update-no");
+  await until("whoever says no has their screens again", async () => hasAsked("not-now", null) && !(await page.isVisible("#update")));
+  for (const width of [380, 760, 959]) {
+    await inWindowOf(width, 780);
+    const boxes = await Promise.all(["[role=tab][data-tab=settings]", "#news-do", "#go"].map((what) => page.locator(what).boundingBox()));
+    expect(boxes.every((box, i) => box && box.x >= (i ? boxes[i - 1].x + boxes[i - 1].width : 0) && box.x + box.width <= width), `at ${width} points the bar has room for the update too: ${JSON.stringify(boxes)}`);
+    await take(`line-${width}`);
+  }
+  await inWindowOf(1360, 860);
+  await until("and a line beside them", async () => (await text("#news")).includes(here) && (await page.isVisible("#news-do")));
+  await take("line");
+  await updatesAre({ asked: true, how: { is: "waiting", for_a_call: true } });
+  await take("line-waits");
+  await updatesAre({ by_itself: true, how: { is: "ready" } });
+  await tab("settings");
+  await page.locator("#updates-card").scrollIntoViewIfNeeded();
+  await take("card");
+  await updatesAre({ how: failedFor("not_allowed") });
+  await until("the settings say what is in the way", () => page.isVisible("#updates-allow"));
+  await page.locator("#updates-card").scrollIntoViewIfNeeded();
+  await take("card-refused");
+  await tab("home");
+  await updatesAre({ mine: "0.3.0", newest: null, how: { is: "newest" }, came: { is: "updated", version: "0.3.0" } });
+  await until("and after it one line says so", async () => (await text("#lamp-b")) === updated);
+  await take("done");
+  delete windowAnswers.updates;
+  await page.evaluate(() => window.__shell.on({ kind: "updates" }));
+};
+await newerVersion({ here: "O Kikimimi 0.3.0 chegou", coming: "Baixando, 42%.", asks: "Atualizar", updated: "O Kikimimi foi atualizado para 0.3.0." });
 
 const since = Date.now() - 65_000;
 // Names with no place to break them.
@@ -473,6 +540,19 @@ agenda = undefined;
 await tab("home");
 await until("and the day asks for one", async () => (await text("#home .day")).includes("Connect your Google account"));
 await shot("no-account");
+
+delete windowAnswers.state;
+await page.goto(`${origin}/?lang=en`);
+await until("the screens are there again", () => page.isVisible("#home"));
+await newerVersion({ here: "Kikimimi 0.3.0 is here", coming: "Downloading it, 42%.", asks: "Update", updated: "Kikimimi was updated to 0.3.0." });
+// And one that is really out, as far as the core knows.
+tell({ release: { version: "99.0.0", file: "Kikimimi-99.0.0.zip", bytes: 9, sha256: "0".repeat(64) } });
+await tab("settings");
+await page.click("#updates-look");
+await until("a newer version is found", async () => (await text("#news")).includes("Kikimimi 99.0.0 is here"));
+expect(!wouldEnd(), "and nothing happens before somebody asks");
+await page.click("#news-do");
+await until("and takes the place of this one when somebody does", wouldEnd);
 
 await close();
 service.close();

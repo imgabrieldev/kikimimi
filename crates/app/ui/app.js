@@ -9,6 +9,7 @@ import { many, speak, t } from './language.js';
 import { Mosaic } from './mosaic.js';
 import { redraw, toSettings, write } from './parts.js';
 import { closePost, doingNow, hearPost, openPost, readSending } from './sending.js';
+import { readUpdates, showUpdates, updates, whatCame } from './updates.js';
 import { drawFilm, fill, filming, hearVideo, paintTake, remember, take, tryAgain } from './video.js';
 import { $, av, avs, cap, clock, dayName, dayOf, el, hour, hue, ICON, inWords, isMe, listNames, longDay, low, ME, number, paintText, segs, span, weight } from './words.js';
 
@@ -57,6 +58,7 @@ function show(tab, fromApp) {
   if (tab !== 'library') player.pause();
   // Meet's page has the room of that tab.
   if (tab === 'call') $('connect').close();
+  showUpdates();
   drawToday();
   if (!fromApp) ask('tab', { tab }).catch(() => {});
   if (tab === 'home' || tab === 'library') refresh();
@@ -188,7 +190,8 @@ const HEARD = {
   },
   no_captions: () => say(t('Recording without a transcript'), t('Meet’s captions could not be turned on. Turn them on in the call.')),
   agenda: () => readDay(),
-  accounts: () => readAccounts(),
+  // Meet's page may have come, or gone, and a window of these screens has no room beside it.
+  accounts: () => readAccounts().then(showUpdates),
   show_accounts: () => toSettings('accounts-card'),
   other_language: () => say(t('Captions in another language'), t('It could not be changed. In Meet: Settings, Captions, Language of the meeting.')),
   no_call: () => say(t('No call is open'), t('Join a call to record it.')),
@@ -208,6 +211,7 @@ const HEARD = {
   },
   deliveries: (e) => { hearPost(e); followSending(e); },
   huddles: () => readHuddles(),
+  updates: () => readUpdates().then(tellWhatCame),
   video: ({ id, video }) => { heard.set(id, { ...heard.get(id), video }); const item = itemOf(id); if (item) hearVideo(item, video); },
   words: ({ id, words }) => {
     heard.set(id, { ...heard.get(id), words });
@@ -251,6 +255,12 @@ document.addEventListener('video', ({ item, said: [b, s] }) => {
   if (state.current === item) drawFilm(item);
   if (b) say(b, s, ...(item.copy?.is === 'there' ? [t('Show in Finder'), () => take(item)] : seeing(item.id))); else if (!sayTimer) rest();
 });
+/** What came of an update is said where the recording is, and to somebody: the window may be closed. */
+function tellWhatCame() {
+  const says = whatCame();
+  if (says) say(says, '', t('What is new'), () => ask('what-is-new').catch(() => {}));
+}
+document.addEventListener('visibilitychange', tellWhatCame);
 window.__shell = { on: (e) => HEARD[e.kind]?.(e) };
 
 // ---- recordings: the list from the app, then what each one holds, one at a time
@@ -661,7 +671,12 @@ scrub.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') jump(5); 
 $('whoc-trk').addEventListener('click', (e) => seekIn($('whoc-trk'), e));
 $('who-rows').addEventListener('click', (e) => { const trk = e.target.closest('.trk'); if (trk) seekIn(trk, e); });
 player.addEventListener('time', () => { setAt(); follow(); });
-player.addEventListener('change', () => { setPlay(); setAt(); follow(); });
+let plays = false;
+player.addEventListener('change', () => {
+  setPlay(); setAt(); follow();
+  // Whoever listens touches nothing, and is there.
+  if (plays !== !player.paused) { plays = !player.paused; ask('playing', { on: plays }).catch(() => {}); }
+});
 setPlay(); setMute();
 document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
@@ -691,7 +706,7 @@ async function save(change) {
 async function drawSettings() {
   state.settings = await ask('settings');
   $('auto').setAttribute('aria-checked', String(state.settings.record_automatically));
-  showHuddles();
+  showHuddles(); showUpdates();
   $('language').value = state.settings.caption_language;
   $('look').value = state.settings.look;
   $('tongue').value = state.settings.language ?? '';
@@ -724,6 +739,8 @@ $('agenda-do').addEventListener('click', async () => {
 $('auto').addEventListener('click', () => save({ record_automatically: !state.settings.record_automatically }));
 Object.assign(huddles, { wanted: () => state.settings?.huddles !== false });
 $('huddles-on').addEventListener('click', () => save({ huddles: !huddles.wanted() }));
+Object.assign(updates, { wanted: () => state.settings?.update_by_itself !== false });
+$('updates-on').addEventListener('click', () => save({ update_by_itself: !updates.wanted() }));
 $('language').addEventListener('change', () => save({ caption_language: $('language').value }));
 $('look').addEventListener('change', () => save({ look: $('look').value }));
 $('tongue').addEventListener('change', async () => { await save({ language: $('tongue').value || null }); speak(await ask('language')); });
@@ -740,3 +757,4 @@ drawNow(desk.now);
 show(windowState.tab, true);
 readSending();
 readHuddles();
+readUpdates().then(tellWhatCame);
