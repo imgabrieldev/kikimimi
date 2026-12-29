@@ -122,6 +122,14 @@ mod tests {
     }
 
     #[test]
+    fn signs_that_do_not_all_take_as_long_are_as_late_as_the_one_in_the_middle() {
+        let turns = turns(5);
+        let late = [100, 500, 300, 200, 400];
+        let shown = turns.iter().zip(late).flat_map(|(turn, late)| shown(&[*turn], late, late + 700)).collect();
+        assert_eq!(measured(&said(&turns), shown), (300, 1000));
+    }
+
+    #[test]
     fn who_goes_on_where_somebody_ended_measures_nothing() {
         // The second one begins 200 ms after the first, and says one word: its sign ends right after the first one's.
         let mut turns = Vec::new();
@@ -137,10 +145,11 @@ mod tests {
 
     #[test]
     fn what_was_out_of_sight_measures_nothing() {
-        // The window goes out of sight in the middle of what somebody says, and comes back in the middle of it.
+        // The window goes out of sight in the middle of what somebody says or right after it, and comes back in the
+        // middle of it or right before it.
         let turns = turns(9);
         let shown = shown(&turns, 300, 800);
-        for (hidden_at, back_at) in [(1000, 9000), (4500, 9000), (-7000, 1000), (-7000, -500)] {
+        for (hidden_at, back_at) in [(1000, 9000), (4500, 9000), (-7000, 1000), (-4000, -500)] {
             let hidden: Vec<_> = turns[4..].iter().map(|(from, _)| (from + hidden_at, from + back_at)).collect();
             let mut seen = Vec::new();
             let mut from = 0;

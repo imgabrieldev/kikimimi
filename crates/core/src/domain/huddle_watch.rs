@@ -342,12 +342,13 @@ mod tests {
     }
 
     #[test]
-    fn one_that_the_user_left_before_it_was_shown_stays_theirs_while_they_are_muted() {
+    fn one_that_the_user_left_before_it_was_shown_stays_theirs_while_they_are_muted_or_cut_off() {
         let mut watch = HuddleWatch::default();
         heard(&mut watch, 0, &[(3000, sounds())]);
         watch.leave_it();
         let muted = seen(false, true, None);
-        assert_eq!(heard(&mut watch, 3000, &[(5000, sounds()), (2 * AWAY_MS, muted), (60_000, sounds())]), []);
+        let all = [(5000, sounds()), (2 * AWAY_MS, muted), (AWAY_MS - 1000, nothing()), (60_000, sounds())];
+        assert_eq!(heard(&mut watch, 3000, &all), []);
     }
 
     #[test]
@@ -375,6 +376,10 @@ mod tests {
         watch.leave_it();
         assert_eq!(watch.observe(900_000, &nothing()), []);
         assert_eq!(watch.observe(901_000, &company()), [Began, Sure]);
+        // Or while the clock is set back, and nobody waits until it is as late again.
+        watch.leave_it();
+        assert_eq!(heard(&mut watch, 300_000, &[(AWAY_MS + 1000, nothing())]), []);
+        assert_eq!(watch.observe(320_000, &company()), [Began, Sure]);
     }
 
     #[test]

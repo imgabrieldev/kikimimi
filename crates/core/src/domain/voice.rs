@@ -249,6 +249,15 @@ mod tests {
     }
 
     #[test]
+    fn who_goes_on_after_the_user_keeps_no_microphone_open() {
+        // Both speak at once, and Ana is done a second after the user.
+        let events = [shown(0, false), shown(5500, true), shown(11_000, false)];
+        let ana = Line { start: 8000, end: 10_500, speaker: "Ana".into(), is_self: false, text: "x".into() };
+        let voice = own_voice(&huddle(), &events, &Transcript { lines: vec![ana] });
+        assert_eq!(voice, [Stretch { from: 4500, to: 9500 }]);
+    }
+
+    #[test]
     fn what_the_user_says_alone_in_there_nobody_hears() {
         let alone = |at: OffsetMs, speaks: bool| {
             let tiles = vec![Tile { name: "Davi".into(), is_user: true, speaks }];

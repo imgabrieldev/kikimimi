@@ -177,6 +177,12 @@ mod tests {
         let people = [person("Ana", &[(0, 3000)]), person("Bia", &[(5000, 7500)])];
         assert_eq!(told(&[run(0, 10), run(4050, 1)].concat(), &people), "AAAAAAAAAAB");
         assert_eq!(told(&run(0, 14), &people), "A".repeat(14));
+        // After a shorter pause Ana goes on, unless Bia is nearer by more than a tenth of a second.
+        let with_bia_from = |from: OffsetMs| {
+            let people = [person("Ana", &[(0, 3000)]), person("Bia", &[(from, 7500)])];
+            told(&[run(0, 10), run(3700, 1)].concat(), &people)
+        };
+        assert_eq!([4650, 4550].map(with_bia_from), ["AAAAAAAAAAA", "AAAAAAAAAAB"]);
     }
 
     #[test]
@@ -186,6 +192,15 @@ mod tests {
         // The middle of a word counts, 150 ms after it began.
         let near = |late: OffsetMs| told(&run(3000 + late, 1), &people);
         assert_eq!([near(700), near(800)], ["A", "-"]);
+    }
+
+    #[test]
+    fn one_long_word_is_of_whoever_says_the_words_around_it() {
+        // A number is one word, however long it takes to read it out. Slack shows Ana only where it begins and ends.
+        let number = Word { start: 1500, end: 7500, text: "11987654321".into() };
+        let words = [run(0, 5), vec![number], run(7500, 5)].concat();
+        let people = [person("Ana", &[(0, 1500), (7500, 9000)]), person("Bia", &[(19_500, 20_500)])];
+        assert_eq!(told(&words, &people), "A".repeat(11));
     }
 
     #[test]

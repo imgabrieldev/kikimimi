@@ -251,6 +251,18 @@ fn what_was_lost_is_there_as_silence_and_after_a_long_time_in_another_file() {
 }
 
 #[test]
+fn what_comes_twice_is_there_once() {
+    let b = bench("Davi");
+    b.stays(0, 6, &with_ana());
+    // Another device begins with the last half second of what is there already.
+    let samples = [vec![5; 500], vec![9; 500]].concat();
+    b.slack.say(Heard { side: Side::Others, at: T0 + 4500, rate: RATE, samples });
+    b.look(6 * SECOND, &with_ana());
+    b.recorder.lock().unwrap().stop();
+    assert_eq!(runs(&b.samples(&b.only().id, "others.pcm")), [(5, 5000), (9, 500)]);
+}
+
+#[test]
 fn a_device_with_another_rate_gets_another_file() {
     let b = bench("Davi");
     b.stays(0, 6, &with_ana());
@@ -281,6 +293,17 @@ fn a_full_disk_ends_it_and_the_rest_of_the_huddle_has_none() {
     assert_eq!(b.samples(&id, "own.pcm").len(), 10_000);
     b.stays(60, 80, &nothing());
     assert!(matches!(b.stays(80, 81, &with_ana())[..], [Notice::Recording { .. }]), "the next one is tried again");
+}
+
+#[test]
+fn one_that_found_no_room_to_begin_has_none_until_the_user_wants_it() {
+    let b = bench_over(MemoryRecordingStore::with_room_for(0), "Davi");
+    let told = b.stays(0, 10, &with_ana());
+    assert_eq!(told, [Notice::Failed { id: None, what: "the disk is full".into() }], "once");
+    b.store.set_room(1_000_000);
+    assert_eq!(b.stays(10, 20, &with_ana()), []);
+    b.recorder.lock().unwrap().start();
+    assert!(matches!(&b.stays(20, 21, &with_ana())[..], [Notice::Recording { since, .. }] if *since == T0 + 20_000));
 }
 
 #[test]
@@ -386,6 +409,19 @@ fn who_stops_it_has_the_rest_for_themselves_until_they_want_it_again() {
     b.recorder.lock().unwrap().start();
     assert!(matches!(&b.stays(60, 61, &with_ana())[..], [Notice::Recording { since, .. }] if *since == T0 + 60_000));
     assert_eq!(b.store.ids().unwrap().len(), 2);
+}
+
+#[test]
+fn slack_is_looked_at_more_often_only_for_a_recording() {
+    let b = bench("Davi");
+    let rest_after = |second: i64, seen: &Sighting| {
+        b.look(second * SECOND, seen);
+        b.recorder.lock().unwrap().rest()
+    };
+    let seldom = rest_after(0, &nothing());
+    assert!(rest_after(1, &with_ana()) < seldom);
+    b.recorder.lock().unwrap().stop();
+    assert_eq!(rest_after(2, &with_ana()), seldom, "nobody notes who speaks in the rest of it");
 }
 
 /// Slack, and a user who wants no huddles any more just while it is looked at.

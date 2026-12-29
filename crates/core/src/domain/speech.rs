@@ -152,5 +152,7 @@ mod tests {
         assert_eq!(found(&[(20_000, 2), (2000, LEAST_LOUD as u16 - 1), (20_000, 2)]), []);
         // Somebody spoke all the time, so the quiet of it is no quiet.
         assert_eq!(found(&[(20_000, 900)]), [(0, 20_000)]);
+        // Nor is a soft voice the quiet of it, though it is there most of the time.
+        assert_eq!(found(&[(4000, 10), (20_000, 100), (4000, 10)]), [(3700, 24_300)]);
     }
 }

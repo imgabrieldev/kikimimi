@@ -46,10 +46,15 @@ impl MemoryRecordingStore {
         *self.room.lock().expect("the store's lock") = bytes;
     }
 
-    fn note<T>(&self, id: &RecordingId, act: impl FnOnce(&mut Kept) -> T) -> Result<T, StorageError> {
+    fn has_room(&self) -> Result<(), StorageError> {
         if *self.room.lock().expect("the store's lock") == 0 {
             return Err(StorageError::Full);
         }
+        Ok(())
+    }
+
+    fn note<T>(&self, id: &RecordingId, act: impl FnOnce(&mut Kept) -> T) -> Result<T, StorageError> {
+        self.has_room()?;
         self.with(id, act)
     }
 
@@ -69,6 +74,7 @@ impl MemoryRecordingStore {
 
 impl RecordingStore for MemoryRecordingStore {
     fn create(&self, recording: &Recording) -> Result<(), StorageError> {
+        self.has_room()?;
         let mut kept = self.kept.lock().expect("the store's lock");
         if kept.contains_key(&recording.id) {
             return Err(StorageError::AlreadyExists);

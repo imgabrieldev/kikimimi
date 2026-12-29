@@ -47,6 +47,7 @@ struct Bench {
     desk: Arc<Desk>,
     told: Arc<Mutex<Vec<Value>>>,
     settings: Arc<MemorySettings>,
+    catalog: Arc<MemoryCatalog>,
     clock: Arc<ManualClock>,
     discord: Arc<MemoryMessenger>,
     maker: Arc<MemoryVideoMaker>,
@@ -79,7 +80,7 @@ impl Found {
         let settings = Arc::new(MemorySettings::default());
         let clock = Arc::new(ManualClock::at(T0));
         let discord = Arc::new(MemoryMessenger::with("a webhook", vec![daily()]));
-        let (maker, huddles) = (Arc::new(self.maker), Arc::new(self.huddles));
+        let (catalog, maker, huddles) = (Arc::new(self.catalog), Arc::new(self.maker), Arc::new(self.huddles));
         let finisher = self.finisher.unwrap_or_else(|| Arc::new(MemoryFinisher(self.store.clone())));
         let meeting = ScheduledMeeting {
             title: "Weekly".into(),
@@ -91,7 +92,7 @@ impl Found {
         };
         let desk = Desk::open(DeskPorts {
             store: self.store,
-            catalog: Arc::new(self.catalog),
+            catalog: catalog.clone(),
             feed: Arc::new(MemoryFeed::default()),
             clock: clock.clone(),
             finisher,
@@ -116,7 +117,7 @@ impl Found {
         let desk = desk.unwrap();
         // The first account's page has come.
         desk.page_lost(AccountId::FIRST);
-        Bench { desk, told, settings, clock, discord, maker, huddles }
+        Bench { desk, told, settings, catalog, clock, discord, maker, huddles }
     }
 }
 
@@ -722,7 +723,8 @@ fn nothing_is_fetched_for_a_huddle_that_was_deleted() {
     assert_eq!(transcriber.missing(), 1);
 }
 
-/// Fetches for as long as it may, and is never done.
+/// Fetches for as long as it may, and is never done. Like the real one, which looks for room on the disk first, it begins
+/// before it asks whether it may.
 #[derive(Default)]
 struct Endless(AtomicUsize);
 
@@ -732,11 +734,13 @@ impl Transcriber for Endless {
     }
 
     fn fetch(&self, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
-        while go_on(1) {
+        loop {
             self.0.fetch_add(1, Ordering::Relaxed);
+            if !go_on(1) {
+                return Err(TranscriberError::Stopped);
+            }
             std::thread::sleep(Duration::from_millis(1));
         }
-        Err(TranscriberError::Stopped)
     }
 
     fn words(&self, _: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
@@ -745,18 +749,26 @@ impl Transcriber for Endless {
 }
 
 #[test]
-fn the_fetching_stops_for_who_wants_no_huddles_any_more() {
+fn the_fetching_goes_on_only_while_the_user_wants_huddles() {
     let endless = Arc::new(Endless::default());
     let fetched = || endless.0.load(Ordering::Relaxed);
     let b = Found { huddles: allowed(Leave::Given), transcriber: Some(endless.clone()), ..Found::default() }.open();
+    let wants = |huddles: bool| {
+        let mut settings = b.ask("settings", Value::Null).unwrap();
+        settings["huddles"] = json!(huddles);
+        b.ask("save-settings", settings).unwrap();
+    };
     until("it began", || fetched() > 3);
-    let mut settings = b.ask("settings", Value::Null).unwrap();
-    settings["huddles"] = json!(false);
-    b.ask("save-settings", settings).unwrap();
+    wants(false);
     until("it stops", || b.ask("huddles", Value::Null).unwrap()["words"]["is"] == "missing");
     let before = fetched();
+    b.ask("fetch-again", Value::Null).unwrap();
     std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(fetched(), before);
+    assert_eq!(fetched(), before, "it does not even begin");
+    wants(true);
+    until("it goes on at once", || fetched() > before);
+    // Or it would go on beside the other tests.
+    wants(false);
 }
 
 /// Slack, whose devices are closed no sooner than they may be.
@@ -895,6 +907,28 @@ fn a_huddle_that_is_sent_has_its_video_before_the_calls() {
     assert_eq!(made, [&huddle, &newer, &older]);
 }
 
+#[test]
+fn a_huddle_has_its_words_before_its_video_and_before_it_is_sent() {
+    let done = |video_due: bool| {
+        let (store, outbox, mut left) = (MemoryRecordingStore::default(), MemoryOutbox::default(), Outbox::default());
+        let mut huddle = Recording::begin(MeetingCode::huddle(), String::new(), T0);
+        (huddle.state, huddle.duration, huddle.seekable) = (RecordingState::Finished, 15 * 60_000, true);
+        huddle.video_due = video_due;
+        store.create(&huddle).unwrap();
+        left.add(daily());
+        assert!(left.ask(&huddle.id, &ChannelId("daily".into()), true, T0));
+        outbox.save(&left).unwrap();
+        let b = Found { store: Arc::new(store), outbox, ..Found::default() }.open();
+        let is_sent = |told: &Value| told["deliveries"][0]["state"]["is"] == "sent";
+        b.heard("deliveries", is_sent);
+        let is_done = |told: &&Value| told["words"]["is"] == "none" || told["video"]["is"] == "ready" || is_sent(told);
+        let told = b.told.lock().unwrap();
+        told.iter().filter(is_done).map(|told| told["kind"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(done(true), ["words", "video", "deliveries"]);
+    assert_eq!(done(false), ["words", "deliveries"], "and with no video to wait for");
+}
+
 /// Has nothing to write down, and counts how often it is asked whether it could.
 #[derive(Default)]
 struct Asked(AtomicUsize);
@@ -954,25 +988,27 @@ impl MediaFinisher for Busy {
 }
 
 #[test]
-fn the_files_of_an_older_recording_keep_no_video_waiting() {
+fn the_files_of_an_older_recording_keep_no_video_and_no_words_waiting() {
     let store = MemoryRecordingStore::default();
-    let call = |hours: i64, seekable| {
-        let code = MeetingCode::parse("aaa-aaaa-aaa").unwrap();
-        let mut call = Recording::begin(code, "Daily".into(), T0 + hours * 3_600_000);
-        (call.state, call.seekable) = (RecordingState::Finished, seekable);
-        (call.duration, call.video_due) = (15 * 60_000, true);
+    let ended = |code: MeetingCode, hours: i64, seekable| {
+        let mut recording = Recording::begin(code, "Daily".into(), T0 + hours * 3_600_000);
+        (recording.state, recording.seekable) = (RecordingState::Finished, seekable);
+        (recording.duration, recording.video_due) = (15 * 60_000, true);
         let (name, media, mime) = ("sound".into(), TrackMedia::Sound, "audio/mp4".into());
-        call.tracks.push(Track { name, media, mime, offset: 0, width: 0, height: 0, bytes: 1, end: 1 });
-        store.create(&call).unwrap();
-        json!(call.id)
+        recording.tracks.push(Track { name, media, mime, offset: 0, width: 0, height: 0, bytes: 1, end: 1 });
+        store.create(&recording).unwrap();
+        json!(recording.id)
     };
-    let (older, newer) = (call(0, false), call(1, true));
+    let call = || MeetingCode::parse("aaa-aaaa-aaa").unwrap();
+    let (older, newer) = (ended(call(), 0, false), ended(call(), 1, true));
+    let huddle = ended(MeetingCode::huddle(), 2, true);
     let files = Arc::new(Mutex::new(()));
     let in_hand = files.lock().unwrap();
     let finisher: Option<Arc<dyn MediaFinisher>> = Some(Arc::new(Busy(files.clone())));
     let b = Found { store: Arc::new(store), finisher, ..Found::default() }.open();
     let ready = |id: &Value| b.heard("video", |told| told["id"] == *id && told["video"]["is"] == "ready");
     ready(&newer);
+    b.heard("words", |told| told["id"] == huddle && told["words"]["is"] == "none");
     assert!(!b.told.lock().unwrap().iter().any(|told| told["kind"] == "completed"));
     drop(in_hand);
     ready(&older);
@@ -1020,14 +1056,31 @@ fn a_huddle_that_is_sent_waits_for_its_sound_only_where_something_can_make_it() 
 }
 
 #[test]
-fn a_huddle_waits_for_its_words_from_the_moment_it_is_over() {
+fn a_huddle_waits_for_its_video_and_its_words_from_the_moment_it_is_over() {
     let files = Arc::new(Mutex::new(()));
     let in_hand = files.lock().unwrap();
     let b = Found { finisher: Some(Arc::new(Busy(files.clone()))), ..Found::default() }.open();
     let id = b.huddle(0);
     // Its two sides are not one sound yet.
-    b.heard("words", |told| told["id"] == id && told["words"]["is"] == "waiting");
+    for what in ["video", "words"] {
+        b.heard(what, |told| told["id"] == id && told[what]["is"] == "waiting");
+    }
     drop(in_hand);
+}
+
+#[test]
+fn a_huddle_that_found_no_room_in_the_list_gets_its_video_and_its_words_when_there_is_some() {
+    let b = bench(MemoryRecordingStore::default());
+    b.slack_stays(T0, T0 + 60_000, &with_bia());
+    b.catalog.set_full(true);
+    b.slack_stays(T0 + 75_000, T0 + 75_000, &Sighting::default());
+    assert_eq!(b.kept(), [""; 0]);
+    b.catalog.set_full(false);
+    // The app goes over all of them every ten minutes.
+    b.desk.complete_all();
+    b.heard("video", |told| told["video"]["is"] == "ready");
+    b.heard("words", |told| told["words"]["is"] == "none");
+    assert_eq!(b.kept(), ["slack-huddle"]);
 }
 
 #[test]

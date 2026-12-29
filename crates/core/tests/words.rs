@@ -45,12 +45,16 @@ fn broken() -> Trouble {
     Trouble::Other { said: "it is no sound".into() }
 }
 
+type Hook = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
+
 struct Bench<T: Transcriber = MemoryTranscriber> {
     store: Arc<MemoryRecordingStore>,
     catalog: Arc<MemoryCatalog>,
     clock: Arc<ManualClock>,
     transcriber: Arc<T>,
     told: Arc<Mutex<Vec<Value>>>,
+    /// Done once, when half of the next work is there.
+    meanwhile: Hook,
 }
 
 fn bench() -> Bench {
@@ -64,6 +68,7 @@ fn bench_with<T: Transcriber>(transcriber: T) -> Bench<T> {
         clock: Arc::new(ManualClock::at(T0)),
         transcriber: Arc::new(transcriber),
         told: Arc::default(),
+        meanwhile: Hook::default(),
     }
 }
 
@@ -113,13 +118,19 @@ impl<T: Transcriber + 'static> Bench<T> {
 
     /// The part of the desk.
     fn words(&self) -> Arc<Words> {
-        let told = self.told.clone();
+        let (told, meanwhile) = (self.told.clone(), self.meanwhile.clone());
         Arc::new(Words::new(WordsPorts {
             store: self.store.clone(),
             catalog: self.catalog.clone(),
             clock: self.clock.clone(),
             transcriber: self.transcriber.clone(),
-            tell: Arc::new(move |what| told.lock().unwrap().push(what)),
+            tell: Arc::new(move |what: Value| {
+                let act = if what["words"]["share"] == 50 { meanwhile.lock().unwrap().take() } else { None };
+                told.lock().unwrap().push(what);
+                if let Some(act) = act {
+                    act();
+                }
+            }),
         }))
     }
 
@@ -252,12 +263,15 @@ fn who_nobody_can_tell_has_a_name_in_the_users_language() {
 }
 
 #[test]
-fn only_a_huddle_that_is_over_can_be_written_down_again() {
+fn only_a_huddle_that_is_over_is_written_down() {
     let b = bench();
     let mut huddle = b.huddle(0, true);
     huddle.state = RecordingState::Open;
     b.store.save(&huddle).unwrap();
-    assert!(order(b.store.as_ref(), &huddle.id).is_err());
+    let words = b.words();
+    words.enlist(&huddle.id);
+    assert!(!words.are_awaited(), "not by itself");
+    assert!(order(b.store.as_ref(), &huddle.id).is_err(), "nor when the user asks");
     let mut call = Recording::begin(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), String::new(), T0);
     call.state = RecordingState::Finished;
     b.store.create(&call).unwrap();
@@ -364,6 +378,15 @@ fn one_that_failed_waits_for_the_user_and_its_copy_does_not() {
     assert!(turn());
     assert_eq!(b.lines(&id).len(), 2);
     assert!(words.again(&RecordingId::parse("20261223T143000Z-aaa-aaaa-aaa").unwrap()).is_err());
+
+    // One that found the disk full is for the next time the app opens.
+    let next = b.huddle(60, true).id;
+    words.enlist(&next);
+    b.transcriber.fail_next(Trouble::DiskFull);
+    assert!(turn());
+    words.enlist(&next);
+    assert!(!turn(), "it does not go on trying until then");
+    assert_eq!((words.of(&next)["is"].as_str(), b.store.load(&next).unwrap().words_due), (Some("failed"), true));
 }
 
 /// Does everything in 99 steps, and counts them.
@@ -421,8 +444,13 @@ fn a_call_has_the_computer_to_itself_and_the_work_goes_on_after_it() {
     let id = b.huddle(0, true).id;
     let words = b.words();
     words.enlist(&id);
+    b.told();
+    // It is said again every second.
     words.call_is_on(true);
-    assert_eq!(words.of(&id), json!({ "is": "after_the_call", "share": 0 }));
+    words.call_is_on(true);
+    let waits = json!({ "is": "after_the_call", "share": 0 });
+    assert_eq!(words.of(&id), waits);
+    assert_eq!(b.told(), [json!({ "kind": "words", "id": id, "words": waits })], "the screens hear it once");
     assert!(!words.turn("Davi", Portuguese, &|_| {}), "nothing begins during a call");
     words.call_is_on(false);
     let working = words.clone();
@@ -438,6 +466,7 @@ fn a_call_has_the_computer_to_itself_and_the_work_goes_on_after_it() {
     let at = done();
     assert!(at < 99);
     assert_eq!(words.of(&id)["is"], "after_the_call");
+    assert!(words.is_coming(&id), "whoever needs them waits too");
     words.call_is_on(false);
     assert!(turn.join().unwrap());
     assert_eq!((done(), b.lines(&id).len()), (99, 2), "from where it was");
@@ -478,6 +507,22 @@ fn one_that_is_deleted_while_it_is_written_down_leaves_nothing() {
     assert!(b.transcriber.done() < 99);
     assert_eq!((after.load(Ordering::Relaxed), words.of(&id)), (0, json!({ "is": "none" })));
     assert_eq!(b.store.load(&id), Err(StorageError::Missing));
+}
+
+#[test]
+fn one_that_is_deleted_while_it_waits_for_a_call_is_given_up_at_once() {
+    let b = bench();
+    let id = b.huddle(0, true).id;
+    let words = b.words();
+    words.enlist(&id);
+    let calling = words.clone();
+    *b.meanwhile.lock().unwrap() = Some(Box::new(move || calling.call_is_on(true)));
+    let working = words.clone();
+    let turn = spawn(move || working.turn("Davi", Portuguese, &|_| {}));
+    let waits = json!({ "is": "after_the_call", "share": 50 });
+    until("it waits", || words.of(&id) == waits);
+    words.forget(&id);
+    until("it is given up, and not when the call ends", || turn.is_finished());
 }
 
 #[test]

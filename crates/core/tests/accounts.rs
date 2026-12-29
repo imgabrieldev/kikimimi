@@ -297,6 +297,8 @@ fn a_day_that_no_session_can_read_says_so() {
     b.desk.landed(Page::Own(WORK), Landed::Outside);
     assert_eq!(b.pass(4), ["close 2"]);
     assert_eq!(b.ask("agenda", Value::Null)["state"], "signed_out");
+    b.ask("read-accounts", Value::Null);
+    assert_eq!(b.ask("agenda", Value::Null)["state"], "reading", "somebody may have signed in since");
 }
 
 #[test]

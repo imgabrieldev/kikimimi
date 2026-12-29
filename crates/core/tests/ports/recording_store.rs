@@ -143,6 +143,7 @@ fn a_disk_in_memory_that_is_full_has_no_room_for_a_note_either() {
     store.create(&one).unwrap();
     store.set_room(0);
     let refused = [
+        store.create(&recording("bbb-bbbb-bbb", 5)),
         store.save(&one),
         store.change(&one.id, &|_| ()).map(|_| ()),
         store.append_event(&one.id, &captions(START)),
@@ -150,7 +151,7 @@ fn a_disk_in_memory_that_is_full_has_no_room_for_a_note_either() {
         store.save_transcript(&one.id, &said(&[])),
         store.save_text(&one.id, ""),
     ];
-    assert_eq!(refused, [const { Err(StorageError::Full) }; 6]);
+    assert_eq!(refused, [const { Err(StorageError::Full) }; 7]);
     store.set_room(1);
     store.save(&one).unwrap();
 }

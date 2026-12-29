@@ -409,6 +409,25 @@ mod tests {
     }
 
     #[test]
+    fn what_the_microphone_hears_of_the_others_is_not_said_a_second_time() {
+        let ana = "Hoje a gente fecha o painel e depois olha tudo.";
+        let sentence = |from: OffsetMs| -> Vec<Word> {
+            ana.split(' ').enumerate().map(|(i, text)| word(from + i as OffsetMs * 300, text)).collect()
+        };
+        // Without headphones it comes back a moment later. Then the user repeats her last word, and Slack shows them.
+        let (others, user) = (sentence(1000), [sentence(1120), vec![word(4400, "Tudo?")]].concat());
+        let events = [
+            seen(0, &["Davi (you)", "Ana"]),
+            seen(1500, &["Davi (you)", "Ana!"]),
+            seen(4900, &["Davi (you)!", "Ana"]),
+            seen(6200, &["Davi (you)", "Ana"]),
+            FeedEvent::Speech { t: START, speech: Speech { others, user } },
+        ];
+        let told = said(&events, "Davi", Language::Portuguese);
+        assert_eq!(told, [format!("1000 Ana: {ana}"), "4400 *Davi: Tudo?".into()]);
+    }
+
+    #[test]
     fn its_transcript_has_both_sides_in_the_order_they_were_said() {
         let speech =
             |others: Vec<Word>, user: Vec<Word>| FeedEvent::Speech { t: START, speech: Speech { others, user } };
