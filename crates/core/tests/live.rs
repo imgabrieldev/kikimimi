@@ -13,7 +13,7 @@ use recorder_core::domain::feed::FeedEvent;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::recording::{Recording, RecordingId, RecordingState};
 use recorder_core::domain::schedule::ScheduledMeeting;
-use recorder_core::domain::settings::Settings;
+use recorder_core::domain::settings::{Scribe, Settings};
 use recorder_core::ports::driven::catalog::Catalog;
 use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::Content;
@@ -168,6 +168,27 @@ fn the_captions_follow_the_language_chosen_in_the_middle_of_a_call() {
     assert!(b.say(9000, r#"{"kind":"caption_language","language":"es-ES","set":true}"#).is_empty());
     let refused = b.say(9100, r#"{"kind":"caption_language","language":"es-ES","set":false}"#);
     assert_eq!(refused, [Notice::OtherLanguage]);
+}
+
+#[test]
+fn a_call_waits_for_the_words_of_its_sound_unless_the_user_wants_its_captions() {
+    let wants = |transcription| Settings { transcription, ..Settings::default() };
+    let waits = |at_first, later| {
+        let mut b = bench(wants(at_first));
+        b.presence(0, CALL, true);
+        b.track(10, "sound");
+        b.piece(1000, "sound", 0, b"aa");
+        let id = b.only();
+        let from_the_first = b.store.load(&id).unwrap().words_due;
+        b.recorder.set_settings(wants(later));
+        b.recorder.page_lost();
+        (from_the_first, b.store.load(&id).unwrap().words_due)
+    };
+    assert_eq!(waits(Scribe::Apple, Scribe::Apple), (true, true), "a crash can come before the end");
+    assert_eq!(waits(Scribe::Parakeet, Scribe::Parakeet), (true, true));
+    assert_eq!(waits(Scribe::Captions, Scribe::Captions), (false, false));
+    assert_eq!(waits(Scribe::Captions, Scribe::Apple), (false, true), "what they want when it ends counts");
+    assert_eq!(waits(Scribe::Apple, Scribe::Captions), (true, false));
 }
 
 #[test]
