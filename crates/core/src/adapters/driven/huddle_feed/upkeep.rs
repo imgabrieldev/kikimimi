@@ -1,0 +1,461 @@
+//! When a device is opened, opened again and closed. One that works can stop giving anything, or give nothing but
+//! zeros, and does not say so: the output was changed, the computer slept, or the user allowed it a moment too late. To
+//! open it again is all that helps, and as long as it does not help, that is done less and less often.
+
+use std::time::Duration;
+
+use super::ring::Given;
+
+/// An open device. It is closed when it is dropped.
+pub trait Device {
+    fn given(&self) -> Given;
+    /// It is still there, and gives its sound the way it did when it was opened.
+    fn is_as_it_was(&self) -> bool;
+}
+
+/// How long a device may give nothing, or nothing but zeros, while Slack is busy with the same side. After that it is
+/// opened again.
+#[derive(Debug, Clone, Copy)]
+pub struct Rules {
+    nothing: Duration,
+    zeros: Duration,
+    /// The first pause between two times that this is done because of the zeros, and the longest.
+    pauses: [Duration; 2],
+}
+
+/// What Slack plays is all zeros while nobody says anything.
+pub const OTHERS: Rules = Rules { nothing: seconds(3), zeros: seconds(15), pauses: [seconds(30), seconds(30)] };
+/// A microphone always has some noise in it.
+pub const USER: Rules = Rules { nothing: seconds(3), zeros: seconds(5), pauses: [seconds(2), seconds(60)] };
+/// The same pauses for a device that could not be opened, or was lost at once.
+const LOST: [Duration; 2] = [seconds(1), seconds(30)];
+
+const fn seconds(count: u64) -> Duration {
+    Duration::from_secs(count)
+}
+
+/// Gets longer until something helps.
+#[derive(Debug, Clone)]
+struct Pause {
+    first: Duration,
+    longest: Duration,
+    next: Duration,
+    began: Duration,
+    until: Duration,
+}
+
+impl Pause {
+    fn new([first, longest]: [Duration; 2]) -> Self {
+        Self { first, longest, next: first, began: Duration::ZERO, until: Duration::ZERO }
+    }
+
+    fn is_over(&self, now: Duration) -> bool {
+        now >= self.until
+    }
+
+    fn begin(&mut self, now: Duration) {
+        (self.began, self.until) = (now, now + self.next);
+        self.next = self.longest.min(self.next * 2);
+    }
+
+    /// One that goes on already does not last longer than the first either.
+    fn be_short_again(&mut self) {
+        self.next = self.first;
+        self.until = self.until.min(self.began + self.first);
+    }
+}
+
+/// What was opened last, or could not be.
+struct Tried<S> {
+    source: S,
+    at: Duration,
+    given: Given,
+    /// When something came last, and when that was no zero.
+    came: Duration,
+    sounded: Duration,
+}
+
+impl<S> Tried<S> {
+    fn new(source: S, now: Duration) -> Self {
+        Self { source, at: now, given: Given::default(), came: now, sounded: now }
+    }
+
+    /// While Slack is not busy it is no wonder that nothing comes.
+    fn hear(&mut self, now: Duration, given: Given, is_busy: bool) {
+        if given.samples != self.given.samples || !is_busy {
+            self.came = now;
+        }
+        if given.sounds != self.given.sounds || !is_busy {
+            self.sounded = now;
+        }
+        self.given = given;
+    }
+}
+
+/// The one device of a side, or none. `S` is all that makes it another one when it changes.
+pub struct Upkeep<S, D> {
+    rules: Rules,
+    device: Option<D>,
+    tried: Option<Tried<S>>,
+    lost: Pause,
+    zeros: Pause,
+}
+
+impl<S: PartialEq, D: Device> Upkeep<S, D> {
+    pub fn new(rules: Rules) -> Self {
+        Self { rules, device: None, tried: None, lost: Pause::new(LOST), zeros: Pause::new(rules.pauses) }
+    }
+
+    /// Does what has to be done now. `clock` is asked again after a device was opened, because that can take seconds.
+    pub fn tend(
+        &mut self,
+        clock: impl Fn() -> Duration,
+        wanted: Option<S>,
+        is_busy: bool,
+        open: impl FnOnce(&S) -> Option<D>,
+    ) {
+        let Some(wanted) = wanted else {
+            (self.device, self.tried) = (None, None);
+            return;
+        };
+        if !self.is_due(clock(), &wanted, is_busy) {
+            return;
+        }
+        // Two of them at once could be in each other's way.
+        self.device = None;
+        self.device = open(&wanted);
+        let now = clock();
+        self.lost.begin(now);
+        self.tried = Some(Tried::new(wanted, now));
+    }
+
+    fn is_due(&mut self, now: Duration, wanted: &S, is_busy: bool) -> bool {
+        let Some(tried) = self.tried.as_mut().filter(|tried| tried.source == *wanted) else {
+            (self.lost, self.zeros) = (Pause::new(LOST), Pause::new(self.rules.pauses));
+            return true;
+        };
+        let Some(device) = &self.device else { return self.lost.is_over(now) };
+        tried.hear(now, device.given(), is_busy);
+        if !device.is_as_it_was() || now - tried.came >= self.rules.nothing {
+            return self.lost.is_over(now);
+        }
+        if now - tried.at >= self.rules.nothing {
+            self.lost.be_short_again();
+        }
+        if tried.sounded == now {
+            self.zeros.be_short_again();
+        }
+        let is_due = now - tried.sounded >= self.rules.zeros && self.zeros.is_over(now);
+        if is_due {
+            self.zeros.begin(now);
+        }
+        is_due
+    }
+}
+
+/// What a tap is made of: the processes it hears, and where they play. What Core Audio does not say has not changed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tapped<I> {
+    pub processes: Vec<I>,
+    output: Option<I>,
+}
+
+impl<I: Ord> Tapped<I> {
+    pub fn see(&mut self, processes: Option<Vec<I>>, output: Option<I>) {
+        if let Some(mut processes) = processes {
+            processes.sort_unstable();
+            self.processes = processes;
+        }
+        self.output = output.or(self.output.take());
+    }
+}
+
+/// Which microphone is listened to.
+pub struct Choice<M> {
+    slacks: Option<M>,
+}
+
+impl<M: Copy> Choice<M> {
+    pub fn new() -> Self {
+        Self { slacks: None }
+    }
+
+    /// The one that Slack listens to, or else the `usual` one of the computer. Slack can name none while the user is
+    /// muted, and then it is the one it named last.
+    pub fn of(&mut self, named: &[M], usual: Option<M>, can_be_heard: impl Fn(M) -> bool) -> Option<M> {
+        self.slacks = named.iter().copied().chain(self.slacks).find(|one| can_be_heard(*one));
+        self.slacks.or(usual.filter(|one| can_be_heard(*one)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use super::*;
+
+    const TURN: Duration = Duration::from_millis(500);
+
+    /// What the devices do, from one turn to the next.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Does {
+        /// They cannot be opened.
+        Fail,
+        Nothing,
+        Zeros,
+        Sound,
+        /// Sound, but another than before.
+        Change,
+    }
+    use Does::*;
+
+    struct Fake {
+        does: Rc<Cell<Does>>,
+        given: Rc<Cell<Given>>,
+        log: Log,
+    }
+
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    impl Device for Fake {
+        fn given(&self) -> Given {
+            self.given.get()
+        }
+
+        fn is_as_it_was(&self) -> bool {
+            self.does.get() != Change
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push("closed".into());
+        }
+    }
+
+    /// A side whose devices do as they are told, on a clock of its own.
+    struct Side {
+        upkeep: Upkeep<&'static str, Fake>,
+        now: Duration,
+        /// How long it takes to open one.
+        takes: Duration,
+        does: Rc<Cell<Does>>,
+        given: Rc<Cell<Given>>,
+        log: Log,
+    }
+
+    impl Side {
+        fn new(rules: Rules) -> Self {
+            Self {
+                upkeep: Upkeep::new(rules),
+                now: Duration::ZERO,
+                takes: Duration::ZERO,
+                does: Rc::new(Cell::new(Sound)),
+                given: Rc::default(),
+                log: Rc::default(),
+            }
+        }
+
+        /// One turn after the other until `until`, in seconds.
+        fn turns(&mut self, until: f64, wanted: Option<&'static str>, is_busy: bool, does: Does) {
+            self.does.set(does);
+            while self.now < Duration::from_secs_f64(until) {
+                self.turn(wanted, is_busy);
+                self.now += TURN;
+            }
+        }
+
+        fn turn(&mut self, wanted: Option<&'static str>, is_busy: bool) {
+            let Given { samples, sounds } = self.given.get();
+            self.given.set(match self.does.get() {
+                Fail | Nothing => Given { samples, sounds },
+                Zeros => Given { samples: samples + 512, sounds },
+                Sound | Change => Given { samples: samples + 512, sounds: sounds + 512 },
+            });
+            let clock = Rc::new(Cell::new(self.now));
+            let open = |source: &&'static str| {
+                self.log.borrow_mut().push(format!("{source} at {}", clock.get().as_secs_f64()));
+                clock.set(clock.get() + self.takes);
+                self.given.set(Given::default());
+                let device = Fake { does: self.does.clone(), given: self.given.clone(), log: self.log.clone() };
+                (self.does.get() != Fail).then_some(device)
+            };
+            self.upkeep.tend(|| clock.get(), wanted, is_busy, open);
+            self.now = clock.get();
+        }
+
+        /// When one was opened or tried, without the times it was closed.
+        fn opened(&self) -> Vec<String> {
+            self.log.borrow().iter().filter(|line| *line != "closed").cloned().collect()
+        }
+    }
+
+    fn at<const N: usize>(times: [f64; N]) -> [String; N] {
+        times.map(|time| format!("a at {time}"))
+    }
+
+    #[test]
+    fn what_works_is_left_alone() {
+        let mut side = Side::new(OTHERS);
+        side.turns(600.0, Some("a"), true, Sound);
+        assert_eq!(*side.log.borrow(), ["a at 0"]);
+    }
+
+    #[test]
+    fn nothing_is_opened_while_nothing_is_there() {
+        let mut side = Side::new(OTHERS);
+        side.turns(2.0, None, true, Sound);
+        assert!(side.log.borrow().is_empty());
+        side.turns(4.0, Some("a"), true, Sound);
+        side.turns(6.0, None, true, Sound);
+        assert_eq!(*side.log.borrow(), ["a at 2", "closed"]);
+        side.turns(8.0, Some("a"), true, Sound);
+        assert_eq!(side.opened(), at([2.0, 6.0]));
+        side.turns(40.0, Some("a"), true, Fail);
+        side.turns(40.5, None, true, Sound);
+        side.turns(41.0, Some("a"), true, Sound);
+        assert_eq!(side.opened().last().unwrap(), "a at 40.5", "and how it went before does not count");
+    }
+
+    #[test]
+    fn another_one_is_opened_at_once_and_the_old_one_is_closed_before() {
+        let mut side = Side::new(USER);
+        side.turns(2.0, Some("a"), false, Sound);
+        side.turns(2.5, Some("b"), false, Sound);
+        side.turns(3.0, Some("a"), false, Sound);
+        assert_eq!(*side.log.borrow(), ["a at 0", "closed", "b at 2", "closed", "a at 2.5"]);
+    }
+
+    #[test]
+    fn what_cannot_be_opened_is_tried_again_less_and_less_often() {
+        let mut side = Side::new(OTHERS);
+        side.turns(100.0, Some("a"), true, Fail);
+        assert_eq!(side.opened(), at([0.0, 1.0, 3.0, 7.0, 15.0, 31.0, 61.0, 91.0]));
+        side.turns(104.0, Some("b"), true, Fail);
+        assert_eq!(side.opened()[8..], ["b at 100", "b at 101", "b at 103"], "another one has not failed yet");
+    }
+
+    #[test]
+    fn what_never_gives_anything_is_opened_again_less_and_less_often() {
+        let mut side = Side::new(OTHERS);
+        side.turns(70.0, Some("a"), true, Nothing);
+        assert_eq!(side.opened(), at([0.0, 3.0, 6.0, 10.0, 18.0, 34.0, 64.0]));
+    }
+
+    #[test]
+    fn what_stops_is_opened_again_after_three_seconds() {
+        let mut side = Side::new(OTHERS);
+        side.turns(50.0, Some("a"), true, Sound);
+        side.turns(53.0, Some("a"), true, Nothing);
+        assert_eq!(side.opened(), at([0.0, 52.5]), "it gave something last at 49.5");
+        side.turns(100.0, Some("a"), true, Sound);
+        side.turns(103.0, Some("a"), true, Nothing);
+        assert_eq!(side.opened(), at([0.0, 52.5, 102.5]), "it worked in between, so there is no pause");
+    }
+
+    #[test]
+    fn what_changes_is_opened_again_at_once() {
+        let mut side = Side::new(OTHERS);
+        side.turns(10.0, Some("a"), false, Sound);
+        side.turns(10.5, Some("a"), false, Change);
+        side.turns(20.0, Some("a"), false, Sound);
+        assert_eq!(side.opened(), at([0.0, 10.0]));
+        side.turns(40.0, Some("a"), false, Change);
+        assert_eq!(side.opened()[2..], at([20.0, 21.0, 23.0, 27.0, 35.0]), "but not all the time");
+    }
+
+    #[test]
+    fn nothing_is_missing_while_slack_is_quiet() {
+        let mut side = Side::new(OTHERS);
+        side.turns(100.0, Some("a"), false, Nothing);
+        side.turns(103.0, Some("a"), true, Nothing);
+        side.turns(200.0, Some("a"), false, Zeros);
+        side.turns(214.5, Some("a"), true, Zeros);
+        assert_eq!(side.opened(), at([0.0, 102.5]));
+        side.turns(215.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened(), at([0.0, 102.5, 214.5]), "Slack was quiet last at 199.5");
+    }
+
+    #[test]
+    fn the_others_are_opened_again_after_a_quarter_of_a_minute_of_zeros_and_then_every_half() {
+        let mut side = Side::new(OTHERS);
+        side.turns(110.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened(), at([0.0, 15.0, 45.0, 75.0, 105.0]));
+        side.turns(111.0, Some("a"), true, Sound);
+        side.turns(134.5, Some("a"), true, Zeros);
+        assert_eq!(side.opened().len(), 5, "never more often, whatever came in between");
+        side.turns(136.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened().last().unwrap(), "a at 135");
+    }
+
+    #[test]
+    fn a_microphone_is_opened_again_after_five_seconds_of_zeros_and_then_less_and_less_often() {
+        let mut side = Side::new(USER);
+        side.turns(200.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened(), at([0.0, 5.0, 10.0, 15.0, 23.0, 39.0, 71.0, 131.0, 191.0]));
+        side.turns(251.0, Some("a"), true, Sound);
+        side.turns(262.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened()[9..], at([255.5, 260.5]), "it was heard last at 250.5");
+        side.turns(400.0, Some("a"), true, Zeros);
+        side.turns(412.0, Some("b"), true, Zeros);
+        assert_eq!(side.opened()[16..], ["b at 400", "b at 405", "b at 410"], "another one was not silent yet");
+    }
+
+    #[test]
+    fn a_pause_that_goes_on_already_gets_short_when_something_helps() {
+        let mut microphone = Side::new(USER);
+        microphone.turns(131.5, Some("a"), true, Zeros);
+        microphone.turns(150.0, Some("a"), true, Sound);
+        microphone.turns(155.0, Some("a"), true, Zeros);
+        assert_eq!(microphone.opened()[7..], at([131.0, 154.5]), "it was heard last at 149.5");
+        for (does, again) in [(Change, 70.0), (Nothing, 72.5)] {
+            let mut tap = Side::new(OTHERS);
+            tap.turns(61.0, Some("a"), true, Fail);
+            tap.turns(70.0, Some("a"), true, Sound);
+            tap.turns(again + 0.5, Some("a"), true, does);
+            assert_eq!(tap.opened()[5..], at([31.0, 61.0, again]));
+        }
+        let mut quiet = Side::new(OTHERS);
+        quiet.turns(5.0, Some("a"), true, Sound);
+        quiet.turns(20.0, Some("a"), true, Zeros);
+        assert_eq!(quiet.opened(), at([0.0, 19.5]), "and there is none before the first");
+    }
+
+    #[test]
+    fn the_time_it_takes_to_open_one_is_not_held_against_it() {
+        let mut side = Side::new(OTHERS);
+        side.takes = Duration::from_secs(10);
+        side.turns(12.5, Some("a"), true, Nothing);
+        assert_eq!(side.opened(), at([0.0]));
+        side.turns(13.5, Some("a"), true, Nothing);
+        assert_eq!(side.opened(), at([0.0, 13.0]));
+    }
+
+    #[test]
+    fn a_tap_is_another_one_when_core_audio_says_so_and_not_when_it_says_nothing() {
+        let mut tapped = Tapped::default();
+        tapped.see(Some(vec![7, 5]), Some(1));
+        assert_eq!(tapped, Tapped { processes: vec![5, 7], output: Some(1) }, "they come in any order");
+        let mut seen = |processes, output| {
+            tapped.see(processes, output);
+            tapped.clone()
+        };
+        assert_eq!(seen(None, None), Tapped { processes: vec![5, 7], output: Some(1) });
+        assert_eq!(seen(None, Some(2)), Tapped { processes: vec![5, 7], output: Some(2) });
+        assert_eq!(seen(Some(vec![5]), None), Tapped { processes: vec![5], output: Some(2) });
+        assert_eq!(seen(Some(vec![]), None), Tapped { processes: vec![], output: Some(2) }, "none is an answer too");
+    }
+
+    #[test]
+    fn the_microphone_is_the_one_slack_listens_to() {
+        let mut choice = Choice::new();
+        let all = |_| true;
+        assert_eq!(choice.of(&[], Some(1), all), Some(1));
+        assert_eq!(choice.of(&[2, 3], Some(1), |one| one != 2), Some(3));
+        assert_eq!(choice.of(&[], Some(1), all), Some(3), "it named that one last");
+        assert_eq!(choice.of(&[], Some(1), |one| one != 3), Some(1), "it was unplugged");
+        assert_eq!(choice.of(&[], Some(1), all), Some(1), "and it may be another one that has its place");
+        assert_eq!(choice.of(&[2], Some(1), |_| false), None);
+    }
+}

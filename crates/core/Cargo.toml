@@ -22,5 +22,51 @@ time = { version = "0.3", features = ["parsing", "formatting"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Slack's huddles: what it plays, the microphone, and who stands in its window.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { version = "0.6", default-features = false }
+objc2 = { version = "0.6", default-features = false }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "NSRunningApplication",
+    "NSWorkspace",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "AXError",
+    "AXUIElement",
+    "AXValue",
+    "HIServices",
+] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AudioHardware",
+    "block2",
+    "dispatch2",
+    "objc2",
+    "objc2-core-audio-types",
+    "objc2-foundation",
+] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSBundle",
+    "NSProcessInfo",
+    "NSString",
+    "NSURL",
+    "NSUUID",
+    "NSValue",
+] }
+
 [dev-dependencies]
 tempfile = "3"

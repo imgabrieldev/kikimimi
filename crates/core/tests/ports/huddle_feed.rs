@@ -29,3 +29,10 @@ fn memory() {
     slack.say(said.clone());
     assert_eq!(slack.stop(), [said], "with what is left");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac() {
+    let dir = tempfile::tempdir().unwrap();
+    contract(&recorder_core::adapters::driven::huddle_feed::mac::MacHuddles::new(dir.path().join("windows.txt")));
+}
