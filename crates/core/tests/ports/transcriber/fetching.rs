@@ -358,15 +358,18 @@ fn stopping_leaves_what_is_here_for_another_time() {
 }
 
 #[test]
-fn another_copy_of_the_app_waits_until_this_one_has_fetched() {
-    let bench = Bench::new();
-    let meanwhile = |_| {
-        assert_eq!(bench.fetch(), failed(Trouble::Busy));
+fn another_copy_of_the_app_can_fetch_at_the_same_time() {
+    let mut bench = Bench::with_a_part(&model()[..PART]);
+    bench.parakeet.needs.remove(0);
+    // The other one is always a little further than this one, and stops before the end.
+    let meanwhile = |share| {
+        if share < 100 {
+            assert_eq!(bench.parakeet.fetch(&|further| further <= share), Err(TranscriberError::Stopped));
+        }
         true
     };
     assert_eq!(bench.parakeet.fetch(&meanwhile), Ok(()));
-    bench.assert_all_is_here();
-    assert_eq!(bench.server.asked(), ["engine.tgz", "model.onnx"]);
+    assert!(fs::read(bench.home().join("model.onnx")).unwrap() == model());
 }
 
 #[test]

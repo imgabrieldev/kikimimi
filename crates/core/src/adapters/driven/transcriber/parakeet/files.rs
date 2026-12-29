@@ -7,8 +7,8 @@
 //!
 //! A file that comes in an archive gets its name when it is out of it.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -147,11 +147,6 @@ pub(super) fn fetch(
         return Ok(());
     }
     fs::create_dir_all(home).map_err(broken)?;
-    // Another copy of the app that fetches too would write to the same files.
-    let turn = File::open(home).map_err(broken)?;
-    if matches!(turn.try_lock(), Err(TryLockError::WouldBlock)) {
-        return Err(TranscriberError::Failed(Trouble::Busy));
-    }
     // A model that does not fit would first take all the room there is, and a call that is recorded needs some.
     if room(home).is_some_and(|room| room < u128::from(missing)) {
         return Err(TranscriberError::Failed(Trouble::DiskFull));
@@ -225,10 +220,10 @@ impl Fetching<'_> {
     fn download(&self, partial: &Path, here: u64) -> Result<(), TranscriberError> {
         let (mut here, answer) = self.ask(here)?;
         let has_a_length = answer.header("Content-Length").is_some();
-        let mut options = OpenOptions::new();
-        let mut file = if here == 0 { options.create(true).write(true).truncate(true) } else { options.append(true) }
-            .open(partial)
-            .map_err(broken)?;
+        let is_new = here == 0;
+        let mut file = OpenOptions::new().write(true).create(is_new).truncate(is_new).open(partial).map_err(broken)?;
+        // Not at its end: another copy of the app that fetches the same may have made it longer meanwhile.
+        file.seek(SeekFrom::Start(here)).map_err(broken)?;
         let mut body = answer.into_reader();
         let mut piece = vec![0; PIECE];
         while here <= self.need.bytes {
