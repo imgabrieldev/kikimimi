@@ -20,7 +20,7 @@ const [ANA, BIA, CAIO, , EVA] = Object.keys(PEOPLE);
 const TEAM = [ANA, BIA, CAIO, ME];
 
 // ---- what was said
-const DAILY = "dai-lyte-amx", PRODUCT = "pro-duct-wkl", REVIEW = "des-ignr-evw";
+const DAILY = "dai-lyte-amx", PRODUCT = "pro-duct-wkl", REVIEW = "des-ignr-evw", HUDDLE = "slack-huddle";
 /** The stretch of the review that its picture shows, from minute 12 on. */
 const REVIEW_FROM = 726;
 const REVIEW_SAID = [
@@ -60,6 +60,7 @@ function review(seconds) {
 
 const CALLS = [
   { title: "Interview with Eva", code: "int-evie-wab", start: at("17", "14:00"), minutes: 31, people: [EVA, ME], first: "Thank you for making the time. Is it all right with you that I record this?", seed: 5 },
+  { title: "#reading-list", code: HUDDLE, start: at("17", "11:20"), minutes: 9, people: [BIA, ME, CAIO], first: "Do you two have five minutes for the empty list?", seed: 13 },
   { title: "Team daily", code: DAILY, start: at("17", "09:30"), minutes: 14, people: TEAM, first: "Good morning! I will start: the search screen is done.", seed: 23 },
   { title: "Design review", code: REVIEW, start: at("16", "15:00"), minutes: 42, people: TEAM, whole: true },
   { title: "Team daily", code: DAILY, start: at("16", "09:31"), minutes: 12, people: [CAIO, ANA, BIA, ME], first: "I am still on the import. It should be ready today.", seed: 41 },
@@ -101,7 +102,7 @@ async function stage(browserPage) {
     const track = (name, media, mime, bytes) => ({ name, media, mime, offset: 0, width: media === "sound" ? 0 : 640, height: media === "sound" ? 0 : 360, bytes, end: seconds * 1000 });
     const tracks = [track("sound", "sound", "audio/mp4", minutes * 960_000)], tiles = [];
     await cp(whole ? await drawn("sound", seconds) : short.sound, join(own, "sound.mp4"));
-    for (const [i, who] of people.entries()) {
+    for (const [i, who] of code === HUDDLE ? [] : people.entries()) {
       const name = `camera-0${i}`;
       tracks.push(track(name, who === ME ? "own_camera" : "camera", "video/mp4", minutes * 2_700_000));
       tiles.push({ at: 0, tile: name, name: who });
@@ -130,7 +131,7 @@ const { page, origin, desk, close } = await openApp(folder, {
     window: () => ({ wide: true, pad: 0, seq: 1, tab: "home" }), tab: nothing, viewport: nothing, drives: () => [],
     accounts: () => ({ accounts: ACCOUNTS, signing_in: null, waits_for: null, call: null }),
     agenda: () => ({ state: "read", from: "meet", at: NOW - 4 * 60_000, meetings: DAY }),
-    huddles: () => ({ there: true, open: true, records: true, ends: true, stuck: 0, failed: 0, why: null }),
+    huddles: () => ({ can: true, slack: true, sound: "given", microphone: "given", names: "given", words: { is: "ready", megabytes: 0 } }),
   },
   env: { ...service.env, LANG: "en_US.UTF-8", TZ: "America/Sao_Paulo" },
   look: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "America/Sao_Paulo", colorScheme: "light" },

@@ -27,7 +27,7 @@ const changed = (item, ...said) => document.dispatchEvent(Object.assign(new Even
 /** What the app is doing with a video, in words and in hundredths. */
 export function filming({ is, share }) {
   if (is === 'making') return { says: t('Making the video, {n}%', { n: share }), share };
-  if (is === 'after_the_call') return { says: t('The video waits for the call to end'), share };
+  if (is === 'after_the_call') return { says: t('The video waits for the call or huddle to end'), share };
   return is === 'waiting' ? { says: t('The video is in line'), share: 0 } : null;
 }
 /** Shows a bar with that many hundredths of it full. Without a number there is no bar. */

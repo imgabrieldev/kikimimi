@@ -26,7 +26,7 @@ const HELD = {
 /** What is being done with a recording now, in words and in hundredths. Nothing, when it waits. */
 export function doingNow({ doing, progress: { parts, posted } }) {
   if (doing?.making != null) return { says: t('Making the video, {n}%', { n: doing.making }), share: doing.making };
-  if (doing?.after_the_call != null) return { says: t('The video waits for the call to end'), share: doing.after_the_call };
+  if (doing?.after_the_call != null) return { says: t('The video waits for the call or huddle to end'), share: doing.after_the_call };
   if (doing?.posting == null) return null;
   const n = doing.posting, part = Math.min(posted + 1, parts);
   return { says: parts > 1 ? t('Sending file {part} of {parts}, {n}%', { part, parts, n }) : t('Sending, {n}%', { n }), share: n };
@@ -139,7 +139,7 @@ function drawMeetings() {
 const MB = 1024 * 1024;
 const channels = new Map();
 function drawChannels() {
-  $('no-tool').hidden = sending.can_make;
+  $('no-tool').hidden = $('no-sound').hidden = sending.can_make;
   put($('channels'), each(channels, sending.channels, (c) => c.id, channel));
 }
 function channel({ id, service }) {
@@ -263,10 +263,14 @@ $('pick').addEventListener('submit', (e) => e.preventDefault());
 // ---- one recording: how it was sent, and sending it
 /** The recording in sight, what the user picked for it (`to`, `text`), the parts that ask for that (`form`), and what its rows were drawn for (`rows`). */
 let post = null;
-/** Shows how a recording was sent, when it was. */
+/** Shows how a recording was sent, when it was. One that is in sight and is read again keeps what the user picked for it. */
 export function openPost(item, deliveries, hasLines) {
-  post = { item, deliveries, hasLines, to: '', text: null, form: form(item.code, hasLines), rows: '' };
-  $('post').hidden = !deliveries.length; $('post-error').hidden = true;
+  if (post?.item === item) Object.assign(post, { deliveries, hasLines });
+  else {
+    post = { item, deliveries, hasLines, to: '', text: null, form: form(item.code), rows: '' };
+    $('post').hidden = $('post-error').hidden = true;
+  }
+  if (deliveries.length) $('post').hidden = false;
   drawForm(); drawDeliveries();
 }
 export function closePost() { post = null; }
@@ -303,10 +307,9 @@ function drawDeliveries() {
   $('post-stay').hidden = !post.deliveries.some((d) => d.state.is === 'waiting');
 }
 /** Made for each recording that is opened, so that nothing of the one before stays in it. */
-function form(code, hasLines) {
+function form(code) {
   const to = picker('', (id) => { post.to = id; }), text = words((on) => { post.text = on; }), go = el('button', 'btn', t('Send')), when = el('span');
   const goes = rule(code, (why) => { if (why) wrong('post', why); else $('post-error').hidden = true; });
-  text.box.disabled = !hasLines; text.box.title = hasLines ? '' : t('This recording has no transcript');
   go.addEventListener('click', () => send(post.to, post.text));
   $('post-now').replaceChildren(to.box, text.box, go);
   $('post-then').replaceChildren(when, ...goes.boxes);
@@ -324,6 +327,7 @@ function drawForm() {
   if (!sending.channels.some((c) => c.id === post.to)) post.to = always?.channel ?? sending.channels[0].id;
   post.text ??= hasLines && always?.transcript === true;
   to.show(t('Channel'), post.to); text.show(post.text);
+  text.box.disabled = !hasLines; text.box.title = hasLines ? '' : t('This recording has no transcript');
   write(when, t('When {title} is recorded again:', { title: item.title || t('this meeting') })); goes.show(item.title);
 }
 $('send').addEventListener('click', () => {

@@ -24,7 +24,7 @@ const answers = {
   recording: { recording: { duration: 25 * MINUTE, problems: [], tracks: [], tiles: [] }, transcript: { lines: [] }, files: [], deliveries: [] },
   sending: { can_make: true, channels: [], meetings: [] },
   drives: [],
-  huddles: { there: true, open: true, records: true, ends: true, stuck: 0, failed: 0, why: null },
+  huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "given", words: { is: "ready", megabytes: 0 } },
   accounts: book([HOME]),
   agenda: read(daily),
 };
@@ -243,7 +243,7 @@ it("has a meeting as many times as it is held", async () => {
 it("says which meetings were recorded and which will be, and has no way into one that Meet gave none for", async () => {
   const past = { ...daily, title: "Já foi", start: now - 60 * MINUTE, end: now - 30 * MINUTE };
   const missed = { ...past, title: "Ninguém gravou", start: now - 3 * 60 * MINUTE, end: now - 2 * 60 * MINUTE };
-  answers.recordings = [{ id: "20261223T143000Z-abc-defg-hij", title: "Já foi", code: daily.code, started_at: past.start + MINUTE, duration: 25 * MINUTE, people, first_words: "Oi.", bytes: 30, cover: null, video: { is: "none" } }];
+  answers.recordings = [{ id: "20261223T143000Z-abc-defg-hij", title: "Já foi", code: daily.code, started_at: past.start + MINUTE, duration: 25 * MINUTE, people, first_words: "Oi.", bytes: 30, cover: null, video: { is: "none" }, words: { is: "none" } }];
   $("[role=tab][data-tab=home]").click();
   await settled();
   await shown(book([HOME]), read(missed, past, daily));

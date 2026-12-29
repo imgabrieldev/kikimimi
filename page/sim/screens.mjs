@@ -325,27 +325,63 @@ if (kept.length > 1) {
   await shot("recording-other");
 }
 
+// Slack is one click away from what is left to allow before its huddles are recorded. The stand-in for it is told from here
+// what the user allows and what goes on in it, and its huddle is recorded, put together and written down as any other.
+await tab("home");
+expect(!(await page.isVisible("#side .slack")), "nothing is said of Slack on a computer without its app");
+const allow = (given) => tell({ slack: { slack: true, sound: "unknown", microphone: "given", names: "refused", ...given } });
+allow({});
+await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+await until("Slack stands with the accounts where its app is", async () => (await page.isVisible("#side .slack")) && (await text("#side .slack")).includes("Huddles ainda não estão configurados"));
+await page.click("#side .slack");
+const topOf = async (selector) => (await page.locator(selector).boundingBox())?.y;
+await until("and leads to what is left to do", async () => (await page.isVisible("#huddles-steps")) && (await topOf("#huddles-card")) >= 0 && (await topOf("#huddles-card")) < 60);
+await shot("huddles");
+await page.click("#huddles-steps li[data-need=sound] button");
+allow({ sound: "given", names: "given" });
+await until("which the card sees done by itself", async () => (await text("#side .slack")).includes("Huddles são gravados") && !(await page.isVisible("#huddles-steps")));
+await shot("huddles-ready");
+await page.click("#huddles-on");
+await until("nobody has to have them recorded", async () => (await desk("settings")).huddles === false && (await text("#accounts .slack")).includes("Huddles não são gravados") && !(await page.isVisible("#side .slack")));
+await page.click("#huddles-on");
+await until("and can have them again", async () => (await desk("settings")).huddles === true);
+
+/** A second of a tone, as it comes out of Slack or of the microphone. */
+const tone = (hertz) => Buffer.from(Int16Array.from({ length: 48_000 }, (_, i) => 6000 * Math.sin((2 * Math.PI * hertz * i) / 48_000)).buffer).toString("base64");
+const sides = { others: tone(440), user: tone(880) };
+const word = (text, start, end) => ({ text, start, end });
+tell({ speech: { others: [word("Vamos", 300, 700), word("publicar", 750, 1300), word("hoje?", 1350, 1800)], user: [word("Vamos", 2300, 2700), word("sim.", 2750, 3200)] } });
+await tab("home");
+const began = Date.now();
+for (let second = 0; second < 4; second += 1) {
+  const at = began + second * 1000, others = second < 2;
+  const tiles = [{ name: "Davi Melo", is_user: true, speaks: !others }, { name: "Ana Lima", is_user: false, speaks: others }];
+  tell({ look: { microphone: true, playing: true, window: { title: "Huddle: #deploy - Acme - Slack", tiles } } });
+  for (const [side, data] of Object.entries(sides)) tell({ heard: { side, at, rate: 48_000, data } });
+  if (second === 1) await until("a huddle is recorded from when it begins, and it is said with whom", async () => (await text("#lamp-s")) === "Huddle do Slack · #deploy" && (await text("#lamp-b")).startsWith("Gravando 00:0"));
+  await page.waitForTimeout(Math.max(0, began + (second + 1) * 1000 - Date.now()));
+}
+await shot("huddle-on");
+await page.click("#go");
+await until("it is there when it ends", async () => (await text("#recent .rc >> nth=0")).includes("#deploy"));
+await page.locator("#recent .rc").first().click();
+await until("its words wait for the huddle, which goes on in Slack", async () => (await text("#lib-rec")).includes("A transcrição espera a chamada ou o huddle acabar"));
+await shot("huddle-stopped");
+// The core looks at the stand-in when it is told to, and a huddle is over when there was none for a while.
+const over = setInterval(() => tell({ look: { microphone: false, playing: false, window: null } }), 1000);
+await until("and come by themselves", async () => (await page.locator("#lines .ln").count()) === 2, TO_MAKE_IT);
+clearInterval(over);
+expect(/Ana Lima\s+Vamos publicar hoje\?\s+[\s\S]*Você\s+Vamos sim\./.test(await text("#lines")), `each with who said it: ${await text("#lines")}`);
+const lasts = () => page.evaluate(async () => (await import("./app.js")).player.duration);
+await until("and both sides as one sound", async () => Math.abs((await lasts()) - 4) < 0.5 && (await desk("recording", { id: (await desk("recordings"))[0].id })).files.length === 1);
+await shot("huddle");
+await desk("delete", { id: (await desk("recordings"))[0].id });
+await tab("home");
+await until("and it can be deleted as any other", async () => !(await text("#recent")).includes("#deploy"));
+
 await tab("settings");
 await until("the settings show the account's name", async () => (await page.inputValue("#own-name")) === "Davi Melo");
 expect((await page.locator("#accounts .acc b").allInnerTexts()).join() === "Davi Melo,Slack,Time", "every account is listed, and Slack, and its workspaces");
-
-// Slack is one click away from what is left to do before its huddles are recorded. hex, which records them, is not on
-// this computer: first nothing of it is here, and then its settings alone.
-await tab("home");
-await page.click("#side .slack");
-const topOf = async (selector) => (await page.locator(selector).boundingBox())?.y;
-await until("Slack leads to what is left to do", async () => (await page.isVisible("#get-hex")) && (await topOf("#huddles-card")) >= 0 && (await topOf("#huddles-card")) < 60);
-expect((await text("#side .slack")).includes("Huddles ainda não são gravados"), "and says that its huddles are not recorded");
-await shot("huddles");
-await mkdir(join(folder, "hex"));
-await writeFile(join(folder, "hex/settings.json"), JSON.stringify({ meetings: { enabled: true, stop_when_call_ends: true, providers: [{ key: "com.tinyspeck.slackmacgap", policy: "always_record" }] } }));
-await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-await until("and that nothing is left to do, when the user comes back from hex", async () => !(await text("#side .slack")).includes("ainda") && !(await page.isVisible("#huddles-steps")));
-await shot("huddles-ready");
-await page.click("#huddles-on");
-await until("they can be kept out", async () => (await desk("settings")).huddles === false && (await text("#accounts .slack")).includes("Huddles ficam no hex") && !(await page.isVisible("#side .slack")));
-await page.click("#huddles-on");
-await until("and in again", async () => (await desk("settings")).huddles === true);
 await page.click("#auto");
 await until("the switch is saved", async () => (await desk("settings")).record_automatically === false);
 expect((await page.inputValue("#language")) === "pt-BR", "the captions are in the language of where the computer is, unless another is chosen");
@@ -390,8 +426,8 @@ const one = { id: 1, service: "google", name: "Davi Melo", address: "davi@exampl
 const three = [one, { ...one, id: 2, address: `davi@${LONG}.example`, is: "signed_out" }, { ...one, id: 3, address: "davi@example.org", is: "silent" }];
 const ways = three.map(({ id }) => ({ account: id, card: `d_${id}` }));
 const theirs = (title, from, to, ...ways) => ({ title, start: now + from * HOUR, end: now + to * HOUR, code: null, people: [], ways });
-/** Whoever has everything still to do for huddles, and some that did not come in. */
-const noHuddles = { there: false, open: false, records: false, ends: false, stuck: 2, failed: 3, why: { kind: "no_tool" } };
+/** Whoever has everything still to allow for huddles, and no speech model. */
+const noHuddles = { can: true, slack: true, sound: "refused", microphone: "unknown", names: "refused", words: { is: "failed", why: { kind: "offline" }, megabytes: 672 } };
 const oneDay = { state: "read", from: "meet", at: now, meetings: [theirs("Weekly", -2, -1, ways[0]), theirs(`Planejamento${LONG}`, 0.2, 1, ...ways), theirs("Almoço", 2, 3, ways[1])] };
 const fitsEverywhere = async () => {
   Object.assign(windowAnswers, { accounts: () => ({ accounts: three, signing_in: null, waits_for: 2, call: null }), agenda: () => oneDay, huddles: () => noHuddles });

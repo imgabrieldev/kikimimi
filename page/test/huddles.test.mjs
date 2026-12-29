@@ -1,5 +1,5 @@
-// What the screens say of Slack's huddles, and what they ask for them, in jsdom. How one comes in from hex's folder is
-// the core's: tests/huddles.rs.
+// What the screens say of Slack's huddles, and what they ask for them, in jsdom. How one is recorded and written down is
+// the core's: tests/huddles.rs and tests/words.rs.
 import assert from "node:assert/strict";
 import { beforeEach, it, mock } from "node:test";
 import { openScreens, UI } from "./ui.mjs";
@@ -7,16 +7,16 @@ import { openScreens, UI } from "./ui.mjs";
 const MINUTE = 60_000;
 // Far from midnight, whenever this runs.
 const now = new Date().setHours(12, 0, 0, 0);
-mock.timers.enable({ apis: ["Date"], now });
+mock.timers.enable({ apis: ["Date", "setInterval"], now });
 const HOME = { id: 1, service: "google", name: "Bia Souza", address: "bia@example.com", is: "connected", read_at: now };
 const book = (...accounts) => ({ accounts, signing_in: null, waits_for: null, call: null });
-const NOT_SET_UP = { there: false, open: false, records: false, ends: false, stuck: 0, failed: 0, why: null };
-const SET_UP = { ...NOT_SET_UP, there: true, open: true, records: true, ends: true };
+const SET_UP = { can: true, slack: true, sound: "given", microphone: "given", names: "given", words: { is: "ready", megabytes: 0 } };
+const NOT_SET_UP = { ...SET_UP, sound: "unknown", microphone: "unknown", names: "unknown", words: { is: "missing", megabytes: 672 } };
 const settings = { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null };
 
 const line = (speaker, start, end, text) => ({ speaker, is_self: speaker === "Bia", start, end, text });
 const LINES = [line("Ana Lima", 1000, 9000, "Oi."), line("Bia", 10_000, 14_000, "Oi, Ana."), line("Outros", 15_000, 17_000, "Bom dia.")];
-const item = (id, more) => ({ id, code: "slack-huddle", title: "", started_at: now - 40 * MINUTE, duration: 25 * MINUTE, people: [], first_words: "Oi.", bytes: 30, cover: null, video: { is: "none" }, ...more });
+const item = (id, more) => ({ id, code: "slack-huddle", title: "", started_at: now - 40 * MINUTE, duration: 25 * MINUTE, people: [], first_words: "Oi.", bytes: 30, cover: null, video: { is: "none" }, words: { is: "none" }, ...more });
 const HUDDLE = item("20261223T143000Z-slack-huddle");
 const CALL = item("20261223T103000Z-abc-defg-hij", { code: "abc-defg-hij", title: "Weekly", started_at: now - 90 * MINUTE });
 const WITH_CAMERA = { ...CALL, id: "20261222T103000Z-abc-defg-hij", cover: "cover" };
@@ -44,16 +44,21 @@ Object.assign(answers, first, { huddles: () => new Promise((done) => { tellFirst
 const { window, document, asked } = openScreens("pt-BR", answers);
 window.HTMLCanvasElement.prototype.getContext = () => null;
 window.HTMLMediaElement.prototype.load = window.HTMLMediaElement.prototype.pause = () => {};
+const played = [];
+window.HTMLMediaElement.prototype.play = async function () { played.push(this.src); };
 /** Where the screens went last. */
 let at = "";
 window.HTMLElement.prototype.scrollIntoView = function () { at = this.id; };
-await import(new URL("app.js", UI));
+const { player } = await import(new URL("app.js", UI));
+const { longDay } = await import(new URL("words.js", UI));
 
 const $ = (selector) => document.querySelector(selector);
 const all = (selector) => [...document.querySelectorAll(selector)];
 const words = (e) => e.textContent.replace(/\s+/g, " ").trim();
 const text = (selector) => words($(selector));
 const isInSight = (e) => !e.closest("[hidden]");
+/** How much of a bar is full, or that there is none. */
+const bar = (e) => isInSight(e) && e.getAttribute("aria-valuenow");
 const settled = () => new Promise((done) => setTimeout(done, 20));
 const count = (question) => asked.filter(([what]) => what === question).length;
 const tell = async (news) => {
@@ -64,21 +69,33 @@ const tab = async (name) => {
   $(`[role=tab][data-tab=${name}]`).click();
   await settled();
 };
-/** What the screens show when hex is like this. */
+/** What the screens show when this is how it is with huddles. */
 const shown = async (huddles) => {
   answers.huddles = huddles;
   await tell({ kind: "huddles" });
 };
+/** Leaves a question open. The answer that whoever asks it gets later is one from that moment. */
+const leaveOpen = (question) => {
+  const all = [], open = () => new Promise((done) => { all.push(done); });
+  answers[question] = open;
+  return (said) => {
+    for (const answer of all) answer(said);
+    if (answers[question] === open) answers[question] = said;
+    return settled();
+  };
+};
 /** Opens a recording that has these too. */
 const open = async (one, more) => {
-  Object.assign(answers, { recordings: [one], recording: { ...opened, ...more } });
+  const held = { ...opened, ...more };
+  Object.assign(answers, { recordings: [one], recording: { ...held, recording: { ...held.recording, code: one.code } } });
   await tab("home");
   await tab("library");
   $("#days .rc").click();
   await settled();
 };
-await settled();
-const before = text("#side .slack");
+await tab("settings");
+const before = [$("#side .slack"), $("#accounts .slack"), $("#huddles-not").hidden, $("#huddles-here").hidden];
+answers.huddles = SET_UP;
 tellFirst(SET_UP);
 await settled();
 const after = text("#side .slack");
@@ -94,49 +111,50 @@ beforeEach(async () => {
 });
 
 // ---- Slack among the accounts
-it("does not say that huddles are not recorded before it knows how that is", () => {
-  assert.deepEqual([before, after], ["Slack", "SlackHuddles são gravados"]);
+it("says nothing of Slack before it knows how it is with its huddles", () => {
+  assert.deepEqual([before, after], [[null, null, true, true], "SlackHuddles são gravados"]);
 });
 
-it("has Slack beside the accounts, and says whether its huddles are recorded", async () => {
-  const slack = () => all("#side .ac, #accounts .acc").filter((row) => words(row.querySelector("b")) === "Slack").map((row) => words(row.querySelector("small")));
-  const yet = "Huddles ainda não são gravados";
-  assert.deepEqual(slack(), [yet, yet]);
-  for (const missing of ["there", "records"]) {
-    await shown({ ...SET_UP, [missing]: false });
-    assert.deepEqual(slack(), [yet, yet], `while only "${missing}" is missing`);
-  }
+it("shows how it is with huddles by what was asked last", async () => {
+  await tab("settings");
+  const answer = leaveOpen("huddles");
+  window.__shell.on({ kind: "huddles" });
+  await settled();
   await shown(SET_UP);
-  assert.deepEqual(slack(), ["Huddles são gravados", "Huddles são gravados"]);
-  answers.settings = { ...settings, huddles: false };
-  await tab("settings");
-  assert.deepEqual(slack(), ["Huddles ficam no hex"], "in the settings alone for who wants none here");
-  await shown(NOT_SET_UP);
-  assert.deepEqual(slack(), [yet], "there is no hex for them to stay in");
-  answers.settings = settings;
-  await tab("settings");
-  assert.equal(slack().length, 2);
+  await answer(NOT_SET_UP);
+  assert.equal(text("#side .slack small"), "Huddles são gravados");
 });
 
-it("says in red what keeps huddles out or lets them go on for hours", async () => {
+it("has Slack beside the accounts where its app is, and else says why no huddle is recorded", async () => {
+  await tab("settings");
+  const says = () => [all("#side .slack, #accounts .slack").length, isInSight($("#huddles-here")), isInSight($("#huddles-not")) && text("#huddles-not")];
+  await shown(SET_UP);
+  assert.deepEqual(says(), [2, true, false]);
+  await shown({ ...SET_UP, slack: false });
+  assert.deepEqual(says(), [0, false, "O app do Slack não está neste computador. Um huddle no navegador não é gravado."]);
+  await shown({ ...NOT_SET_UP, can: false, slack: false });
+  assert.deepEqual(says(), [0, false, "Para isso o Mac precisa do macOS 14.2 ou de um mais novo."]);
+});
+
+it("says under Slack's name how it is with its huddles, and in red what goes wrong", async () => {
   const says = () => all("#side .slack small, #accounts .slack small").map((is) => [words(is), is.classList.contains("bad")]);
   const both = (...one) => [one, one];
-  await shown({ ...SET_UP, open: false });
-  assert.deepEqual(says(), both("Huddles não são gravados: o hex está fechado", true));
-  await shown({ ...SET_UP, ends: false });
-  assert.deepEqual(says(), both("Huddles são gravados, mas o hex não para sozinho", true));
-  await shown({ ...SET_UP, stuck: 1 });
-  assert.deepEqual(says(), both("1 huddle não chegou", true));
-  await shown({ ...SET_UP, stuck: 1, failed: 2, why: { kind: "disk_full" } });
-  assert.deepEqual(says(), both("3 huddles não chegaram", true));
+  const yet = "Huddles ainda não estão configurados", good = "Huddles são gravados";
+  for (const [missing, how, bad] of [
+    [NOT_SET_UP, yet, false],
+    [{ ...SET_UP, sound: "refused" }, yet, false],
+    [{ ...SET_UP, microphone: "unknown" }, yet, false],
+    [{ ...SET_UP, names: "refused" }, "Huddles são gravados sem nomes", true],
+    [{ ...SET_UP, words: { is: "failed", why: { kind: "offline" }, megabytes: 672 } }, "Huddles são gravados, mas sem transcrição", true],
+    [{ ...SET_UP, words: { is: "coming", share: 3, megabytes: 650 } }, good, false],
+    [SET_UP, good, false],
+  ]) {
+    await shown(missing);
+    assert.deepEqual(says(), both(how, bad));
+  }
+  answers.settings = { ...settings, huddles: false };
   await tab("settings");
-  assert.equal(isInSight($("#huddles-ready")), false, "nothing promises them beside that");
-  await shown(SET_UP);
-  assert.deepEqual([says(), isInSight($("#huddles-ready"))], [both("Huddles são gravados", false), true]);
-  await shown({ ...SET_UP, records: false, failed: 1, why: { kind: "no_tool" } });
-  assert.deepEqual(says(), both("1 huddle não chegou", true), "hex asked, and the user said yes");
-  await shown(NOT_SET_UP);
-  assert.deepEqual(says(), both("Huddles ainda não são gravados", false), "nobody has to want them");
+  assert.deepEqual(says(), [["Huddles não são gravados", false]], "in the settings alone for who wants none");
 });
 
 it("has Slack there when there is no account, and counts it as none", async () => {
@@ -168,81 +186,67 @@ it("leads from Slack to how its huddles are recorded, in the sidebar and in the 
 });
 
 // ---- what is left to do
-it("shows which steps are done, to the eyes and to the ears, and no steps when all are", async () => {
-  const done = () => all("#huddles-steps li").map((step) => step.classList.contains("done") && isInSight(step.querySelector("[role=img][aria-label=Feito]")));
-  const seen = () => ["#huddles-steps", "#get-hex", "#huddles-ready"].map((part) => isInSight($(part)));
+it("shows what is left to allow, to the eyes and to the ears, and no steps when nothing is", async () => {
+  const done = () => all("#huddles-steps li").map((step) => [step.classList.contains("done"), isInSight(step.querySelector("[role=img][aria-label=Feito]")), !isInSight(step.querySelector("button"))]);
+  const seen = () => ["#huddles-steps", "#huddles-ready"].map((part) => isInSight($(part)));
+  const [yes, no] = [[true, true, true], [false, false, false]];
   await tab("settings");
-  assert.deepEqual([done(), seen()], [[false, false, false], [true, true, false]]);
-  await shown({ ...NOT_SET_UP, there: true });
-  assert.deepEqual([done(), seen()], [[true, false, false], [true, false, false]], "hex is here, and is not to be got again");
-  await shown({ ...SET_UP, records: false });
-  assert.deepEqual(done(), [true, false, true]);
-  await shown({ ...SET_UP, ends: false });
-  assert.deepEqual([done(), seen()], [[true, true, false], [true, false, false]], "and one that goes on for hours is not set up");
+  assert.deepEqual([done(), seen()], [[no, no, no], [true, false]]);
+  await shown({ ...NOT_SET_UP, microphone: "given" });
+  assert.deepEqual([done(), seen()], [[no, yes, no], [true, false]], "a Mac where the calls of Meet are recorded");
+  for (const [i, need] of ["sound", "microphone", "names"].entries()) {
+    await shown({ ...SET_UP, [need]: "refused" });
+    assert.deepEqual([done(), seen()], [[yes, yes, yes].with(i, no), [true, false]], `without ${need} it is not all there`);
+  }
   await shown(SET_UP);
-  assert.deepEqual(seen(), [false, false, true]);
-  assert.match(text("#huddles-ready"), /^Cada huddle é gravado e aparece em Gravações .* o hex precisa estar aberto\. .* abrir junto com o Mac\.$/);
-  for (const unseen of [/Parakeet v3/, /Acessibilidade/]) {
-    const hint = all("#huddles-card p, #huddles-card li").filter((e) => unseen.test(e.textContent));
-    assert.deepEqual(hint.map((e) => [e.localName, isInSight(e)]), [["p", true]], "what nobody can see done is not a step");
+  assert.deepEqual(seen(), [false, true]);
+  assert.match(text("#huddles-ready"), /^Todo huddle é gravado enquanto o Kikimimi estiver aberto, mesmo com a janela fechada\./);
+});
+
+it("asks for one thing at a time, and leads to the System Settings when macOS does not ask again", async () => {
+  await tab("settings");
+  await shown({ ...NOT_SET_UP, names: "refused" });
+  const steps = all("#huddles-steps li button");
+  assert.deepEqual(steps.map(words), ["Permitir", "Permitir", "Abrir Ajustes do Sistema"]);
+  for (const [i, need] of ["sound", "microphone", "names"].entries()) {
+    asked.length = 0;
+    steps[i].click();
+    await settled();
+    assert.deepEqual(asked, [["allow-huddles", { need }], ["huddles", null]], "and looks what came of it");
   }
 });
 
-it("says that no huddle is recorded while hex is closed, and what to do", async () => {
+it("says how far the speech model is, and has it fetched again", async () => {
   await tab("settings");
-  await shown({ ...SET_UP, open: false });
-  assert.equal(text("#huddles-ready"), "O hex está fechado, então nenhum huddle é gravado agora. Abra o hex. Nos ajustes dele dá para abrir junto com o Mac.");
-  assert.deepEqual([isInSight($("#huddles-ready")), isInSight($("#huddles-steps"))], [true, false], "nothing is to be set up again");
-  await shown({ ...SET_UP, open: false, stuck: 1 });
-  assert.equal(isInSight($("#huddles-ready")), true, "whatever else went wrong");
-  const inSight = () => [isInSight($("#huddles-ready")), isInSight($("#huddles-steps"))];
-  await shown({ ...SET_UP, open: false, ends: false });
-  assert.deepEqual([inSight(), text("#huddles-ready").slice(0, 20)], [[true, true], "O hex está fechado, "], "beside what is left to do");
-  await shown({ ...SET_UP, open: false, records: false });
-  assert.deepEqual([inSight(), text("#side .slack small")], [[false, true], "Huddles ainda não são gravados"], "opening it is not enough");
-  answers.settings = { ...settings, huddles: false };
-  await tab("settings");
-  await shown({ ...SET_UP, open: false, ends: false });
-  assert.deepEqual(inSight(), [false, true], "who wants none here loses none");
+  const says = () => isInSight($("#model")) && [text("#model-t"), $("#model").classList.contains("bad"), isInSight($("#model-bar")), isInSight($("#model-again"))];
+  assert.deepEqual(says(), ["O modelo de fala é baixado uma vez só, sozinho: 672 MB.", false, false, false]);
+  await shown({ ...SET_UP, words: { is: "coming", share: 42, megabytes: 390 } });
+  assert.deepEqual(says(), ["Baixando o modelo de fala, 42%. Ainda falta: 390 MB.", false, true, false]);
+  assert.equal($("#model-bar").getAttribute("aria-valuenow"), "42");
+  await shown({ ...SET_UP, words: { is: "failed", why: { kind: "offline" }, megabytes: 390 } });
+  assert.deepEqual(says(), ["Não foi possível baixar o modelo de fala. Sem conexão. O app tenta de novo sozinho.", true, false, true]);
+  asked.length = 0;
+  $("#model-again").click();
+  await settled();
+  assert.deepEqual(asked, [["fetch-again", null]], "the app says by itself how that goes");
+  await shown(SET_UP);
+  assert.equal(says(), false);
 });
 
-it("opens hex's page", async () => {
-  $("#get-hex").click();
-  assert.deepEqual(asked, [["get-hex", null]]);
-});
-
-it("lets the user keep the huddles out, and says that they are", async () => {
-  answers.huddles = { ...SET_UP, stuck: 1, failed: 1, why: { kind: "disk_full" } };
+it("lets the user have no huddle recorded, and asks for nothing then", async () => {
   await tab("settings");
   const on = () => $("#huddles-on").getAttribute("aria-checked");
-  assert.deepEqual([on(), isInSight($("#huddles-stuck")), isInSight($("#huddles-failed"))], ["true", true, true]);
+  const seen = () => ["#huddles-steps", "#huddles-ready", "#model", "#huddles-on"].map((part) => isInSight($(part)));
+  assert.deepEqual([on(), seen()], ["true", [true, false, true, true]]);
   $("#huddles-on").click();
   await settled();
   assert.deepEqual(asked.find(([what]) => what === "save-settings"), ["save-settings", { ...settings, huddles: false }]);
-  assert.deepEqual([on(), text("#accounts .slack small"), $("#side .slack")], ["false", "Huddles ficam no hex", null]);
-  assert.equal(text("#huddles-ready"), "Enquanto a opção abaixo estiver desligada, os huddles que o hex grava ficam só lá.");
-  assert.deepEqual([isInSight($("#huddles-stuck")), isInSight($("#huddles-failed"))], [false, false], "nobody waits for them");
+  assert.deepEqual([on(), seen(), $("#side .slack")], ["false", [false, false, false, true], null]);
+  await shown(SET_UP);
+  assert.deepEqual(seen(), [false, false, false, true], "and promises none");
   $("#huddles-on").click();
   await settled();
-  assert.deepEqual([on(), answers.settings.huddles, text("#side .slack small")], ["true", true, "2 huddles não chegaram"]);
-});
-
-it("says how many huddles did not come in and why, and tries them again", async () => {
-  const says = () => ["#huddles-stuck", "#huddles-why"].map((line) => isInSight($(line)) && text(line));
-  await tab("settings");
-  assert.deepEqual(says(), [false, false]);
-  await shown({ ...SET_UP, stuck: 1, failed: 1, why: { kind: "no_tool" } });
-  const later = " O que ele não terminou chega depois de um dia, do jeito que está, se tiver algum som e o hex estiver aberto. O resto fica no hex, que joga fora depois de uma semana, se você não mudar isso nos ajustes dele.";
-  assert.deepEqual(says(), ["O hex não terminou 1 huddle, ou escreveu de um jeito que o Kikimimi não entende." + later, "Não foi possível trazer 1 huddle. Falta o ffmpeg. No Terminal: brew install ffmpeg."]);
-  await shown({ ...SET_UP, stuck: 2, failed: 3, why: { kind: "other", said: "hex wrote its text in a way that is not known here" } });
-  assert.deepEqual(says(), ["O hex não terminou 2 huddles, ou escreveu de um jeito que o Kikimimi não entende." + later, "Não foi possível trazer 3 huddles. O hex escreveu o texto de um jeito que o Kikimimi não entende."]);
-  asked.length = 0;
-  answers["bring-huddles"] = () => { answers.huddles = SET_UP; };
-  $("#huddles-again").click();
-  assert.equal($("#huddles-again").disabled, true, "once");
-  await settled();
-  assert.deepEqual(asked, [["bring-huddles", null], ["huddles", null]]);
-  assert.deepEqual([says(), $("#huddles-again").disabled], [[false, false], false]);
+  assert.deepEqual([on(), answers.settings.huddles, text("#side .slack small")], ["true", true, "Huddles são gravados"]);
 });
 
 it("looks again whenever it may have changed, and leaves Slack's row where it is", async () => {
@@ -254,24 +258,500 @@ it("looks again whenever it may have changed, and leaves Slack's row where it is
     answers.huddles = answers.huddles === SET_UP ? NOT_SET_UP : SET_UP;
     await happens();
     await settled();
-    assert.equal(text("#side .slack small"), answers.huddles === SET_UP ? "Huddles são gravados" : "Huddles ainda não são gravados");
+    assert.equal(text("#side .slack small"), answers.huddles === SET_UP ? "Huddles são gravados" : "Huddles ainda não estão configurados");
     return count("huddles") - before;
   };
-  assert.equal(await reads(() => window.dispatchEvent(new window.Event("focus"))), 1, "the user comes back from hex");
+  assert.equal(await reads(() => window.dispatchEvent(new window.Event("focus"))), 1, "the user comes back from the System Settings");
   assert.equal(await reads(() => tell({ kind: "huddles" })), 1);
-  assert.equal(await reads(() => tell({ kind: "huddle", id: HUDDLE.id })), 1);
   assert.deepEqual([$("#side .slack") === row, row.querySelector("b").firstChild === name, document.activeElement === row], [true, true, true]);
   assert.equal(await reads(() => tab("settings")), 1);
 });
 
-it("has all its other screens in front of an app that knows nothing of huddles", async () => {
-  answers.huddles = () => Promise.reject("there is no answer to huddles");
-  answers.settings = { ...settings, huddles: undefined };
-  await tell({ kind: "huddles" });
+it("looks again and again while something is to be allowed in the settings, since macOS says nothing of an answer", async () => {
+  const reads = async (how) => {
+    await shown(how);
+    const before = count("huddles");
+    mock.timers.tick(2000);
+    await settled();
+    return count("huddles") - before;
+  };
+  assert.equal(await reads(NOT_SET_UP), 0, "on another screen nobody waits for it");
   await tab("settings");
-  assert.deepEqual([$("#huddles-on").getAttribute("aria-checked"), $("#auto").getAttribute("aria-checked")], ["true", "true"]);
+  assert.equal(await reads(NOT_SET_UP), 1);
+  assert.equal(await reads({ ...SET_UP, names: "unknown" }), 1);
+  assert.equal(await reads(SET_UP), 0);
+  assert.equal(await reads({ ...NOT_SET_UP, slack: false }), 0, "nor where there is nothing to allow");
+});
+
+// ---- while one is recorded
+const lamp = () => [text("#lamp-b").replace(/ \d.*/, ""), text("#lamp-s"), text("#go")];
+const on = (one, title = "") => ({ kind: "recording", id: one.id, since: now, title });
+
+it("says that a huddle is being recorded, and with whom as soon as that is known", async () => {
+  answers.state = { now: on(HUDDLE), in_call: false, goes_to: null };
+  await tell(on(HUDDLE));
+  assert.deepEqual(lamp(), ["Gravando", "Huddle do Slack", "Parar"]);
+  await tell(on(HUDDLE, "#deploy"));
+  assert.deepEqual(lamp(), ["Gravando", "Huddle do Slack · #deploy", "Parar"]);
+  answers.state = first.state;
+  await tell({ kind: "saved", id: HUDDLE.id });
+  assert.deepEqual([...lamp(), text("#lamp-k")], ["Gravação salva", "", "Gravar", "Ver em Gravações"]);
+  assert.deepEqual(all("#recent .tag").map(isInSight), [true, false]);
+});
+
+it("shows the call while a huddle goes on beside it, and whichever is left after one of them ends", async () => {
+  const says = async (now, ...news) => {
+    answers.state = { ...first.state, now };
+    for (const one of news) await tell(one);
+    if (!$("#lamp-k").hidden) $("#lamp-k").click();
+    await tab("home");
+    return lamp().slice(0, 2);
+  };
+  const [call, huddle] = [["Gravando", "Continua gravando nas outras abas."], ["Gravando", "Huddle do Slack"]], none = "Não está gravando";
+  assert.deepEqual(await says(on(CALL), on(CALL), on(HUDDLE)), call, "the huddle came later");
+  window.__shell.on({ kind: "saved", id: HUDDLE.id });
+  assert.equal($("#lamp").classList.contains("on"), true, "it does not go out for a moment either");
+  assert.deepEqual(await says(on(CALL)), call);
+  assert.deepEqual(await says(on(HUDDLE), { kind: "saving", id: CALL.id }, { kind: "saved", id: CALL.id }), huddle);
+  assert.deepEqual(await says(on(CALL), on(CALL)), call, "the call came later");
+  assert.equal((await says(null, { kind: "saving", id: CALL.id }, { kind: "saved", id: CALL.id }))[0], none);
+  assert.deepEqual(await says(on(HUDDLE), on(HUDDLE)), huddle);
+  assert.equal((await says(null, { kind: "saved", id: HUDDLE.id }))[0], none);
+});
+
+it("says which of the two stopped by itself, and goes on showing the other one", async () => {
+  const why = "O disco está cheio. O que já foi gravado está salvo.";
+  const [ofHuddle, ofCall] = [["A gravação do huddle parou", why], ["A gravação parou", why]];
+  const isOn = () => $("#lamp").classList.contains("on"), news = (id) => ({ kind: "failed", id, what: "the disk is full" });
+  const stops = (one) => tell(news(one.id));
+  answers.state = { ...first.state, now: on(CALL) };
+  await tell(on(HUDDLE));
+  await tell(on(CALL));
+  for (const id of [null, HUDDLE.id]) {
+    window.__shell.on(news(id));
+    assert.equal(isOn(), true, "the call goes on without a moment out of sight");
+  }
+  await tell({ kind: "saved", id: HUDDLE.id });
+  assert.deepEqual([...lamp(), isOn()], [...ofHuddle, "Parar", true], "what the button stops is the call");
+  answers.state = first.state;
+  await tell({ kind: "saving", id: CALL.id });
+  await tell({ kind: "saved", id: CALL.id });
+  assert.deepEqual(lamp(), ["Gravação salva", "", "Gravar"], "nothing went wrong with the call");
+  $("#lamp-k").click();
+
+  answers.state = { ...first.state, now: on(HUDDLE) };
+  await tell(on(HUDDLE));
+  await tell(on(CALL));
+  await stops(CALL);
+  assert.deepEqual(lamp(), [...ofCall, "Parar"]);
+  await tell({ kind: "saving", id: CALL.id });
+  await tell({ kind: "saved", id: CALL.id });
+  assert.deepEqual(lamp(), [...ofCall, "Parar"]);
+  $("#lamp-k").click();
+  assert.deepEqual(lamp(), ["Gravando", "Huddle do Slack", "Parar"]);
+  await tell({ kind: "failed", id: null, what: "the disk is full" });
+  assert.deepEqual(lamp(), ["Não foi possível gravar", "O disco está cheio.", "Parar"], "that was another one, which did not begin");
+  answers.state = first.state;
+  await tell({ kind: "saved", id: HUDDLE.id });
+});
+
+it("lets another one be recorded while the end of the last one finds no room on the disk", async () => {
+  await tell(on(CALL));
+  await tell({ kind: "saving", id: CALL.id });
+  assert.deepEqual([...lamp(), $("#go").disabled], ["Salvando", "", "Gravar", true]);
+  await tell({ kind: "failed", id: CALL.id, what: "the disk is full" });
+  assert.deepEqual([...lamp(), $("#go").disabled], ["A gravação parou", "O disco está cheio. O que já foi gravado está salvo.", "Gravar", false]);
+  await tell({ kind: "saved", id: CALL.id });
+});
+
+it("says that something is being saved when that is what goes on", async () => {
+  answers.state = { ...first.state, now: { kind: "saving", id: CALL.id } };
+  await tell({ kind: "saved", id: HUDDLE.id });
+  $("#lamp-k").click();
+  assert.deepEqual([...lamp(), $("#go").disabled], ["Salvando", "", "Gravar", true]);
+  answers.state = first.state;
+  await tell({ kind: "saved", id: CALL.id });
+});
+
+it("shows what the app told last, whatever it was still saying about something else", async () => {
+  await tell(on(HUDDLE));
+  const answer = leaveOpen("state");
+  await tell({ kind: "saved", id: HUDDLE.id });
+  assert.deepEqual(lamp(), ["Gravação salva", "", "Gravar"]);
+  answers.state = { ...first.state, now: on(CALL) };
+  await tell(on(CALL));
+  const call = ["Gravando", "Continua gravando nas outras abas.", "Parar"];
+  assert.deepEqual(lamp(), call, "nobody waits for the last thing that was said to be read");
+  await answer(first.state);
+  assert.deepEqual(lamp(), call, "that was asked before it began");
+  await tell({ kind: "no_captions" });
+  await tell({ kind: "saving", id: CALL.id });
+  assert.deepEqual(lamp().slice(0, 2), ["Salvando", ""], "nor what went wrong in one that is over");
+  answers.state = first.state;
+  await tell({ kind: "saved", id: CALL.id });
+});
+
+it("leaves what it says for the user in sight while the words of a huddle come along", async () => {
+  const goes = (share) => {
+    answers.recordings = [{ ...NEW, words: writes(share) }];
+    return tell({ kind: "words", id: NEW.id, words: writes(share) });
+  };
+  answers.recordings = [NEW];
   await tab("home");
-  assert.deepEqual([text("#side .slack small"), all("#recent .rc").length], ["Huddles ainda não são gravados", 2]);
+  await tell({ kind: "saved", id: CALL.id });
+  await goes(5);
+  assert.deepEqual(lamp().slice(0, 2), ["Gravação salva", ""]);
+  $("#lamp-k").click();
+  await goes(6);
+  assert.equal(text("#lamp-s"), "Escrevendo o que foi dito, 6%");
+});
+
+// ---- the days
+it("has another day when the window comes back in the morning, or when it stayed open", async () => {
+  const says = () => [text("#hello"), text("#today"), text("#today-2"), text("#recent .l1 b"), text("#rec-when")];
+  const [today, later] = [now, now + 20 * 60 * MINUTE].map((at) => longDay(new Date(at)));
+  await open(HUDDLE, {});
+  assert.deepEqual(says(), ["Boa tarde", today, today, "Hoje, 11:20", "Hoje, 11:20"]);
+  await tell({ kind: "hidden" });
+  const asks = () => ["recordings", "agenda"].map(count), before = asks();
+  mock.timers.setTime(now + 60 * MINUTE);
+  window.dispatchEvent(new window.Event("focus"));
+  await settled();
+  assert.deepEqual([says()[3], asks()], ["Hoje, 11:20", before], "nothing is read again on the same day");
+  mock.timers.setTime(now + 20 * 60 * MINUTE);
+  window.dispatchEvent(new window.Event("focus"));
+  await settled();
+  assert.deepEqual([says(), asks()], [["Bom dia", later, later, "Ontem, 11:20", "Ontem, 11:20"], before.map((times) => times + 1)]);
+  $("#back").click();
+  mock.timers.setTime(now);
+  mock.timers.tick(30_000);
+  await settled();
+  assert.deepEqual(says().slice(0, 4), ["Boa tarde", today, today, "Hoje, 11:20"], "it looks by itself, too");
+  mock.timers.setTime(now);
+});
+
+// ---- its words, after it
+/** One that is not written down yet. Its words are none of what the lists have read already. */
+const NEW = item("20261223T160000Z-slack-huddle", { first_words: "" });
+const writes = (share) => ({ is: "writing", share });
+it("says in the lists and beside the button that records how far the words of a huddle are", async () => {
+  const says = () => { const row = $("#recent .ri"); return [words(row.querySelector("p")), bar(row.querySelector(".load")), isInSight(row.querySelector(".strip"))]; };
+  const tells = (words) => tell({ kind: "words", id: NEW.id, words });
+  const idle = "Entre em uma chamada: ela é gravada automaticamente.";
+  answers.recordings = [NEW, CALL];
+  await tab("home");
+  assert.deepEqual([says(), text("#lamp-s")], [["Sem transcrição", false, true], idle]);
+  for (const [how, line, share, beside] of [
+    [{ is: "fetching" }, "A transcrição espera o modelo de fala", "0", idle],
+    [{ is: "waiting" }, "A transcrição ainda não foi escrita", "0", idle],
+    [writes(42), "Escrevendo o que foi dito, 42%", "42", "Escrevendo o que foi dito, 42%"],
+    [{ is: "after_the_call", share: 42 }, "A transcrição espera a chamada ou o huddle acabar", "42", idle],
+  ]) {
+    await tells(how);
+    assert.deepEqual([says(), text("#lamp-s")], [[line, share, false], beside]);
+  }
+  await tells(writes(43));
+  await tell({ kind: "video", id: CALL.id, video: { is: "waiting" } });
+  assert.equal(text("#lamp-s"), "Escrevendo o que foi dito, 43%", "one thing at a time is under way, and that is said");
+});
+
+it("says what is under way of a huddle, and not what waits beside it", async () => {
+  const says = async (words, video) => {
+    answers.recordings = [{ ...NEW, words, video }];
+    await tab("home");
+    return text("#recent .ri p");
+  };
+  assert.equal(await says(writes(42), { is: "waiting" }), "Escrevendo o que foi dito, 42%");
+  assert.equal(await says({ is: "waiting" }, { is: "making", share: 3 }), "Gerando o vídeo, 3%");
+});
+
+it("says why a huddle has no transcript, or how far it is, where the transcript would be", async () => {
+  const says = () => [text("#no-lines-t"), bar($("#no-lines-bar")), isInSight($("#write-down"))];
+  const tells = (words) => tell({ kind: "words", id: NEW.id, words });
+  await open({ ...NEW, words: writes(1) }, { transcript: { lines: [] } });
+  assert.deepEqual([isInSight($("#no-lines")), says()], [true, ["Escrevendo o que foi dito, 1%", "1", false]]);
+  await tells(writes(2));
+  assert.deepEqual(says(), ["Escrevendo o que foi dito, 2%", "2", false]);
+  await tells({ is: "fetching" });
+  assert.deepEqual(says(), ["A transcrição espera o modelo de fala", "0", false]);
+  await tells({ is: "failed", why: { kind: "disk_full" } });
+  assert.deepEqual(says(), ["Não foi possível escrever o que foi dito. O disco está cheio.", false, true]);
+  assert.deepEqual(lamp().slice(0, 2), ["O huddle não foi transcrito", "O disco está cheio."]);
+  await tells({ is: "none" });
+  assert.deepEqual(says(), ["Este huddle não tem transcrição.", false, true], "nobody said anything in it");
+  $("#back").click();
+  await open({ ...CALL, id: "20261221T103000Z-abc-defg-hij" }, { transcript: { lines: [] } });
+  assert.deepEqual(says(), ["Esta gravação não tem transcrição: nenhuma legenda do Meet foi lida nesta chamada.", false, false]);
+});
+
+it("writes a huddle down when it is asked again, and says when it cannot", async () => {
+  await open(NEW, { transcript: { lines: [] } });
+  assert.deepEqual([$("#find").disabled, $("#copy").disabled], [true, true], "there is nothing to search or to copy");
+  const answer = leaveOpen("write-down");
+  $("#write-down").click();
+  await settled();
+  assert.deepEqual(asked.at(-1), ["write-down", { id: NEW.id }]);
+  await tell({ kind: "words", id: NEW.id, words: { is: "waiting" } });
+  assert.deepEqual([text("#no-lines-t"), isInSight($("#write-down"))], ["A transcrição ainda não foi escrita", false]);
+  await tell({ kind: "words", id: NEW.id, words: writes(3) });
+  await answer(null);
+  assert.equal(text("#no-lines-t"), "Escrevendo o que foi dito, 3%", "that it was heard is no news");
+  await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
+  answers["write-down"] = () => Promise.reject("it is not there");
+  $("#write-down").click();
+  await settled();
+  assert.deepEqual([text("#no-lines-t"), isInSight($("#write-down"))], ["Não foi possível escrever o que foi dito. Não está mais na pasta do app.", true]);
+});
+
+it("puts the transcript in the page that is open as soon as it is there, and takes nothing out of the user's hands", async () => {
+  const empty = { ...NEW, words: writes(98) };
+  const sound = { recording: { ...opened.recording, tracks: [track("sound", "sound")] }, files: ["a"] };
+  const faces = () => all("#mosaic .none .av").map((face) => face.title);
+  await open(empty, { ...sound, transcript: { lines: LINES.slice(0, 1) } });
+  assert.deepEqual(faces(), ["Ana Lima"]);
+  const title = $("#rec-title");
+  player.currentTime = 7;
+  title.focus();
+  title.textContent = "Dep";
+  Object.assign(answers, { recordings: [{ ...NEW, first_words: "Oi." }], recording: { ...opened, ...sound } });
+  await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
+  assert.deepEqual([all("#lines .ln").length, isInSight($("#no-lines"))], [3, false]);
+  assert.deepEqual([$("#find").disabled, $("#copy").disabled], [false, false]);
+  assert.deepEqual([text("#lamp-b"), text("#lamp-k")], ["A transcrição está pronta", "Ver em Gravações"]);
+  assert.equal(player.currentTime, 7, "whatever plays goes on");
+  assert.deepEqual([document.activeElement === title, title.textContent], [true, "Dep"], "and the name that is being written stays");
+  assert.deepEqual(faces(), ["Ana Lima", "Você", "Outros"], "now that it is known who else spoke");
+  title.textContent = title.dataset.was;
+  title.blur();
+  $("#lamp-k").click();
+  await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
+  assert.equal(text("#lamp-b"), "Não está gravando", "and it is said once");
+});
+
+it("keeps what a recording holds off the page of another one, when the user leaves before the app answers", async () => {
+  let answer;
+  const slow = new Promise((done) => { answer = done; });
+  const [one, other] = [{ ...HUDDLE, id: "20261220T143000Z-slack-huddle" }, { ...CALL, id: "20261220T103000Z-abc-defg-hij" }];
+  const holds = (file, problems) => ({ ...opened, recording: { ...opened.recording, tracks: [track("sound", "sound")], problems }, files: [file] });
+  Object.assign(answers, { recordings: [one, other], recording: ({ id }) => (id === one.id ? slow : holds("of-the-call", [])) });
+  await tab("library");
+  all("#days .rc")[0].click();
+  $("#back").click();
+  all("#days .rc")[1].click();
+  await settled();
+  answer(holds("of-the-huddle", ["Nothing was heard of the others."]));
+  await settled();
+  played.length = 0;
+  player.play();
+  player.pause();
+  assert.deepEqual([text("#rec-title"), $("#notes").hidden, played.length], ["Weekly", true, 1]);
+  assert.match(played[0], /of-the-call/);
+});
+
+it("has who spoke in the lists as soon as a huddle is written down", async () => {
+  const says = () => [text("#recent .l1 span"), all("#recent .ri .strip i").length];
+  const ended = { ...NEW, id: "20261223T170000Z-slack-huddle", words: writes(98) };
+  Object.assign(answers, { recordings: [ended], recording: { ...opened, transcript: { lines: [] } } });
+  await tab("home");
+  assert.deepEqual(says(), ["Huddle do Slack", 0]);
+  Object.assign(answers, { recordings: [{ ...ended, first_words: "Oi." }], recording: opened });
+  await tell({ kind: "words", id: ended.id, words: { is: "none" } });
+  assert.deepEqual(says(), ["Huddle do Slack · Ana, você e Outros", 3]);
+});
+
+it("does not take what a huddle held before its words came for all of it", async () => {
+  const ended = { ...NEW, id: "20261223T180000Z-slack-huddle", words: writes(98) };
+  answers.recordings = [ended];
+  const answer = leaveOpen("recording");
+  await tab("home");
+  Object.assign(answers, { recordings: [{ ...ended, first_words: "Oi.", words: { is: "none" } }], recording: opened });
+  await tell({ kind: "words", id: ended.id, words: { is: "none" } });
+  await answer({ ...opened, transcript: { lines: [] } });
+  const says = () => [text("#recent .l1 span"), all("#recent .ri .strip i").length];
+  assert.deepEqual(says(), ["Huddle do Slack · Ana, você e Outros", 3]);
+
+  // It is written down once more, and what it had is there until then.
+  const again = { ...ended, id: "20261223T190000Z-slack-huddle", words: { is: "waiting" } };
+  answers.recordings = [again];
+  const late = leaveOpen("recording");
+  await tab("home");
+  await tell({ kind: "words", id: again.id, words: writes(1) });
+  await late(opened);
+  await tell({ kind: "words", id: again.id, words: { is: "failed", why: { kind: "disk_full" } } });
+  assert.deepEqual(says(), ["Huddle do Slack · Ana, você e Outros", 3]);
+});
+
+it("has the words of a huddle that were written down before the list knew of it", async () => {
+  const ended = { ...NEW, id: "20261223T200000Z-slack-huddle", words: writes(98) };
+  const answer = leaveOpen("recordings");
+  await tab("home");
+  await tell({ kind: "words", id: ended.id, words: { is: "none" } });
+  answers.recordings = [{ ...ended, first_words: "Oi.", words: { is: "none" } }];
+  await answer([ended]);
+  assert.equal(text("#recent .ri p"), "Oi.");
+});
+
+it("keeps what the user picked to send while the words come, which can go along then", async () => {
+  answers.sending = { ...first.sending, channels: [DAILY, { ...DAILY, id: "discord-2", name: "other" }] };
+  await tab("settings");
+  await open({ ...NEW, words: writes(98) }, { transcript: { lines: [] } });
+  $("#send").click();
+  const [channel, transcript] = ["#post-now select", "#post-now [role=switch]"].map($);
+  channel.value = "discord-2";
+  channel.dispatchEvent(new window.Event("change"));
+  assert.equal(transcript.disabled, true);
+  Object.assign(answers, { recordings: [{ ...NEW, first_words: "Oi." }], recording: opened });
+  await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
+  assert.deepEqual([isInSight(channel), channel.isConnected, channel.value, transcript.disabled], [true, true, "discord-2", false]);
+});
+
+it("says nothing of a transcript when there was nothing to write down", async () => {
+  const empty = { ...NEW, words: writes(98) };
+  answers.recordings = [empty];
+  await tab("home");
+  answers.recordings = [{ ...empty, words: { is: "none" } }];
+  await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
+  assert.deepEqual([text("#lamp-b"), words($("#recent .ri p"))], ["Não está gravando", "Sem transcrição"]);
+});
+
+const plays = () => {
+  played.length = 0;
+  player.play();
+  player.pause();
+  return played.length > 0;
+};
+const WITH_SOUND = { ...opened, recording: { ...opened.recording, code: NEW.code, tracks: [track("sound", "sound")] }, files: ["a"] };
+it("plays a huddle that is open as soon as its two sides are one sound", async () => {
+  await open(NEW, {});
+  assert.equal(plays(), false);
+  player.play();
+  assert.deepEqual([player.paused, $("#pp").disabled], [true, true]);
+  assert.match(text("#mosaic .none"), /O som deste huddle ainda não está pronto\.$/);
+  answers.recording = WITH_SOUND;
+  await tell({ kind: "completed", id: CALL.id, backup: "off", why: "" });
+  assert.equal(plays(), false, "that was another one");
+  await tell({ kind: "completed", id: NEW.id, backup: "off", why: "" });
+  assert.deepEqual([plays(), $("#pp").disabled], [true, false]);
+  assert.match(text("#mosaic .none"), /Nenhuma câmera nesta gravação, só o som\.$/);
+  const before = count("recording");
+  await tell({ kind: "completed", id: CALL.id, backup: "done", why: "" });
+  assert.equal(text("#rec-size"), "Neste computador, 0 MB", "the copy in Drive is of another one");
+  await tell({ kind: "completed", id: NEW.id, backup: "done", why: "" });
+  assert.deepEqual([count("recording"), text("#rec-size")], [before, "Neste computador e no Drive, 0 MB"], "once");
+});
+
+it("plays a huddle whose sound came while its page was being opened, and says how big it is now", async () => {
+  Object.assign(answers, { recordings: [NEW] });
+  await tab("library");
+  const answer = leaveOpen("recording");
+  $("#days .rc").click();
+  await settled();
+  Object.assign(answers, { recording: WITH_SOUND, recordings: [{ ...NEW, bytes: 9e6 }] });
+  await tell({ kind: "completed", id: NEW.id, backup: "off", why: "" });
+  assert.deepEqual([plays(), text("#rec-size")], [true, "Neste computador, 9 MB"]);
+  await answer(opened);
+  assert.equal(plays(), true, "that was read before there was any");
+});
+
+it("leaves the page as the user has it when a recording has nothing to play, and is told of again", async () => {
+  await open(NEW, {});
+  $("#find").value = "ana";
+  $("#find").dispatchEvent(new window.Event("input"));
+  const before = [...all("#lines .ln"), $("#mosaic .none")], asks = count("recordings");
+  $("#main").scrollTop = 321;
+  await tell({ kind: "completed", id: NEW.id, backup: "done", why: "" });
+  const after = [...all("#lines .ln"), $("#mosaic .none")];
+  assert.deepEqual([after.length, after.every((one, i) => one === before[i]), $("#main").scrollTop, count("recordings")], [before.length, true, 321, asks]);
+  answers.recording = () => Promise.reject("it is not there");
+  await tell({ kind: "completed", id: NEW.id, backup: "done", why: "" });
+  assert.equal(all("#lines .ln").length, before.length - 1, "nor does it matter that it was deleted meanwhile");
+});
+
+it("opens the page the user went to, whatever comes of the one before", async () => {
+  Object.assign(answers, { recordings: [NEW, CALL], recording: opened });
+  await tab("library");
+  all("#days .rc")[0].click();
+  await settled();
+  answers.recording = WITH_SOUND;
+  const answer = leaveOpen("recordings");
+  await tell({ kind: "completed", id: NEW.id, backup: "off", why: "" });
+  $("#back").click();
+  const late = leaveOpen("recording");
+  all("#days .rc")[1].click();
+  await settled();
+  await answer([NEW, CALL]);
+  await late(opened);
+  assert.deepEqual([text("#rec-title"), all("#lines .ln").length], ["Weekly", 3]);
+});
+
+it("stays in the list when the user goes back before a page is there", async () => {
+  answers.recordings = [NEW];
+  await tab("library");
+  const answer = leaveOpen("recording");
+  $("#days .rc").click();
+  await settled();
+  $("#back").click();
+  await answer(WITH_SOUND);
+  assert.deepEqual([isInSight($("#days")), isInSight($("#lib-rec")), plays()], [true, false, false]);
+});
+
+it("has the transcript that came while its page was being opened", async () => {
+  answers.recordings = [{ ...NEW, words: writes(98) }];
+  await tab("library");
+  const answer = leaveOpen("recording");
+  $("#days .rc").click();
+  await settled();
+  Object.assign(answers, { recordings: [{ ...NEW, first_words: "Oi." }], recording: opened });
+  await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
+  await answer({ ...opened, transcript: { lines: [] } });
+  assert.equal(all("#lines .ln").length, 3);
+});
+
+it("says where a huddle is while its copy waits for the sound", async () => {
+  const later = async (backup_folder) => {
+    answers.settings = { ...settings, backup_folder };
+    await tab("settings");
+    await open(NEW, {});
+    await tell({ kind: "completed", id: NEW.id, backup: "later", why: "" });
+    return text("#rec-size");
+  };
+  assert.equal(await later(""), "Neste computador, 0 MB", "for who has no such folder there is no copy to wait for");
+  assert.equal(await later("/drive"), "Neste computador, e no Drive assim que o som estiver pronto, 0 MB");
+  $("#back").click();
+  $("#days .rc").click();
+  await settled();
+  const waits = "Neste computador, e no Drive assim que o som estiver pronto, 0 MB";
+  assert.equal(text("#rec-size"), waits, "and it still says so later");
+  // The list was asked for when it ended, and does not have it yet.
+  $("#back").click();
+  const ended = { ...NEW, id: "20261223T210000Z-slack-huddle" }, answer = leaveOpen("recordings");
+  await tab("library");
+  await tell({ kind: "completed", id: ended.id, backup: "later", why: "" });
+  await answer([ended]);
+  $("#days .rc").click();
+  await settled();
+  assert.equal(text("#rec-size"), waits);
+});
+
+it("says that the copy to Drive failed, and why", async () => {
+  await tell({ kind: "completed", id: HUDDLE.id, backup: "failed", why: "the disk is full" });
+  assert.deepEqual(lamp().slice(0, 2), ["A cópia no Drive falhou", "O disco está cheio."]);
+});
+
+it("says that nothing is recorded when the disk was full before it began", async () => {
+  await tell({ kind: "failed", id: null, what: "the disk is full" });
+  assert.deepEqual(lamp().slice(0, 2), ["Não foi possível gravar", "O disco está cheio."]);
+  await tell(on(HUDDLE));
+  await tell({ kind: "failed", id: HUDDLE.id, what: "the disk is full" });
+  assert.deepEqual(lamp().slice(0, 2), ["A gravação parou", "O disco está cheio. O que já foi gravado está salvo."]);
+});
+
+it("goes quiet when its window is closed, where the app goes on without it", async () => {
+  await open(HUDDLE, { recording: { ...opened.recording, tracks: [track("sound", "sound")] }, files: ["a"] });
+  player.play();
+  assert.equal(player.paused, false);
+  await tell({ kind: "hidden" });
+  assert.equal(player.paused, true);
 });
 
 // ---- a huddle among the recordings
@@ -297,9 +777,11 @@ it("has the faces of who spoke where there is no camera, in a huddle and in a ca
   await tell({ kind: "video", id: HUDDLE.id, video: { is: "making", share: 3 } });
   assert.ok(faces().flat().every((face, i) => face === before[i]), "and they stay under the pointer while something else changes");
 
-  await open(HUDDLE, {});
-  assert.deepEqual(all("#mosaic .none .av").map((face) => face.title), ["Ana Lima", "Você", "Outros"]);
-  assert.match(text("#mosaic .none"), /Nenhuma câmera nesta gravação, só o som\.$/);
+  for (const one of [HUDDLE, CALL]) {
+    await open(one, {});
+    assert.deepEqual(all("#mosaic .none .av").map((face) => face.title), ["Ana Lima", "Você", "Outros"]);
+    $("#back").click();
+  }
 });
 
 it("says on its page that it is a huddle, and does not count the ones without a name as one person", async () => {
@@ -391,32 +873,26 @@ it("invites to click on a person only where there is one to click on", async () 
   assert.deepEqual(invites(), ["cell"]);
 });
 
-it("says that a huddle has no transcript in words that are true of one", async () => {
-  await open(HUDDLE, { transcript: { lines: [] } });
-  assert.deepEqual([isInSight($("#no-lines")), text("#no-lines")], [true, "Este huddle não tem transcrição: o hex não escreveu nada do que foi dito."]);
-  $("#back").click();
-  await open(CALL, { transcript: { lines: [] } });
-  assert.deepEqual([isInSight($("#no-lines")), text("#no-lines")], [true, "Esta gravação não tem transcrição: nenhuma legenda do Meet foi lida nesta chamada."]);
-});
-
 it("says in the user's language what went wrong in a huddle", async () => {
   const problems = [
     "Slack did not show the user as speaking in all they said.",
-    "hex heard nothing of the others for a while.",
-    "hex heard nothing of the microphone for a while.",
-    "hex did not finish this huddle.",
-    "Another call was recorded at the same time, and can be in this sound.",
-    "hex could not turn all of the sound into text.",
+    "Nothing was heard of the others.",
+    "Nothing was heard of the microphone.",
+    "Slack's window could not be read, so nobody has a name here.",
+    "What was said could not be written down.",
+    "The two sides are not one sound yet: there is no ffmpeg on this computer.",
+    "The two sides are not one sound yet: own.pcm is empty.",
   ];
   await open(HUDDLE, { recording: { ...opened.recording, problems } });
   const notes = all("#notes-list div").map(words);
-  assert.match(notes[0], /fica fora do que você baixa, copia ou envia, porque você podia estar no mudo\. Aqui está tudo\..* a janela do huddle à vista .* Acessibilidade\.$/);
-  assert.match(notes[1], /nada dos outros\. Se eles falaram, libere a gravação do som do Mac para o hex em Ajustes do Sistema\.$/);
-  assert.match(notes[2], /nada do seu microfone\. Se você falou, libere o microfone para o hex em Ajustes do Sistema\.$/);
-  assert.match(notes[3], /^O hex não terminou este huddle\./);
-  assert.match(notes[4], /^Outra chamada foi gravada ao mesmo tempo/);
-  assert.match(notes[5], /^O hex não conseguiu passar todo o som para texto\./);
-  assert.equal(notes.length, 6);
+  assert.match(notes[0], /fica fora do que você baixa, copia ou envia, porque você podia estar no mudo\. Aqui está tudo\..* deixe a janela do huddle aberta e confira em Ajustes/);
+  assert.match(notes[1], /^Não se ouviu nada dos outros\. .* pode ouvir o Slack\.$/);
+  assert.match(notes[2], /^Não se ouviu nada do seu microfone\. .* pode usar o microfone\.$/);
+  assert.match(notes[3], /ninguém tem nome aqui\. .* pode ler essa janela\.$/);
+  assert.equal(notes[4], "Não foi possível escrever o que foi dito. Ainda dá para ouvir.");
+  assert.equal(notes[5], "O som deste huddle ainda não está pronto. Falta o ffmpeg. No Terminal: brew install ffmpeg. O app tenta de novo sozinho.");
+  assert.equal(notes[6], "O som deste huddle ainda não está pronto. Own.pcm is empty. O app tenta de novo sozinho.");
+  assert.equal(notes.length, 7);
 });
 
 it("offers to send a huddle, and not the next one by itself", async () => {
@@ -440,32 +916,4 @@ it("does not take a huddle without a name for a meeting without one", async () =
   };
   assert.equal(await recorded(HUDDLE, ""), false);
   assert.equal(await recorded(HUDDLE, "Deploy"), true, "but one that somebody named after it");
-});
-
-// ---- one that comes in
-it("says that a huddle came in, with the way to it, and marks it as new", async () => {
-  answers.recordings = [CALL];
-  await tab("home");
-  assert.equal(all("#recent .rc").length, 1);
-  answers.recordings = [HUDDLE, CALL];
-  await tell({ kind: "huddle", id: HUDDLE.id });
-  assert.deepEqual([text("#lamp-b"), text("#lamp-k")], ["Chegou um huddle", "Ver em Gravações"]);
-  assert.deepEqual(all("#recent .tag").map(isInSight), [true, false]);
-  $("#lamp-k").click();
-  await settled();
-  assert.deepEqual([document.body.dataset.tab, text("#rec-title"), text("#lamp-b")], ["library", "Huddle do Slack", "Não está gravando"]);
-});
-
-it("has a huddle that comes in during a call in the list, and says nothing of it", async () => {
-  const [before, after] = [{ ...HUDDLE, id: "20261224T143000Z-slack-huddle" }, { ...HUDDLE, id: "20261225T143000Z-slack-huddle" }];
-  await tell({ kind: "recording", id: CALL.id, since: now, title: "" });
-  answers.recordings = [before, HUDDLE, CALL];
-  await tell({ kind: "huddle", id: before.id });
-  assert.match(text("#lamp-b"), /^Gravando/);
-  assert.deepEqual([all("#recent .rc").length, isInSight($("#recent .tag"))], [3, false]);
-  await tell({ kind: "saving" });
-  answers.recordings = [after, before, HUDDLE, CALL];
-  await tell({ kind: "huddle", id: after.id });
-  assert.deepEqual([text("#lamp-b"), all("#recent .rc").length], ["Salvando", 4], "nor while the call is saved");
-  await tell({ kind: "saved", id: CALL.id });
 });

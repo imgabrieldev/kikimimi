@@ -19,8 +19,8 @@ const answers = {
   window: { wide: true, pad: 0, seq: 1, tab: "library" },
   settings: { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null },
   agenda: { state: "not_connected" },
-  huddles: { there: false, open: false, records: false, ends: false, stuck: 0, failed: 0, why: null },
-  recordings: [{ id: ID, title: "Weekly", code: "abc-defg-hij", started_at: Date.now(), duration: 26_000, people: ["Ana Lima"], first_words: "Hello.", bytes: 30, cover: null, video: { is: "none" } }],
+  huddles: { can: true, slack: true, sound: "unknown", microphone: "unknown", names: "unknown", words: { is: "missing", megabytes: 672 } },
+  recordings: [{ id: ID, title: "Weekly", code: "abc-defg-hij", started_at: Date.now(), duration: 26_000, people: ["Ana Lima"], first_words: "Hello.", bytes: 30, cover: null, video: { is: "none" }, words: { is: "none" } }],
   recording: { recording, transcript: { lines: [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }] }, files: ["a", "b", "c"], deliveries: [] },
   sending: { can_make: true, channels: [DAILY], meetings: [] },
   text: "Ana Lima: Hello.",
@@ -113,7 +113,9 @@ it("says where the call goes when it ends, and takes a no in a window of any wid
   assert.deepEqual(asked.at(-1), ["hold", { id: ID, channel: DAILY.id }]);
   await settled();
   assert.equal(link.hidden, true);
+  answers.state = { now: null, in_call: false, goes_to: null };
   tell({ kind: "saved", id: ID });
+  await settled();
   assert.equal(link.classList.contains("keep"), false, "the way to the recording is another link");
   const before = asked.length;
   mock.timers.tick(20_000);
@@ -128,8 +130,8 @@ it("keeps saying that a recording stopped by itself, until its recording was see
   const stop = () => {
     tell({ kind: "recording", id: ID, since: Date.now(), title: "" });
     // As the app tells them when the disk is full in the middle of a call: all three at once.
-    tell({ kind: "failed", what: "the disk is full" });
-    tell({ kind: "saving" });
+    tell({ kind: "failed", id: ID, what: "the disk is full" });
+    tell({ kind: "saving", id: ID });
     tell({ kind: "saved", id: ID });
   };
   stop();
@@ -234,7 +236,7 @@ it("shows how far a video is in the list, on the recording's page and beside the
   assert.deepEqual([$("lamp-b").textContent, $("lamp-s").textContent, $("lamp-bar").hidden, $("lamp-bar").getAttribute("aria-valuenow")], ["Não está gravando", "Gerando o vídeo, 42%", false, "42"]);
   // Another call began, and the video stays where it is until that is over.
   film({ is: "after_the_call", share: 42 });
-  assert.deepEqual([inList().says, inList().bar.firstElementChild.style.width, inList().get.disabled], ["O vídeo espera a chamada acabar", "42%", false]);
+  assert.deepEqual([inList().says, inList().bar.firstElementChild.style.width, inList().get.disabled], ["O vídeo espera a chamada ou o huddle acabar", "42%", false]);
   film({ is: "making", share: 42 });
 
   document.querySelector("#days .rc").click();
@@ -390,7 +392,8 @@ it("says in the user's language what went wrong while it was recorded", async ()
     "O disco encheu e a gravação parou ali.",
   ]);
   answers.recording = opened;
-  tell({ kind: "failed", what: "it is not there" });
+  tell({ kind: "recording", id: ID, since: Date.now(), title: "" });
+  tell({ kind: "failed", id: ID, what: "it is not there" });
   assert.deepEqual([$("lamp-b").textContent, $("lamp-s").textContent], ["A gravação parou", "Não está mais na pasta do app."]);
 });
 

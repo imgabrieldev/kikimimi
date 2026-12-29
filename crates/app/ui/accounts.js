@@ -1,7 +1,7 @@
 // The accounts whose meetings the app reads by itself: in the sidebar, in Settings, and on the screen that the call's tab
 // has while no call is in it.
 import { ask } from './bridge.js';
-import { huddleFace, huddles, huddlesAre, isSetUp } from './huddles.js';
+import { huddleFace, huddles, huddlesAre, isHere, isSetUp } from './huddles.js';
 import { t } from './language.js';
 import { each, inTurn, options, put, redraw, toSettings, toTab, twice, write } from './parts.js';
 import { sending } from './sending.js';
@@ -125,8 +125,8 @@ function workspaces() {
     return { row, show: ([team, channels]) => tell(av(team || 'Slack'), team || 'Slack', ['Slack', channels.join(', '), t('for sending recordings')].join(' · '), false) };
   });
 }
-// Slack stands with them and is none of them: another app records its huddles. Its rows go to where that is set up. Who
-// wants no huddles here has it in Settings alone.
+// Slack stands with them where its app is, and is none of them: nobody signs in to it here. Its rows go to where its huddles
+// are set up. Who wants none recorded has it in Settings alone.
 const slackBeside = el('button', 'ac slack'), slackKept = el('div', 'acc slack'), setUp = el('button', 'gbtn');
 const slackRows = [whose(slackBeside, el('span')), whose(slackKept, el('div'))];
 slackKept.append(setUp);
@@ -158,8 +158,8 @@ $('call-as').addEventListener('change', () => { picked = chosen(); });
 
 function drawAccounts() {
   drawSlack();
-  put($('side'), [...each(beside, book.accounts, (account) => account.id, side), ...(huddles.wanted() ? [slackBeside] : [])]);
-  put($('accounts'), [...each(kept, book.accounts, (account) => account.id, inSettings), slackKept, ...workspaces()]);
+  put($('side'), [...each(beside, book.accounts, (account) => account.id, side), ...(isHere() && huddles.wanted() ? [slackBeside] : [])]);
+  put($('accounts'), [...each(kept, book.accounts, (account) => account.id, inSettings), ...(isHere() ? [slackKept] : []), ...workspaces()]);
   const busy = book.signing_in !== null && !accountOf(book.signing_in);
   for (const b of document.querySelectorAll('[data-connect]')) b.lastChild.data = busy ? t('Waiting for you to sign in…') : t('Connect a Google account');
   drawCall();

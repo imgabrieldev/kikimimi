@@ -66,9 +66,9 @@ const WAYS = {
 /** What the app says in its own words where somebody may meet it. */
 const SAID = [
   [/disk is full/, WAYS.disk_full],
+  [/no ffmpeg/, WAYS.no_tool],
   [/still being recorded/, t('It is still being recorded.')],
   [/has to end first/, t('Leave the call first, or wait until its recording is saved.')],
-  [/^hex wrote its text/, t('hex wrote its text in a way that Kikimimi cannot read.')],
   [/is not there/, t('It is not in the app’s folder any more.')],
   [/not permitted|permission denied/i, t('macOS did not allow it. Allow Kikimimi in System Settings, Privacy & Security, Files and Folders.')],
 ];

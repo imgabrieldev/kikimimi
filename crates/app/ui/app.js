@@ -4,10 +4,10 @@
 import { chosen, readAccounts } from './accounts.js';
 import { ask, srcOf } from './bridge.js';
 import { day, readDay } from './day.js';
-import { huddles, isHuddle, readHuddles, showHuddles } from './huddles.js';
+import { huddles, isHuddle, isOfHuddle, readHuddles, showHuddles, writing } from './huddles.js';
 import { many, speak, t } from './language.js';
 import { Mosaic } from './mosaic.js';
-import { redraw, toSettings, write } from './parts.js';
+import { inTurn, redraw, toSettings, write } from './parts.js';
 import { closePost, doingNow, hearPost, openPost, readSending } from './sending.js';
 import { drawFilm, fill, filming, hearVideo, paintTake, remember, take, tryAgain } from './video.js';
 import { $, av, avs, cap, clock, dayName, dayOf, el, hour, hue, ICON, inWords, isMe, listNames, longDay, low, ME, number, paintText, segs, span, weight } from './words.js';
@@ -16,8 +16,10 @@ const state = {
   tab: 'home', view: 'list', wide: true, seq: 0,
   items: [], current: null, opened: null, lines: [], D: 1, now: -1,
   hits: null, fresh: '', rec: 'idle', since: 0, settings: null,
-  /** The channel the call being recorded goes to, what is said of a recording on its way, and of one that stopped by itself. */
+  /** The channel the call being recorded goes to, what is said of a recording on its way, and which one stopped by itself, with what is said of it. */
   goes: null, going: null, broke: null,
+  /** What is being recorded, what is said of it when it is a huddle, and how often what is shown of it has changed. */
+  on: '', huddle: '', changes: 0,
 };
 /** What was said in each recording, by its id. */
 const said = new Map(), thumbs = new Map(), rows = new Map();
@@ -53,11 +55,11 @@ function show(tab, fromApp) {
   for (const b of tabs) { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
   for (const t of SCREENS) $(t).hidden = t !== tab;
   if (tab !== 'library') player.pause();
+  drawToday();
   if (!fromApp) ask('tab', { tab }).catch(() => {});
   if (tab === 'home' || tab === 'library') refresh();
   if (tab !== 'library') readDay();
   if (tab === 'agenda' || tab === 'settings') readSending();
-  if (tab === 'agenda') $('today-2').textContent = longDay(new Date());
   if (tab === 'settings') { drawSettings(); readHuddles(); }
 }
 for (const b of tabs) b.addEventListener('click', () => { if (b.dataset.tab === 'library' && state.tab === 'library') closeRec(); show(b.dataset.tab); });
@@ -83,14 +85,16 @@ window.addEventListener('resize', () => { clearTimeout(settle); settle = setTime
 
 // ---- the recording control, in sight on every tab
 let ticker = 0, asker = 0, sayTimer = 0;
-/** What the app does by itself between calls: a recording on its way to a channel, or a video being made. */
+/** What the app is doing with a recording that is over, in words and in hundredths. One thing at a time is under way. */
+const doing = ({ video, words }) => (words.is === 'writing' ? writing(words) : filming(video) ?? writing(words));
+/** What it does by itself between calls: a recording on its way to a channel, a video being made, a huddle written down. */
 function underWay() {
-  const film = state.items.find((item) => item.video.is === 'making');
-  return state.going ?? (film && filming(film.video));
+  const item = state.items.find(({ video, words }) => video.is === 'making' || words.is === 'writing');
+  return state.going ?? (item && doing(item));
 }
 const REST = {
-  idle: () => state.broke ?? [t('Not recording'), underWay()?.says ?? (state.settings?.record_automatically === false ? t('Join a call and click Record.') : t('Join a call: it is recorded automatically.'))],
-  recording: () => (state.goes ? [t('Recording'), t('Goes to {name} when it ends.', state.goes), state.wide ? t('Do not send this time') : t('Do not send'), keep] : [t('Recording'), t('It goes on recording in the other tabs.')]),
+  idle: () => state.broke?.says ?? [t('Not recording'), underWay()?.says ?? (state.settings?.record_automatically === false ? t('Join a call and click Record.') : t('Join a call: it is recorded automatically.'))],
+  recording: () => (state.goes ? [t('Recording'), t('Goes to {name} when it ends.', state.goes), state.wide ? t('Do not send this time') : t('Do not send'), keep] : [t('Recording'), state.huddle || t('It goes on recording in the other tabs.')]),
   saving: () => [t('Saving'), ''],
 };
 function lamp(b, s, link, act) {
@@ -99,8 +103,10 @@ function lamp(b, s, link, act) {
   // In a narrow window this is the only link that stays, and what it is about is said when the pointer rests on it.
   k.classList.toggle('keep', act === keep); k.title = act === keep ? s : '';
 }
+/** Whatever is being said has been read. */
+function hush() { clearTimeout(sayTimer); sayTimer = 0; }
 function rest() {
-  clearTimeout(sayTimer); sayTimer = 0;
+  hush();
   const [b, ...more] = REST[state.rec]();
   lamp(state.rec === 'recording' ? b + ' ' + clock((Date.now() - state.since) / 1000).padStart(5, '0') : b, ...more);
   if (state.rec === 'idle' && !state.broke) fill($('lamp-bar'), underWay()?.share);
@@ -120,17 +126,32 @@ async function readGoes() {
   state.goes = now?.kind === 'recording' && goes_to ? { id: now.id, channel: goes_to.channel.id, name: goes_to.channel.name } : null;
   if (!sayTimer) rest();
 }
+// A call and a huddle can go on together. Then the call is what is shown here, and what the button stops.
+const isBehind = ({ id }) => state.rec !== 'idle' && isOfHuddle(id) && !isOfHuddle(state.on);
+function goesOn({ id, title, since }) {
+  Object.assign(state, { on: id, huddle: isOfHuddle(id) ? [t('Slack huddle'), title].filter(Boolean).join(' · ') : '' });
+  setRec('recording', since);
+  readGoes();
+}
+function drawNow(now) { if (now?.kind === 'recording') goesOn(now); else setRec(now ? 'saving' : 'idle'); }
+/** Asks what is being recorded, and shows it unless something else was told meanwhile. */
+const readNow = inTurn(async () => {
+  const { changes } = state, { now } = await ask('state');
+  if (state.changes === changes) drawNow(now);
+});
+/** What was shown is over. The other one may still go on. */
+function isOver() { setRec('idle'); readNow(); }
 async function keep() {
   const { id, channel, name } = state.goes;
   try { await ask('hold', { id, channel }); state.goes = null; say(t('Recording'), t('This one does not go to {name}. If you change your mind, send it later from its page.', { name })); } catch { readGoes(); }
 }
 function setRec(next, since) {
-  state.rec = next;
+  state.rec = next; state.changes++;
   clearInterval(ticker); clearInterval(asker);
   $('lamp').classList.toggle('on', next === 'recording');
   const g = $('go'); g.disabled = next === 'saving'; g.textContent = next === 'recording' ? t('Stop') : t('Record');
   if (next === 'recording') { state.since = since; ticker = setInterval(() => { if (!sayTimer) rest(); }, 500); asker = setInterval(readGoes, GOES_EVERY); }
-  rest();
+  if (!sayTimer) rest();
 }
 $('go').addEventListener('click', () => { ask('record', { on: state.rec !== 'recording' }).catch(() => say(t('It could not record'), t('Try again inside the call.'))); });
 
@@ -138,18 +159,31 @@ $('go').addEventListener('click', () => { ask('record', { on: state.rec !== 'rec
 const HEARD = {
   shape: (e) => shape(e.wide, e.pad, e.seq),
   tab: (e) => show(e.tab, true),
-  recording: (e) => { state.goes = state.broke = null; setRec('recording', e.since); readGoes(); },
-  saving: () => setRec('saving'),
+  // The window is closed, and the app goes on without it.
+  hidden: () => player.pause(),
+  recording: (e) => { if (!isBehind(e)) { state.goes = state.broke = null; hush(); goesOn(e); } },
+  // A huddle has nothing to wait for when it ends.
+  saving: () => { hush(); setRec('saving'); },
   saved: (e) => {
-    setRec('idle');
     state.fresh = e.id;
-    // What there is of one that stopped by itself is saved a moment later. That it stopped is the news.
-    say(...(state.broke ?? [t('Recording saved'), '']), ...seeing(e.id));
+    // Of a huddle that ends behind a call only the lists tell. “Saved” would be taken for the call's.
+    if (!isBehind(e)) {
+      isOver();
+      // What there is of one that stopped by itself is saved a moment later. That it stopped is the news.
+      say(...(state.broke?.id === e.id ? state.broke.says : [t('Recording saved'), '']), ...seeing(e.id));
+    }
     refresh();
     readSending();
   },
   // It stays said until there is another recording: whoever is in a call has other things to look at.
-  failed: (e) => { state.broke = [t('The recording stopped'), /disk is full/.test(e.what) ? t('The disk is full. What was recorded so far is saved.') : inWords({ said: e.what })]; setRec('idle'); say(...state.broke); },
+  failed: ({ id, what }) => {
+    const why = inWords({ said: what }), isFull = /disk is full/.test(what);
+    // Without an id there is nothing of it.
+    if (!id) state.broke = { id, says: [t('It could not record'), why] };
+    else state.broke = { id, says: [isBehind({ id }) ? t('The recording of the huddle stopped') : t('The recording stopped'), isFull ? t('The disk is full. What was recorded so far is saved.') : why] };
+    if (id && id === state.on) isOver();
+    say(...state.broke.says);
+  },
   no_captions: () => say(t('Recording without a transcript'), t('Meet’s captions could not be turned on. Turn them on in the call.')),
   agenda: () => readDay(),
   accounts: () => readAccounts(),
@@ -157,20 +191,42 @@ const HEARD = {
   other_language: () => say(t('Captions in another language'), t('It could not be changed. In Meet: Settings, Captions, Language of the meeting.')),
   no_call: () => say(t('No call is open'), t('Join a call to record it.')),
   account_name: (e) => { if (state.settings) state.settings.own_name = e.name; if (state.tab === 'settings') drawSettings(); },
-  completed: (e) => {
-    if (e.backup === 'failed') say(t('The copy to Drive failed'), inWords({ said: e.why }));
-    if (state.current?.id === e.id && state.view === 'rec') drawBackup(e.backup);
+  completed: async ({ id, backup, why }) => {
+    if (backup === 'failed') say(t('The copy to Drive failed'), inWords({ said: why }));
+    heard.set(id, { ...heard.get(id), backup });
+    Object.assign(itemOf(id) ?? {}, { backup });
+    const item = state.current;
+    if (item?.id !== id) return;
+    drawBackup();
+    // The sound of a huddle is put together after it ends, and there was nothing to play here until then.
+    if (state.opened?.files.length || !(await ask('recording', { id }).catch(() => null))?.files.length) return;
+    await refresh();
+    if (state.current === item) readRec(item);
   },
   deliveries: (e) => { hearPost(e); followSending(e); },
   huddles: () => readHuddles(),
-  huddle: ({ id }) => {
-    readHuddles();
-    // Whoever is in a call has other things to look at.
-    if (state.rec === 'idle') { state.fresh = id; say(t('A Slack huddle came in'), '', ...seeing(id)); }
-    refresh();
+  video: ({ id, video }) => { heard.set(id, { ...heard.get(id), video }); const item = itemOf(id); if (item) hearVideo(item, video); },
+  words: ({ id, words }) => {
+    heard.set(id, { ...heard.get(id), words });
+    const item = itemOf(id);
+    // The list that is being read has it from before.
+    if (item) hearWords(item, words); else if (words.is === 'none') refresh();
   },
-  video: ({ id, video }) => { heard.set(id, { video }); const item = itemOf(id); if (item) hearVideo(item, video); },
 };
+/** The app says how it is with the words of a huddle. When they are there they are read, and whatever plays goes on. */
+async function hearWords(item, words) {
+  const { is } = item.words, { id } = item;
+  item.words = words;
+  repaint(item);
+  if (!sayTimer) rest();
+  if (state.current === item && state.opened) drawNoLines();
+  if (words.is === 'failed') say(t('The huddle was not written down'), inWords(words.why), ...seeing(id));
+  if (words.is !== 'none' || is === 'none') return;
+  said.delete(id);
+  if (state.current === item) readRec(item);
+  await refresh();
+  if (item.first_words) say(t('The transcript is ready'), '', ...seeing(id));
+}
 /** Every sending that was seen waiting. What becomes of one is said once, whatever screen is in sight. */
 const waited = new Set();
 function followSending({ id, deliveries }) {
@@ -235,15 +291,15 @@ function row(item, short) {
   return r;
 }
 function paintRow(item, r) {
-  const { people, seg } = talk(item), p = r.querySelector('p'), strip = r.querySelector('.strip'), hit = state.hits?.get(item.id), film = filming(item.video);
+  const { people, seg } = talk(item), p = r.querySelector('p'), strip = r.querySelector('.strip'), hit = state.hits?.get(item.id), now = doing(item);
   const names = people.length ? people.map((x) => x.name) : item.people;
   r.querySelector('.tag').hidden = item.id !== state.fresh;
   write(r.querySelector('.l1 span'), [isHuddle(item) ? t('Slack huddle') : '', r.dataset.when, names.length ? listNames(names) : ''].filter(Boolean).join(' · '));
-  if (!hit) write(p, film?.says ?? (item.first_words || t('No transcript')));
+  if (!hit) write(p, now?.says ?? (item.first_words || t('No transcript')));
   else if (p.textContent !== hit.text) { p.textContent = ''; paintText(p, hit.text, low($('q-list').value.trim())); }
-  p.classList.toggle('none', !item.first_words && !film);
-  segs(strip, seg); strip.hidden = film !== null;
-  fill(r.querySelector('.load'), film?.share);
+  p.classList.toggle('none', !item.first_words && !now);
+  segs(strip, seg); strip.hidden = now !== null;
+  fill(r.querySelector('.load'), now?.share);
   paintTake(r.querySelector('.get'), item);
   write(r.querySelector('.dur'), span(seconds(item)));
   const c = thumbs.get(item.id), th = r.querySelector('.th');
@@ -283,7 +339,12 @@ async function enrich() {
     again = false;
     for (const item of state.items.slice(0, 40)) {
       if (!said.has(item.id)) {
-        try { said.set(item.id, linesOf((await ask('recording', { id: item.id })).transcript)); } catch { continue; }
+        const { is } = item.words;
+        let lines;
+        try { lines = linesOf((await ask('recording', { id: item.id })).transcript); } catch { continue; }
+        // Its words came meanwhile, and this answer can be from before.
+        if (item.words.is !== is) { again = true; continue; }
+        said.set(item.id, lines);
         repaint(item);
       }
       if (item.cover && !thumbs.has(item.id)) { await look(item); repaint(item); }
@@ -314,10 +375,21 @@ function drawWeek() {
   $('week-sum').textContent = count ? howMany(count) + ', ' + span(total) : t('no recordings yet');
 }
 const howMany = (n) => many(n, '{n} recording', '{n} recordings');
+/** The day the lists were drawn on. The window can be closed in the evening and come back in the morning. */
+let drawnOn = dayOf(new Date());
+function drawToday() {
+  const now = new Date(), h = now.getHours();
+  write($('hello'), h < 5 || h >= 18 ? t('Good evening') : h < 12 ? t('Good morning') : t('Good afternoon'));
+  write($('today'), longDay(now)); write($('today-2'), longDay(now));
+  if (dayOf(now) === drawnOn) return;
+  drawnOn = dayOf(now);
+  if (state.current && state.opened) drawRec();
+  refresh(); readDay();
+}
+window.addEventListener('focus', drawToday);
+setInterval(drawToday, 30_000);
 function drawHome() {
-  const now = new Date(), h = now.getHours(), box = $('recent');
-  $('hello').textContent = h < 5 || h >= 18 ? t('Good evening') : h < 12 ? t('Good morning') : t('Good afternoon');
-  $('today').textContent = longDay(now);
+  const box = $('recent');
   box.textContent = ''; prune();
   for (const item of state.items.slice(0, 6)) box.appendChild(row(item));
   $('no-recent').hidden = state.items.length > 0;
@@ -370,27 +442,40 @@ async function openRec(item, hit) {
   $('find').value = ''; calm();
   drawFilm(item);
   player.close();
-  const opened = await ask('recording', { id: item.id });
-  if (state.current !== item) return;
+  if ((await readRec(item)) && hit) player.currentTime = hit.at;
+}
+let readings = 0;
+/** Reads what a recording holds and draws it. `false` when the user is on another page by then, or it was read again. */
+async function readRec(item) {
+  const mine = ++readings, opened = await ask('recording', { id: item.id });
+  if (state.current !== item || mine !== readings) return false;
+  // Whatever plays goes on.
+  if (!state.opened?.files.length) player.open(opened.recording, opened.files.map(srcOf));
   state.opened = opened;
   readText(item.id);
   said.set(item.id, linesOf(opened.transcript));
   drawRec();
   openPost(item, opened.deliveries, opened.transcript.lines.length > 0);
-  player.open(opened.recording, opened.files.map(srcOf));
-  $('mosaic').querySelector('.none')?.prepend(avs(talk(item).people.map((p) => p.name), 6));
-  if (hit) player.currentTime = hit.at;
+  drawFaces(item);
+  return true;
+}
+/** Where a recording has no picture, who spoke is in its place. */
+function drawFaces(item) {
+  const none = $('mosaic').querySelector('.none');
+  none?.querySelector('.avs')?.remove();
+  none?.prepend(avs(talk(item).people.map((p) => p.name), 6));
 }
 function closeRec() { player.close(); closePost(); state.view = 'list'; state.current = null; $('lib-rec').hidden = true; $('lib-list').hidden = false; }
 $('back').addEventListener('click', closeRec);
-function drawBackup(backup) {
-  const size = { size: weight(state.current.bytes) };
-  $('rec-size').textContent = backup === 'done' ? t('On this computer and in Drive, {size}', size) : backup === 'waiting' ? t('On this computer, the Drive folder is not here now, {size}', size) : t('On this computer, {size}', size);
+function drawBackup() {
+  const { backup, bytes } = state.current, size = { size: weight(bytes) };
+  $('rec-size').textContent = backup === 'done' ? t('On this computer and in Drive, {size}', size) : backup === 'waiting' ? t('On this computer, the Drive folder is not here now, {size}', size) : backup === 'later' && state.settings?.backup_folder ? t('On this computer, and in Drive once its sound is ready, {size}', size) : t('On this computer, {size}', size);
 }
 function drawRec() {
   const item = state.current, d = began(item), { lines, seg, people, D } = talk(item), names = people.map((p) => p.name), any = lines.length > 0;
   state.lines = lines; state.D = Math.max(1, seconds(item));
-  $('rec-title').textContent = called(item) || longDay(d) + ', ' + hour(d);
+  // Somebody may be writing another one when the words of a huddle come.
+  if (document.activeElement !== title) title.textContent = called(item) || longDay(d) + ', ' + hour(d);
   $('rec-kind').textContent = item.title && isHuddle(item) ? t('Slack huddle') : '';
   $('rec-when').textContent = called(item) ? dayName(d) + ', ' + hour(d) : '';
   $('rec-len').textContent = span(seconds(item));
@@ -398,7 +483,7 @@ function drawRec() {
   if (names.length) who.append(avs(names, 6));
   // Nobody saw the names of some in a huddle. They are all “Others” there, and can be many.
   if (names.length && !isHuddle(item)) who.append(el('span', 'cnt', many(names.length, '{n} person spoke', '{n} people spoke')));
-  drawBackup('');
+  drawBackup();
   $('who').hidden = $('whoc').hidden = !any;
   segs($('whoc-trk'), seg);
   const lg = $('legend'), box = $('who-rows'), rl = $('ruler');
@@ -429,14 +514,15 @@ const NOTES = [
   [/could not be recorded/, t('A camera could not be recorded.')],
   [/recorder did not start/, t('The call’s page did not let the recording start.')],
   [/^Recording stopped/, t('The recording stopped, because the app could not write in its folder any more.')],
-  [/^Slack did not show/, t('What you said while Slack did not show you as speaking is left out of what you download, copy or send, because you may have been muted. Here it is all there. If you were not muted, leave the huddle’s window in sight, and allow hex in System Settings, Privacy & Security, Accessibility.')],
-  [/^hex heard nothing of the others/, t('Nothing was heard of the others for a while. If they did speak, allow hex to record the Mac’s sound in System Settings.')],
-  [/^hex heard nothing of the microphone/, t('Nothing was heard of your microphone for a while. If you did speak, allow hex to use it in System Settings.')],
-  [/^hex did not finish/, t('hex did not finish this huddle. Its end, or some of its text, may be missing.')],
-  [/^hex could not turn/, t('hex could not turn all of the sound into text. What is missing there can still be heard.')],
-  [/^Another call was recorded/, t('Another call was recorded at the same time, and may be in this sound too.')],
+  [/^Slack did not show/, t('What you said while Slack did not show you as speaking is left out of what you download, copy or send, because you may have been muted. Here it is all there. If you were not muted, leave the huddle’s window open, and see in Settings that Kikimimi may read it.')],
+  [/^Nothing was heard of the others/, t('Nothing was heard of the others. If they did speak, see in Settings that Kikimimi may hear Slack.')],
+  [/^Nothing was heard of the microphone/, t('Nothing was heard of your microphone. If you did speak, see in Settings that Kikimimi may use it.')],
+  [/^Slack's window could not be read/, t('Slack’s window could not be read, so nobody has a name here. See in Settings that Kikimimi may read it.')],
+  [/^What was said could not/, t('What was said could not be written down. It can still be heard.')],
 ];
-const note = (what) => NOTES.find(([known]) => known.test(what))?.[1] ?? what;
+/** The sound of a huddle is made after it, and without `ffmpeg` it never is. */
+const APART = /^The two sides [^:]+: /;
+const note = (what) => (APART.test(what) ? t('The sound of this huddle is not ready yet. {why} The app tries again by itself.', { why: inWords({ said: what.replace(APART, '') }) }) : NOTES.find(([known]) => known.test(what))?.[1] ?? what);
 function drawLines() {
   const box = $('lines'), q = low($('find').value.trim());
   box.textContent = '';
@@ -451,13 +537,25 @@ function drawLines() {
     drawn++;
   });
   const any = state.lines.length > 0;
-  $('no-lines').hidden = any;
-  write($('no-lines'), isHuddle(state.current) ? t('This huddle has no transcript: hex wrote down nothing of what was said.') : t('This recording has no transcript: none of Meet’s captions were read in this call.'));
+  drawNoLines();
   $('no-match').hidden = !(any && drawn === 0);
   $('find').disabled = !any; $('copy').disabled = !any;
   state.now = -1;
   follow();
 }
+/** What stands in place of a transcript: why there is none, or how far it is. Meet writes one down during the call, or never. */
+function drawNoLines() {
+  const { words } = state.current, now = writing(words), failed = words.is === 'failed', ofMeet = !isHuddle(state.current);
+  $('no-lines').hidden = state.lines.length > 0;
+  write($('no-lines-t'), now?.says ?? (failed ? t('What was said could not be written down. {why}', { why: inWords(words.why) }) : ofMeet ? t('This recording has no transcript: none of Meet’s captions were read in this call.') : t('This huddle has no transcript.')));
+  fill($('no-lines-bar'), now?.share);
+  $('write-down').hidden = ofMeet || now !== null;
+}
+$('write-down').addEventListener('click', () => {
+  const item = state.current;
+  // How it goes on is told by itself.
+  ask('write-down', { id: item.id }).catch((e) => hearWords(item, { is: 'failed', why: { said: e } }));
+});
 $('find').addEventListener('input', drawLines);
 $('lines').addEventListener('click', (e) => {
   const b = e.target.closest('.ln');
@@ -531,7 +629,7 @@ function setAt() {
   $('t-now').textContent = clock(now); $('t-all').textContent = clock(d);
   $('scrub').setAttribute('aria-valuenow', String(Math.round(now))); $('scrub').setAttribute('aria-valuemax', String(Math.round(d)));
 }
-const setPlay = () => { $('pp').innerHTML = player.paused ? ICON.play : ICON.pause; $('pp').title = player.paused ? t('Play') : t('Pause'); };
+const setPlay = () => { $('pp').innerHTML = player.paused ? ICON.play : ICON.pause; $('pp').title = player.paused ? t('Play') : t('Pause'); $('pp').disabled = player.isEmpty; };
 const setMute = () => { $('mute').innerHTML = player.muted ? ICON.mute : ICON.vol; $('mute').title = player.muted ? t('Turn the sound on') : t('Turn the sound off'); };
 const toggle = () => { if (player.paused) player.play(); else player.pause(); };
 const jump = (by) => { player.currentTime += by; };
@@ -623,7 +721,7 @@ document.addEventListener('trouble', ({ said: [b, s] }) => say(b, s));
 const [desk, windowState, settings] = await Promise.all([ask('state'), ask('window'), ask('settings'), readAccounts()]);
 state.settings = settings;
 shape(windowState.wide, windowState.pad, windowState.seq);
-if (desk.now?.kind === 'recording') setRec('recording', desk.now.since); else setRec(desk.now ? 'saving' : 'idle');
+drawNow(desk.now);
 show(windowState.tab, true);
 readSending();
 readHuddles();

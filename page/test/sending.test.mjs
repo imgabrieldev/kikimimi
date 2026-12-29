@@ -39,6 +39,7 @@ const click = (button, { detail = 1, after = 5000 } = {}) => {
 const delivery = (state, more) => ({ channel: DAILY.id, name: "daily", transcript: true, asked_at: 0, state, progress: { limit: 0, parts: 0, posted: 0, until: 0 }, tries: 0, doing: null, ...more });
 
 beforeEach(() => {
+  screens.closePost();
   for (const what of Object.keys(answers)) delete answers[what];
   asked.length = 0;
 });
@@ -108,7 +109,7 @@ it("says how each sending is, and what can be done", async () => {
   const three = { limit: 0, parts: 3, posted: 1, until: 0 };
   assert.deepEqual(shown(waiting), ["Na fila.", "Não enviar"]);
   assert.deepEqual(shown(waiting, { doing: { making: 42 } }), ["Gerando o vídeo, 42%.", "Não enviar"]);
-  assert.deepEqual(shown(waiting, { doing: { after_the_call: 42 } }), ["O vídeo espera a chamada acabar.", "Não enviar"]);
+  assert.deepEqual(shown(waiting, { doing: { after_the_call: 42 } }), ["O vídeo espera a chamada ou o huddle acabar.", "Não enviar"]);
   assert.deepEqual(shown(waiting, { doing: { posting: 7 } }), ["Enviando, 7%.", "Não enviar"]);
   assert.deepEqual(shown(waiting, { doing: { posting: 7 }, progress: three }), ["Enviando o arquivo 2 de 3, 7%.", "Não enviar"]);
   const at = new Date();
@@ -180,7 +181,7 @@ it("keeps what the user picked for a recording when the screens are read again",
   $("#post-now [role=switch]").click();
   await screens.readSending();
   assert.deepEqual([$("#post-now select").value, ...sent()], [DAILY.id, DAILY.id, false]);
-  screens.openPost(item, [], true);
+  screens.openPost({ ...item }, [], true);
   assert.deepEqual(sent(), [GERAL.id, true], "the next one opened starts from its meeting's choice");
   await read({ meetings: [series({ channel: DAILY.id })] });
   assert.deepEqual(sent(), [GERAL.id, true], "and that is sent which was in sight");
@@ -197,14 +198,26 @@ it("sends a recording to the channel its meeting has, unless another is chosen",
   $("#post-now [role=switch]").click();
   $("#post-now .btn").click();
   assert.deepEqual(asked.at(-1), ["send", { id: item.id, channel: DAILY.id, transcript: false }]);
-  screens.openPost(item, [], false);
+  screens.openPost({ ...item }, [], false);
   assert.deepEqual([$("#post-now [role=switch]").disabled, $("#post-now [role=switch]").getAttribute("aria-checked")], [true, "false"], "there is no transcript to send");
+});
+
+it("keeps what the user picked while the words of the recording in sight arrive", async () => {
+  await read({});
+  screens.openPost(item, [], false);
+  $("#post").hidden = false;
+  const [channel, transcript] = ["#post-now select", "#post-now [role=switch]"].map($);
+  choose(channel, GERAL.id);
+  channel.focus();
+  screens.openPost(item, [], true);
+  assert.deepEqual([$("#post").hidden, $("#post-now select") === channel, channel.value, document.activeElement === channel], [false, true, GERAL.id, true]);
+  assert.deepEqual([transcript.disabled, transcript.title, transcript.getAttribute("aria-checked")], [false, "", "false"], "it can go along now, and does when it is asked for");
 });
 
 it("asks twice before a channel is removed, and says what is missing to send at all", async (t) => {
   await read({ can_make: false });
-  assert.match(text("#no-tool"), /brew install ffmpeg/);
-  assert.equal($("#no-tool").hidden, false);
+  for (const says of ["#no-tool", "#no-sound"]) assert.match(text(says), /brew install ffmpeg/);
+  assert.deepEqual([$("#no-tool").hidden, $("#no-sound").hidden], [false, false], "a huddle has no sound without it either");
   const remove = buttons("#channels .ch:last-child").at(-1);
   assert.equal(document.querySelectorAll("#channels .ch").length, 2);
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -296,7 +309,7 @@ it("says why a choice was not taken, and nothing of it when the next one is", as
   choose($("#post-then select"), GERAL.id);
   await settled();
   assert.deepEqual([$("#post-error").hidden, text("#post-error"), $("#post-then select").value], [false, "Não foi salvo. O disco está cheio.", DAILY.id]);
-  screens.openPost(item, [], true);
+  screens.openPost({ ...item }, [], true);
   assert.equal($("#post-error").hidden, true, "another recording has nothing to do with that");
   refuse("choose-channel");
   $("#post-then [role=switch]").click();

@@ -2,6 +2,7 @@
 // with it. A tile's speed is never changed to catch up, because that makes it worse: a tile that is off is
 // placed again and then left alone for a moment.
 
+import { isHuddle } from './huddles.js';
 import { t } from './language.js';
 
 const OFF_MS = 60;
@@ -115,7 +116,7 @@ export class Mosaic extends EventTarget {
     if (this.#cells.length === 0) {
       const none = document.createElement('p');
       none.className = 'none';
-      none.textContent = t('No camera in this recording, only the sound.');
+      none.textContent = this.isEmpty && isHuddle(recording) ? t('The sound of this huddle is not ready yet.') : t('No camera in this recording, only the sound.');
       this.#box.append(none);
     }
     // The first pictures come some milliseconds after the sound. It opens where all of them are there.
@@ -158,9 +159,12 @@ export class Mosaic extends EventTarget {
 
   get paused() { return !this.#playing; }
 
+  /** There is nothing to play. */
+  get isEmpty() { return this.#files().length === 0; }
+
   /** To be called in a click. Everything starts before it returns, since WebKit may refuse a start that comes later. */
   play() {
-    if (this.#playing) return;
+    if (this.#playing || this.isEmpty) return;
     if (this.#at >= this.duration - 0.1) this.currentTime = 0;
     this.#playing = true;
     this.#since = performance.now();
