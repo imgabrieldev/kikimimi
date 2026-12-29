@@ -177,10 +177,11 @@ scripts/mutants.py                               # breaks the rules one by one a
 ```
 
 What `turns.tsv` has is at the top of `scripts/huddle.sh`. The Mac that nobody uses is one that GitHub lends: that run
-is in `.github/workflows/mac.yml`. All but `npm test` and the two for Linux need `ffmpeg`, and the calls and the screens
-need Chromium too. Where that has another name, say which: `CHROMIUM="/Applications/Google
-Chrome.app/Contents/MacOS/Google Chrome"`. The two for Linux need the libraries that Tauri builds on there (WebKitGTK),
-Xvfb, xdotool and ImageMagick. The one with accounts also needs openssl, and a system where a user may make namespaces.
+is in `.github/workflows/mac.yml`. Beside it `tests.yml` runs the tests, the calls and the screens on Linux, and both
+run at every push. All but `npm test` and the two for Linux need `ffmpeg`, and the calls and the screens need Chromium
+too. Where that has another name, say which: `CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`.
+The two for Linux need the libraries that Tauri builds on there (WebKitGTK), Xvfb, xdotool and ImageMagick. The one with
+accounts also needs openssl, and a system where a user may make namespaces.
 
 The people in the pictures above are drawn. `cargo build -p recorder-core` and
 `(cd page && npm run pictures -- ../docs/pictures)` take them again.

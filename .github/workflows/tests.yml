@@ -1,0 +1,33 @@
+# Every test there is but the ones that need a Mac (mac.yml), and the app's screens over recordings of a simulated call.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      # The tests make sounds and videos with the first. The others are what Tauri builds on there.
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libwebkit2gtk-4.1-dev librsvg2-dev
+      - run: cd page && npm ci && npm run build && npm test
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: scripts/simulate.sh --hl=pt --keep="$RUNNER_TEMP/calls"
+      - run: scripts/simulate.sh --dead --keep="$RUNNER_TEMP/calls"
+      - run: cd page && npm run screens -- "$RUNNER_TEMP/calls" --shots="$RUNNER_TEMP/screens"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
