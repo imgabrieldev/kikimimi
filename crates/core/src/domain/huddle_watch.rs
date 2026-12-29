@@ -104,7 +104,7 @@ impl HuddleWatch {
         let is_said = std::mem::take(&mut self.is_said);
         let sign = sign(seen);
         // Whoever says that there is one may be muted, and then it only plays.
-        if self.now.is_none() && (sign >= Sign::Sounds || is_said && sign >= Sign::Plays) {
+        if self.now.is_none() && (sign >= Sign::Sounds || is_said && sign == Sign::Plays) {
             self.now = Some(Huddle { since: t, last: t, none_at: t, is_sure: false, is_wanted: true });
             signals.push(HuddleSignal::Began);
         }
@@ -404,6 +404,8 @@ mod tests {
         };
         assert_eq!(take_it_up(30_000, nothing()), [], "none is on any more");
         assert_eq!(take_it_up(90_000, seen(false, true, None)), [(90_000, Began), (90_000, Sure)]);
+        assert_eq!(take_it_up(150_000, alone()), [], "nobody else is there");
+        assert_eq!(take_it_up(210_000, seen(true, false, None)), [], "Slack only keeps the microphone");
     }
 
     #[test]
