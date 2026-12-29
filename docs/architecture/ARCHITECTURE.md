@@ -579,10 +579,11 @@ The app is in daily use, on real calls. What was measured was measured in the si
 - [ ] One browser session at Google can hold several people. The app takes each session for one, the first it saw there.
 - [ ] Meet's captions and Apple's recogniser listen for one language, the one in Settings. A call in two has a
       transcript that is right in one of them. Only Parakeet goes by what it hears.
-- [ ] **The app was not seen at work with Apple's recogniser.** The Macs that it was tried on are borrowed and virtual,
-      and none of them has it, not even the one with an Apple chip. Whether macOS asks the user something before it
-      listens, and how well it writes a real call in Portuguese, is not known. Parakeet was measured on sentences that
-      are read aloud (D21), and Meet's captions not at all.
+- [ ] **The app was not seen at work with Apple's recogniser.** The Macs that it was tried on are borrowed and
+  virtual, and none of them has it, not even the one with an Apple chip. There the one for dictation stood in for it,
+  and the app wrote two huddles down with that, from the fetching of the language to the names. Whether macOS asks the
+  user something before the real one listens, and how well it writes a real call in Portuguese, is not known. Parakeet
+  was measured on sentences that are read aloud (D21), and Meet's captions not at all.
 - [ ] Where neither Meet's button nor its captions were read in a call, nobody knows what the others heard of the user.
       What is sent then has nothing of theirs, neither the voice nor the words.
 - [ ] Whoever had Parakeet and changes to Apple's keeps its 670 MB on the disk. The app does not take them away.
