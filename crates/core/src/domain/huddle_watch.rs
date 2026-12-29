@@ -103,7 +103,8 @@ impl HuddleWatch {
         }
         let is_said = std::mem::take(&mut self.is_said);
         let sign = sign(seen);
-        if self.now.is_none() && sign >= Sign::Sounds {
+        // Whoever says that there is one may be muted, and then it only plays.
+        if self.now.is_none() && (sign >= Sign::Sounds || is_said && sign >= Sign::Plays) {
             self.now = Some(Huddle { since: t, last: t, none_at: t, is_sure: false, is_wanted: true });
             signals.push(HuddleSignal::Began);
         }
@@ -385,6 +386,19 @@ mod tests {
         assert_eq!(watch.observe(30_000, &sounds()), [Began, Sure], "the user says that there is one");
         assert_eq!(watch.end(), Some(Over { at: 30_000 }));
         assert_eq!(watch.observe(31_000, &sounds()), [Began], "and says nothing of the next");
+    }
+
+    #[test]
+    fn one_that_the_user_left_can_be_taken_up_again_while_they_are_muted() {
+        let mut watch = HuddleWatch::default();
+        let mut take_it_up = |from: i64, seen: Sighting| {
+            heard(&mut watch, from - 30_000, &[(30_000, company())]);
+            watch.leave_it();
+            watch.take_it_up();
+            heard(&mut watch, from, &[(30_000, seen)])
+        };
+        assert_eq!(take_it_up(30_000, nothing()), [], "none is on any more");
+        assert_eq!(take_it_up(90_000, seen(false, true, None)), [(90_000, Began), (90_000, Sure)]);
     }
 
     #[test]

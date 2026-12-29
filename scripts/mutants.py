@@ -380,6 +380,8 @@ MUTANTS = [
     ("domain/huddle_watch.rs", "_ if huddle.is_wanted && !huddle.is_sure => NOTHING_MS,", "_ if !huddle.is_sure => NOTHING_MS,"),
     ("domain/huddle_watch.rs", "            _ => AWAY_MS,", "            _ => NEARLY_AWAY_MS,"),
     ("domain/huddle_watch.rs", "Sign::Nearly => NEARLY_AWAY_MS,", "Sign::Nearly => AWAY_MS,"),
+    ("domain/huddle_watch.rs", "|| is_said && sign >= Sign::Plays", ""),
+    ("domain/huddle_watch.rs", "|| is_said && sign >= Sign::Plays", "|| is_said"),
     ("domain/huddle_watch.rs", "(is_said || sign == Sign::Company || lasts)", "(is_said || lasts)"),
     ("domain/huddle_watch.rs", "(is_said || sign == Sign::Company || lasts)", "(is_said || sign == Sign::Company)"),
     ("domain/huddle_watch.rs", "(is_said || sign == Sign::Company || lasts)", "(sign == Sign::Company || lasts)"),
