@@ -336,11 +336,12 @@ fn with_the_switch_off_it_waits_to_be_asked() {
     let b = open(false);
     b.until_it_is("found");
     let told = || b.told.lock().unwrap().iter().filter(|told| told["kind"] == "updates").count();
-    let before = told();
+    // It is found a moment before the screens hear of it.
+    b.until("they are told that it looks, and what it found", || told() == 2);
     b.idle.set(Some(NOBODY_THERE));
     b.passes(LONG_ENOUGH_TO_SAY_NO);
     b.assert_it_waits("nobody asked");
-    assert_eq!(told(), before, "there is nothing new to say");
+    assert_eq!(told(), 2, "there is nothing new to say");
     assert_eq!((b.is(), b.state()["window"].clone()), ("found".into(), json!(true)));
     b.ask("update-now", Value::Null);
     b.until_it_ends();
