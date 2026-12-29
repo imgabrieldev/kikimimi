@@ -476,7 +476,7 @@ const fitsEverywhere = async () => {
   windowAnswers.agenda = () => agenda ?? desk("agenda");
   await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
 };
-/** Whoever has all of a huddle but its pictures: how each answer of macOS looks in the settings, and the line on Home. */
+/** Whoever has all of a huddle but its pictures: how each answer of macOS looks in the settings, and Home's line. */
 const picturesEverywhere = async () => {
   const has = { can: true, slack: true, sound: "given", microphone: "given", names: "given", picture: "unknown", words: { is: "ready", megabytes: 0 } };
   const answers = { unknown: {}, refused: { picture: "refused" }, after_reopening: { picture: "after_reopening" }, given: { names: "refused", picture: "given" } };

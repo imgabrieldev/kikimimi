@@ -1,5 +1,5 @@
-// The huddles of Slack, which runs them in an app of its own. Kikimimi listens to it and films it from the outside. Here
-// is how that stands: what the user has to allow first, the model that writes down what was said, the card in the
+// The huddles of Slack, which runs them in an app of its own. Kikimimi listens to it and films it from the outside.
+// Here is how that stands: what the user has to allow first, the model that writes down what was said, the card in the
 // settings that has both, and the line on the home screen for whoever has everything but the pictures.
 import { ask } from './bridge.js';
 import { t } from './language.js';
@@ -86,8 +86,9 @@ window.addEventListener('focus', () => { readHuddles(); });
 setInterval(() => { if (document.body.dataset.tab === 'settings' && isHere() && !isSetUp()) readHuddles(); }, LOOK_EVERY);
 
 // ---- the line on the home screen
-// Whoever allowed the rest has no reason to look in the settings, where the pictures are one step more. This tells them, and
-// tells them once: it is gone for good when they close it, and when they allow the pictures, whatever macOS does later.
+// Whoever allowed the rest has no reason to look in the settings, where the pictures are one step more. This tells
+// them, and tells them once: it is gone for good when they close it, and when they allow the pictures, whatever macOS
+// does later.
 const TOLD = 'told of the pictures of huddles';
 const haveTold = () => window.localStorage.setItem(TOLD, 'yes');
 function drawLine() {
