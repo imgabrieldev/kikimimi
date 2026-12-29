@@ -305,7 +305,12 @@ impl Desk {
     /// Whatever can wait does so while a call is on, or a huddle.
     fn hold_the_work(&self) {
         let in_call = self.recorder.lock().expect("the recorder's lock").in_call();
-        let on = in_call || self.huddles.is_on();
+        let on = match self.huddles.is_on_at_once() {
+            _ if in_call => true,
+            Some(is_on) => is_on,
+            // Whoever has it in hand comes by here afterwards, and what a page says of a call does not wait for that.
+            None => return,
+        };
         self.sending.call_is_on(on);
         self.words.call_is_on(on);
         if self.videos.call_is_on(on) {

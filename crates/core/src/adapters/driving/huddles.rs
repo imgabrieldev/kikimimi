@@ -51,6 +51,11 @@ impl Huddles {
         self.recorder().is_on()
     }
 
+    /// The same for who cannot wait. `None` while the recorder is at work: it takes its time to close the devices.
+    pub fn is_on_at_once(&self) -> Option<bool> {
+        self.recorder.try_lock().ok().map(|recorder| recorder.is_on())
+    }
+
     pub fn current(&self) -> Option<Notice> {
         self.recorder().current()
     }

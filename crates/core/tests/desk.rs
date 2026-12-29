@@ -813,9 +813,13 @@ fn a_call_that_begins_does_not_wait_for_the_devices_of_a_huddle() {
     });
     std::thread::sleep(Duration::from_millis(50));
     let (desk, (joined, has_joined)) = (b.desk.clone(), channel());
-    let presence = json!({ "kind": "presence", "t": T0, "code": "aaa-aaaa-aaa", "title": "Meet", "in_call": true });
     let joining = std::thread::spawn(move || {
-        desk.event(Page::Own(AccountId::FIRST), serde_json::from_value(presence).unwrap());
+        // They stand at its door first, and what a page says comes one after the other.
+        for in_call in [false, true] {
+            let presence =
+                json!({ "kind": "presence", "t": T0, "code": "aaa-aaaa-aaa", "title": "Meet", "in_call": in_call });
+            desk.event(Page::Own(AccountId::FIRST), serde_json::from_value(presence).unwrap());
+        }
         joined.send(()).unwrap();
     });
     let in_time = has_joined.recv_timeout(Duration::from_secs(5));

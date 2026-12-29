@@ -111,7 +111,15 @@ impl HuddleWatch {
         if shows_none(seen) {
             huddle.none_at = t;
         }
-        if sign >= Sign::Sounds || sign == Sign::Plays && huddle.is_sure {
+        let is_there = match sign {
+            Sign::Nothing => false,
+            Sign::Plays => huddle.is_sure || !huddle.is_wanted,
+            // Whoever wants no recording of it is still in it when they are alone there for a while. Without a window it may
+            // only be Slack that keeps the microphone.
+            Sign::Nearly => !huddle.is_wanted && seen.window.is_some(),
+            Sign::Sounds | Sign::Company => true,
+        };
+        if is_there {
             huddle.last = t;
         }
         let lasts = huddle.last - huddle.none_at >= SURE_MS || huddle.last - huddle.since >= SURE_ALL_THE_SAME_MS;
@@ -318,6 +326,27 @@ mod tests {
         heard(&mut watch, 0, &[(30_000, company())]);
         assert_eq!(watch.observe(29_000 - PUT_RIGHT_MS, &company()), []);
         assert_eq!(watch.observe(23_999 - PUT_RIGHT_MS, &company()), [Over { at: 24_000 }, Began, Sure]);
+    }
+
+    #[test]
+    fn one_that_the_user_left_stays_theirs_while_nobody_else_is_in_it() {
+        let mut watch = HuddleWatch::default();
+        heard(&mut watch, 0, &[(30_000, company())]);
+        watch.leave_it();
+        // The others are gone for two minutes, the connection for a moment, and somebody comes back.
+        let all = [(2 * NEARLY_AWAY_MS, alone()), (2000, nothing()), (10_000, company())];
+        assert_eq!(heard(&mut watch, 30_000, &all), []);
+        // The user goes out of it, and Slack keeps the microphone. The next one is another.
+        assert_eq!(heard(&mut watch, 162_000, &[(NEARLY_AWAY_MS, microphone()), (1000, company())]).len(), 2);
+    }
+
+    #[test]
+    fn one_that_the_user_left_before_it_was_shown_stays_theirs_while_they_are_muted() {
+        let mut watch = HuddleWatch::default();
+        heard(&mut watch, 0, &[(3000, sounds())]);
+        watch.leave_it();
+        let muted = seen(false, true, None);
+        assert_eq!(heard(&mut watch, 3000, &[(5000, sounds()), (2 * AWAY_MS, muted), (60_000, sounds())]), []);
     }
 
     #[test]
