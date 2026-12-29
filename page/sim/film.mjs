@@ -14,7 +14,8 @@ const BEGINS_MS = 3_000, ENDS_MS = 1_000;
  * It is the same after Slack's large window was moved: nothing of it is filmed meanwhile, or a message could get in.
  */
 const COMES_MS = 1_500;
-/** The last moments before it is put away or moved may be missing: nothing is filmed of a part that nobody has looked at since. */
+/** The last moments before it is put away or moved may be missing: nothing is filmed of a part that nobody has looked at
+ * since. */
 const BEFORE_MS = 800;
 /** What is further than this from its moment is not in the film. The block is back in its place after ten seconds. */
 const FAR_MS = 4_500;

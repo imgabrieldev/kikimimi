@@ -187,8 +187,8 @@ mod tests {
         let (huddle, large) = (area(60.0, 60.0, 720.0, 520.0), area(0.0, 25.0, 1440.0, 875.0));
         assert!(large.covers(huddle) && huddle.covers(huddle));
         assert!(!huddle.covers(large));
-        for beside in [area(61.0, 60.0, 900.0, 900.0), area(60.0, 60.0, 720.0, 519.0), area(800.0, 60.0, 720.0, 520.0)] {
-            assert!(!beside.covers(huddle), "{beside:?}");
+        for (x, width, height) in [(61.0, 900.0, 900.0), (60.0, 720.0, 519.0), (800.0, 720.0, 520.0)] {
+            assert!(!area(x, 60.0, width, height).covers(huddle), "{width} by {height} from {x}");
         }
     }
 

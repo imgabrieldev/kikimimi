@@ -155,7 +155,10 @@ fn the_huddles_window_is_a_track_beside_the_sound_and_another_one_after_it_was_a
     b.slack.see_window(T0 + 12_000, false);
     b.stays(13, 30, &with_ana());
     b.slack.see_window(T0 + 29_000, true);
-    b.film(1, 29_000, 30_500, &[4, 5, 6]);
+    // The next one begins before the last of this one is there.
+    b.film(1, 29_000, 30_500, &[4, 5]);
+    b.film(0, 9500, 13_500, &[8]);
+    b.film(1, 29_000, 31_000, &[6]);
     b.stays(30, 40, &with_ana());
     // The last of it comes when nobody films any more.
     b.film(1, 29_000, 39_500, &[7]);
@@ -166,11 +169,11 @@ fn the_huddles_window_is_a_track_beside_the_sound_and_another_one_after_it_was_a
     let recording = b.only();
     let films: Vec<_> = recording.tracks.iter().filter(|track| track.media == TrackMedia::Window).collect();
     let told: Vec<_> = films.iter().map(|track| (track.file_name(), track.offset, track.end, track.bytes)).collect();
-    assert_eq!(told, [("window.mp4".into(), 9500, 13_000, 3), ("window.2.mp4".into(), 29_000, 39_500, 4)]);
+    assert_eq!(told, [("window.mp4".into(), 9500, 13_500, 4), ("window.2.mp4".into(), 29_000, 39_500, 4)]);
     assert!(films.iter().all(|track| (track.width, track.height) == (1920, 1080) && track.mime == "video/mp4"));
     let gone: Vec<_> = recording.window_gone.iter().map(|gone| (gone.from, gone.to)).collect();
     assert_eq!(gone, [(12_000, 29_000), (38_000, recording.duration)]);
-    assert_eq!(b.store.media(&id, "window.mp4"), [1, 2, 3]);
+    assert_eq!(b.store.media(&id, "window.mp4"), [1, 2, 3, 8]);
     assert_eq!(b.store.media(&id, "window.2.mp4"), [4, 5, 6, 7]);
     let begun = b.store.events(&id).unwrap().into_iter().filter_map(|event| match event {
         FeedEvent::TrackStarted { t, track, media: TrackMedia::Window, width, .. } => Some((t - T0, track, width)),

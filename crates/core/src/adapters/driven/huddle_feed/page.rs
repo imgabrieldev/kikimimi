@@ -1,5 +1,5 @@
-//! Slack's page rests while nobody can see its window, and what the system says of it stays as it was: whoever spoke at that
-//! moment goes on speaking, and nobody else ever does. So nobody is taken to speak there until something in it changes.
+//! Slack's page rests while nobody can see its window, and what the system says of it stays as it was: whoever spoke at
+//! that moment goes on speaking, and nobody else ever does. So nobody is taken to speak there until something changes.
 
 use crate::domain::huddle::{Tile, Window};
 use crate::domain::EpochMs;
@@ -76,8 +76,8 @@ mod tests {
     #[test]
     fn a_page_that_goes_on_out_of_sight_is_believed_there() {
         let looks =
-            [(0, true, "Ana"), (250, false, "Ana"), (4000, false, ""), (4250, false, "Bia"), (9000, false, "Bia")];
-        assert_eq!(taken(&looks), ["Ana", "", "", "Bia", "Bia"]);
+            [(0, true, "Ana"), (250, false, "Ana"), (4000, false, ""), (4250, false, "Bia"), (9000, false, "Ana")];
+        assert_eq!(taken(&looks), ["Ana", "", "", "Bia", "Ana"], "also when it is as it was again");
     }
 
     #[test]

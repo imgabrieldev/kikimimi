@@ -1,6 +1,6 @@
-//! A film of the huddle's window, written while the huddle goes on. `ffmpeg` makes it out of pictures that are given to it
-//! one after the other, and it is told nothing of the time: each of them stands for the same part of a second. So none may
-//! be missing. Where nothing moved, or a picture came late, the last one is given again.
+//! A film of the huddle's window, written while the huddle goes on. `ffmpeg` makes it out of pictures that are given to
+//! it one after the other, and it is told nothing of the time: each of them stands for the same part of a second. So none
+//! may be missing. Where nothing moved, or a picture came late, the last one is given again.
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -61,8 +61,8 @@ const BEHIND_MS: i64 = 5_000;
 const AWAY_MS: i64 = 60_000;
 /// So many pictures wait for an encoder that is behind. On a computer that is busy it takes some seconds to begin.
 const ROOM: usize = 10 * PACE as usize;
-/// With so many of them waiting, another one is only taken now and then. Each is three megabytes, unless it is the one before
-/// again.
+/// With so many of them waiting, another one is only taken now and then. Each is three megabytes, unless it is the one
+/// before again.
 const MANY: i64 = PACE;
 const NOW_AND_THEN_MS: i64 = 500;
 /// How long the encoder may take for its last pictures while the call has the computer.
@@ -187,7 +187,8 @@ impl<C: Camera> Filming<C> {
             }
             Some(Glance::Still) | None => {}
         }
-        // macOS has a window drawn for whoever films the screen that it is on. Where nothing moves there, nothing is missing.
+        // macOS has a window drawn for whoever films the screen that it is on. Where nothing moves there, nothing is
+        // missing.
         let is_on_screen = is_sure && sight.is_some_and(|sight| sight.scene.screen.is_some());
         let is_shown = is_on_screen && self.aimed.as_ref().is_some_and(|aimed| aimed.has_given);
         if glance == Some(Glance::Moved) || is_shown {
@@ -221,8 +222,8 @@ impl<C: Camera> Filming<C> {
         self.aimed.as_ref().is_some_and(|aimed| aimed.scene.is_part)
     }
 
-    /// Turns the camera to where the huddle is. Until it is there the one before goes on, unless something else may stand
-    /// before that one now.
+    /// Turns the camera to where the huddle is. Until it is there the one before goes on, unless something else may
+    /// stand before that one now.
     fn aim(&mut self, now: EpochMs, scene: Option<Scene>) {
         if self.aimed.as_ref().map(|aimed| aimed.scene) == scene {
             self.next = None;
@@ -496,7 +497,8 @@ mod tests {
         /// With an `ffmpeg` that does something else first.
         fn with(folder: &Path, first: &str) -> Self {
             let script = format!("#!/bin/sh\n{first}\nexec ffmpeg \"$@\"\n");
-            // Another process writes it. What this one writes can still be open in one that it starts, and is not run then.
+            // Another process writes it. What this one writes can still be open in one that it starts, and is not run
+            // then.
             let write = "cd \"$1\" && printf %s \"$2\" > ffmpeg && chmod +x ffmpeg && ln -s ffmpeg ffprobe";
             assert!(Command::new("sh").args(["-c", write, "sh"]).arg(folder).arg(script).status().unwrap().success());
             let mut bench = Self::new();
@@ -676,7 +678,8 @@ mod tests {
         for after in [None, part(300.0), whole(8)] {
             let mut b = Bench::new();
             b.goes(2000, part(0.0), Some(Glance::Moved), 60);
-            // Somebody closed it. There is a message in its place, and Slack says so late. Then nobody looks for a moment.
+            // Somebody closed it. There is a message in its place, and Slack says so late. Then nobody looks for a
+            // moment.
             b.goes(TELLS_MS, part(0.0), Some(Glance::Moved), 180);
             b.goes(LOOK_MS + 2 * TURN_MS, after, Some(Glance::Moved), 180);
             b.goes(2000, after, Some(Glance::Moved), 100);
