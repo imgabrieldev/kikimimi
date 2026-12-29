@@ -31,26 +31,25 @@ up to listen.
 
 ## Install
 
-You build the app on your own Mac, which takes some minutes. There is no ready-made one to download. It needs:
-
-- macOS 14 or newer, and 14.2 for huddles
-- [Rust](https://rustup.rs), Node 24 or newer and Xcode's command line tools
-- `ffmpeg`, which makes the videos and the sound of huddles ([without it](docs/guide.md#without-ffmpeg))
-
 ```bash
-brew install ffmpeg
-git clone https://github.com/imgabrieldev/kikimimi
-cd kikimimi
-scripts/install-mac.sh
+curl -fsSL https://raw.githubusercontent.com/imgabrieldev/kikimimi/main/scripts/get-mac.sh | bash
 ```
 
-The script puts `Kikimimi.app` in `/Applications`. On the first launch:
+This puts the newest version of `Kikimimi.app` in `/Applications`. It needs:
+
+- macOS 14 or newer, and 14.2 for huddles
+- `ffmpeg`, which makes the videos and the sound of huddles ([without it](docs/guide.md#without-ffmpeg)):
+  `brew install ffmpeg`
+
+On the first launch:
 
 - Connect your Google account. A passkey does not work inside the app: choose the password.
 - macOS asks for the camera and the microphone. For huddles it also asks to hear what Slack plays and to read its
   window. Your answers hold for the next versions too.
 
-**To update**, quit the app with ⌘Q, then run `git pull` and `scripts/install-mac.sh` again.
+From then on the app updates itself. You can turn that off in Settings.
+
+You can also [build it yourself](CONTRIBUTING.md#build-it-yourself).
 
 ## Read more
 
@@ -58,7 +57,7 @@ The script puts `Kikimimi.app` in `/Applications`. On the first launch:
   `google-client.json` for Google Calendar.
 - [How it is built](docs/architecture/ARCHITECTURE.md): the parts, the decisions, and what is still wrong or was not
   tried yet, under "Known gaps".
-- [Contributing](CONTRIBUTING.md): the tests and the tools.
+- [Contributing](CONTRIBUTING.md): how to build it, the tests and the tools.
 
 The app is in daily use, on real calls. It reads Meet's own page and Slack's window, so it may stop working whenever
 Google or Slack changes them.

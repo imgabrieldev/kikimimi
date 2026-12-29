@@ -240,9 +240,9 @@ The folder of a recording has:
 **Google's sessions.** WebKit keeps the session of each account, in your Library. **It opens the whole account**, to any
 program that runs as the same user. "Remove", in Settings, ends it.
 
-**`signing/`.** The install script makes the certificate once, on your Mac, so that macOS keeps your answers from one
-version to the next. **With these files a program can pass for this one before macOS**, and only you can read them. When
-the folder is deleted, macOS asks for everything again after the next install.
+**`signing/`.** The certificate is made once, on your Mac, when the app is installed. Each new version is signed with
+it, so that macOS keeps your answers. **With these files a program can pass for this one before macOS**, and only you can
+read them. When the folder is deleted, macOS asks for everything again after the next version.
 
 **`slack-windows.txt`.** The app writes it when Slack makes a sound and nobody is found in its windows. It says which
 parts the windows have, with no text and no name. It is for teaching the app what it does not know yet.
