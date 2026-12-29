@@ -679,7 +679,13 @@ for (const id of ['new-call', 'meet-page']) $(id).addEventListener('click', () =
 $('link').addEventListener('input', () => { $('link-error').hidden = true; });
 
 // ---- settings
-async function save(change) { state.settings = { ...state.settings, ...change }; await ask('save-settings', state.settings); drawSettings(); if (!sayTimer) rest(); }
+async function save(change) {
+  // All of them are saved at once, so whoever changes one before they are read waits for them.
+  state.settings = { ...(state.settings ?? await ask('settings')), ...change };
+  await ask('save-settings', state.settings);
+  drawSettings();
+  if (!sayTimer) rest();
+}
 async function drawSettings() {
   state.settings = await ask('settings');
   $('auto').setAttribute('aria-checked', String(state.settings.record_automatically));

@@ -1048,6 +1048,7 @@ SCREENS_MUTANTS = [
     ("sending.js", "find((one) => one.channel === channel)", "at(0)"),
     ("sending.js", "if (days[0] > 4)", "if (false)"),
     ("sending.js", "text.box.hidden = !channel;", ""),
+    ("app.js", "...(state.settings ?? await ask('settings'))", "...state.settings"),
     ("app.js", "asker = setInterval(readGoes, GOES_EVERY);", ""),
     ("app.js", "clearInterval(ticker); clearInterval(asker);", "clearInterval(ticker);"),
     ("app.js", "k.classList.toggle('keep', act === keep);", ""),

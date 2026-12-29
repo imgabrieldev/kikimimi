@@ -40,14 +40,23 @@ const $ = (selector) => document.querySelector(selector);
 const words = (e) => e.textContent.replace(/\s+/g, " ").trim();
 const text = (selector) => words($(selector));
 const settled = () => new Promise((done) => setTimeout(done, 20));
-/** Who stands beside the screens when the app tells of huddles before it says what the settings are. */
-let early;
+const choose = (select, value) => {
+  select.value = value;
+  select.dispatchEvent(new window.Event("change"));
+};
+/** Before the app has said what the settings are: who stands beside the screens when it tells of huddles, and what is
+ * saved when one of them is changed. */
+let early, saved;
 const { settings } = answers;
 answers.settings = async () => {
   answers.settings = settings;
   window.__shell.on({ kind: "huddles" });
   await settled();
   early = [...document.querySelectorAll("#side b")].map(words);
+  choose($("#look"), "light");
+  await settled();
+  saved = asked.findLast(([what]) => what === "save-settings")[1];
+  answers.settings = settings;
   return settings;
 };
 await import(new URL("app.js", UI));
@@ -56,10 +65,6 @@ await import(new URL("app.js", UI));
 const inSight = (selector) => [...document.querySelectorAll(selector)].filter((e) => !e.closest("[hidden]:not(section)"));
 const buttons = (selector) => inSight(`${selector} button`).map(words);
 const button = (selector, says) => inSight(`${selector} button`).find((b) => words(b) === says);
-const choose = (select, value) => {
-  select.value = value;
-  select.dispatchEvent(new window.Event("change"));
-};
 /** What the screens show when the app says this of the accounts and of the day. */
 const shown = async (accounts, agenda = answers.agenda) => {
   Object.assign(answers, { accounts, agenda });
@@ -361,6 +366,10 @@ it("lists the accounts beside the screens, and goes to where they are changed", 
 
 it("has Slack beside the accounts before it knows the settings, since huddles are recorded unless somebody says no", () => {
   assert.deepEqual(early, ["Bia Souza", "Slack"]);
+});
+
+it("keeps the other settings when one is changed before it knows them", () => {
+  assert.deepEqual(saved, { ...settings, look: "light" });
 });
 
 it("says how each account is, and what can be done", async () => {
