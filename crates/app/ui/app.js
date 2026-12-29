@@ -456,7 +456,7 @@ async function readRec(item) {
   const faces = opened.faces.map((face) => ({ ...face, picture: face.picture && srcOf(face.picture) }));
   // Whatever plays goes on.
   if (state.opened?.files.length) player.meet(faces);
-  else player.open(opened.recording, opened.files.map(srcOf), faces, opened.screens);
+  else player.open(opened.recording, opened.files.map(srcOf), { ...opened, faces });
   state.opened = opened;
   // The list may have it from before its two sides were one sound.
   if (opened.files.length) item.bytes = opened.recording.tracks.reduce((all, { bytes }) => all + bytes, 0);
