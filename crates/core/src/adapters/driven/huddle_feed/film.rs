@@ -168,12 +168,16 @@ impl<C: Camera> Filming<C> {
         }
         let is_sure = sight.is_some_and(|sight| now - sight.at < UNSURE_MS);
         let sight = sight.filter(|sight| is_sure || !sight.scene.is_part);
+        let is_docked = sight.is_some_and(|sight| sight.scene.is_docked);
         self.ending.retain(|film| !film.is_over());
         self.aim(now, sight.map(|sight| sight.scene));
         let mut picture = Vec::new();
-        let is_due = self.film.as_ref().is_none_or(|film| film.waiting() < MANY)
+        let is_due = is_docked
+            || self.film.as_ref().is_none_or(|film| film.waiting() < MANY)
             || !(0..NOW_AND_THEN_MS).contains(&(now - self.asked_at));
         let glance = self.aimed.as_mut().filter(|_| is_due).map(|aimed| aimed.glance(&mut picture));
+        // What comes of a window in the Dock is no picture of the huddle.
+        let glance = glance.filter(|glance| !is_docked || *glance != Glance::Moved);
         if is_due {
             self.asked_at = now;
         }
@@ -227,6 +231,13 @@ impl<C: Camera> Filming<C> {
     fn aim(&mut self, now: EpochMs, scene: Option<Scene>) {
         if self.aimed.as_ref().map(|aimed| aimed.scene) == scene {
             self.next = None;
+            return;
+        }
+        // ⚠️ The camera stays on a window that goes to the Dock. Once nobody films it there, macOS 26 takes it for one that
+        // nobody sees, also when it is back, and Slack's page stands still from then on.
+        if scene.is_some_and(|scene| scene.is_docked) {
+            self.next = None;
+            self.waiting.clear();
             return;
         }
         let is_known = self.next.is_some_and(|(next, _)| next == scene);
@@ -419,9 +430,13 @@ mod tests {
         Some(Scene::new(window, WINDOW, None, &[SCREEN]))
     }
 
-    /// The same window, put away.
+    /// The same window, hidden or on another desktop.
     fn away(window: u32) -> Option<Scene> {
         Some(Scene::new(window, WINDOW, None, &[]))
+    }
+
+    fn docked(window: u32) -> Option<Scene> {
+        Some(Scene::docked(window, WINDOW))
     }
 
     /// The huddle in Slack's large window, so far from its edge.
@@ -611,6 +626,56 @@ mod tests {
     }
 
     #[test]
+    fn a_window_in_the_dock_keeps_its_camera_and_nothing_of_it_is_in_the_film() {
+        for scene in [whole(7), part(0.0)] {
+            let mut b = Bench::new();
+            b.goes(2000, docked(7), Some(Glance::Moved), 180);
+            assert!(aimed().is_empty(), "there is nothing to see of it yet");
+            b.goes(2000, scene, Some(Glance::Moved), 60);
+            // A picture of a part waits until somebody has looked again.
+            b.goes(100, scene, Some(Glance::Moved), 60);
+            for _ in 0..2 {
+                // Until somebody looks, it is still where it was.
+                b.goes(300, docked(7), Some(Glance::Still), 60);
+                b.goes(3000, docked(7), Some(Glance::Moved), 180);
+                b.goes(2000, scene, Some(Glance::Moved), 60);
+            }
+            assert_eq!(aimed(), [scene], "it is the same camera all the time");
+            let sights: Vec<_> = b.sights().iter().map(|(_, is_there)| *is_there).collect();
+            assert_eq!(sights, [false, true, false, true]);
+            let films = b.films();
+            assert!(films.len() == 1 && films[0].2.len() == 1, "{films:?}");
+        }
+    }
+
+    #[test]
+    fn what_waited_when_the_window_went_to_the_dock_is_in_no_film() {
+        let mut b = Bench::new();
+        b.goes(2000, part(0.0), Some(Glance::Moved), 60);
+        // There is a message where the huddle was, and Slack has not said so yet.
+        b.goes(100, part(0.0), Some(Glance::Moved), 180);
+        b.goes(1000, docked(7), Some(Glance::Still), 180);
+        b.goes(2000, part(0.0), Some(Glance::Moved), 60);
+        let films = b.films();
+        assert!(films.len() == 1 && films[0].2.len() == 1, "{films:?}");
+    }
+
+    #[test]
+    fn a_window_that_was_long_in_the_dock_has_another_film_from_the_same_camera() {
+        let mut b = Bench::new();
+        b.goes(2000, whole(7), Some(Glance::Moved), 60);
+        b.goes(2000, docked(7), Some(Glance::Still), 60);
+        b.is_long_away();
+        b.goes(2000, docked(7), Some(Glance::Moved), 180);
+        assert!(b.filming.film.is_none());
+        b.goes(2000, whole(7), Some(Glance::Moved), 100);
+        assert_eq!(aimed(), [whole(7)]);
+        let films = b.films();
+        let lights: Vec<Vec<_>> = films.iter().map(|(.., runs)| runs.iter().map(|run| run.0 / 20).collect()).collect();
+        assert_eq!(lights, [[3], [5]], "{films:?}");
+    }
+
+    #[test]
     fn one_that_slack_goes_on_drawing_out_of_sight_is_filmed_there() {
         let mut b = Bench::new();
         b.goes(1000, whole(7), Some(Glance::Moved), 60);
@@ -797,6 +862,11 @@ mod tests {
         assert!(b.filming.waiting.len() < 3, "{} are waiting", b.filming.waiting.len());
         assert_eq!((b.filming.films, b.filming.way), (2, way), "it did not give up, so there is nothing wrong with it");
         fs::write(begins, "").unwrap();
+        // A computer that is busy takes longer for so many than anybody waits when a huddle is over.
+        let began = Instant::now();
+        while !b.filming.ending.iter().all(Film::is_over) && began.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(10));
+        }
         let films: Vec<_> = b.films().iter().map(|(from, to, _)| (from / 1000, (to - from) / 1000)).collect();
         assert_eq!(films, [(0, ROOM as i64 / PACE), (15, 1)]);
     }

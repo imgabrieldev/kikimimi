@@ -250,16 +250,17 @@ impl Windows {
         window
     }
 
-    /// Where on the desktop the huddle is that was seen last. `None` when it is in no window, or in one that is put away.
+    /// Where on the desktop the huddle is that was seen last. `None` when it is in no window.
     pub fn scene(&self) -> Result<Option<Scene>, Unanswered> {
         let Some(stage) = self.eyes.stage()? else { return Ok(None) };
-        if stage.window.is_minimised()? {
-            return Ok(None);
-        }
+        let is_docked = stage.window.is_minimised()?;
         let Some((number, (frame, is_there))) = stage.window.number().and_then(|number| Some((number, place(number)?)))
         else {
             return Ok(None);
         };
+        if is_docked {
+            return Ok(Some(Scene::docked(number, frame)));
+        }
         let part = stage.part.as_ref().map(Part::area).transpose()?;
         if part == Some(None) {
             return Ok(None);

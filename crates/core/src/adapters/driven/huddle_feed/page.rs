@@ -17,7 +17,7 @@ pub fn is_drawn(
 ) -> bool {
     match scene {
         Ok(Some(scene)) => scene.screen.is_some() && (is_filmed || !is_covered(&scene)),
-        // It is put away.
+        // Its window is gone.
         Ok(None) => false,
         // It may still be where it was.
         Err(Unanswered) => true,
@@ -80,6 +80,7 @@ mod tests {
             (here, false, true, false),
             (here, true, true, true),
             (on(&[]), true, false, false),
+            (Ok(Some(Scene::docked(7, area))), true, false, false),
             (Ok(None), true, false, false),
             (Err(Unanswered), false, true, true),
         ];

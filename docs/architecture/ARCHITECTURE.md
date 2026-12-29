@@ -471,8 +471,12 @@ each camera as a call in Meet has.
 
 macOS gives the pictures of a window in two ways. A window that is filmed by itself gives nothing on macOS 26 while
 others cover it, and on macOS 15 Slack stops drawing in it. Filmed through the screen that it stands on, with everything
-else left out, it is drawn whole, and Slack goes on drawing in it. That was measured on three Macs, and it is what the app does. A window that is minimized, hidden or on
-another desktop is on no screen. It is filmed by itself for as long as that gives anything.
+else left out, it is drawn whole, and Slack goes on drawing in it. That was measured on three Macs, and it is what the app does. A window that is hidden or on another
+desktop is on no screen. It is filmed by itself for as long as that gives anything.
+
+**A window that is minimized keeps its camera**, and what comes from it is thrown away. When the film ends while the
+window lies in the Dock, macOS 26 takes the window for one that nobody sees, also when it is back on the screen, and
+Slack's page stands still from then on. That would be in the film, and also what the user has before them.
 
 A huddle can also be a part of Slack's large window. Then only that part is filmed, and nothing of the messages beside
 it. Slack says where the part is a moment after it has drawn it there. So each picture waits until somebody has looked
@@ -612,12 +616,16 @@ The app is in daily use, on real calls. What was measured was measured in the si
 - [ ] **The cameras and the shared screens of a huddle are one film of its window**, and none of them has a file of its
       own. While that window is minimized, hidden or on another desktop, macOS gives no pictures of it, and nothing says
       who speaks.
+- [ ] A huddle that ends while Slack's window lies in the Dock ends its film there. On the borrowed Macs with macOS 26
+      that can leave the window standing still when it is back. Whether another desktop does the same is not known, nor
+      whether any of it happens on a Mac that is not virtual.
 - [ ] Real huddles were recorded with one other person, and not yet with more. At every push the app records one of
       three on a Mac that GitHub lends, in a stand-in for Slack where a computer's voice reads what each one says
       (`scripts/mac-huddle.sh`).
 - [ ] **On macOS 26 a second or two of the others can be missing**, each time that the sound system stumbles and the tap
       falls silent. Without headphones the microphone hears those words, and then they stand under the user's name. On
-      borrowed Macs, which are virtual, it happens about once a minute. How often it does on a real one is not known.
+      borrowed Macs, which are virtual, it happens about once a minute, and the microphone's side stumbles too: there a
+      sentence can have the wrong name. How often it does on a real one is not known.
 - [ ] Who is in a huddle is read by the names that Slack's own programmers gave the parts of its window. When they
       change, a huddle has its sound and its words, and nobody has a name. One in Slack's main window is then recorded
       only when it lasts five minutes, or when the user asks for it with "Record".
