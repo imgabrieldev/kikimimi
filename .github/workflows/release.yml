@@ -1,0 +1,35 @@
+# Builds the app for both kinds of Mac and publishes it, when a tag `v` and its version is pushed. The app looks for newer
+# versions there, and scripts/get-mac.sh installs from there.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    # It builds for both, and one of these is had at once, where one with an Apple chip can take hours.
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      # The checkout has the tag without its message.
+      - run: git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+      - name: The tag has a message, and is the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [[ $TAG == "v$version" ]] || { echo "the tag is $TAG, and Cargo.toml has $version" >&2; exit 1; }
+          [[ $(git cat-file -t "$TAG") == tag ]] || { echo "$TAG has no message: git tag -a" >&2; exit 1; }
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: scripts/bundle-mac.sh "$RUNNER_TEMP/made" --both
+      - run: scripts/pack-mac.sh "$RUNNER_TEMP/made/Kikimimi.app" "$RUNNER_TEMP/release"
+      # It is a draft until both files are there, and nobody sees one of those.
+      - run: >
+          gh release create "$TAG" "$RUNNER_TEMP/release/Kikimimi-${TAG#v}.zip" "$RUNNER_TEMP/release/latest.json"
+          --verify-tag --latest --title "Kikimimi ${TAG#v}" --notes-from-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
