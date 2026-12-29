@@ -36,10 +36,9 @@ shows the day's meetings of all of them in one list.
 
 ## A recording
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="pictures/recording-dark.png">
-  <img src="pictures/recording.png" alt="A recording: everybody's camera side by side, who spoke when, and the transcript, which follows">
-</picture>
+<picture> <source media="(prefers-color-scheme: dark)" srcset="pictures/recording-dark.png"> <img
+src="pictures/recording.png" alt="A recording: everybody's camera side by side, who spoke when, and the transcript,
+which follows"> </picture>
 
 A Meet call that you take inside the app is recorded with:
 
@@ -149,8 +148,8 @@ What macOS shows and asks then:
 - **About once a month macOS asks whether Kikimimi may go on.** It says that the app "is requesting to bypass the system
   private window picker and directly access your screen and audio". That is this same permission. macOS 14 does not ask.
 
-The huddle's window may lie under other windows. While it is minimized, hidden or on another desktop, macOS gives no
-pictures of it, and in the recording the picture freezes until the window is back.
+The huddle's window may lie under other windows. While it is minimized, hidden or on another desktop, there are no
+pictures of it, and nothing says who speaks.
 
 ### During a huddle
 
