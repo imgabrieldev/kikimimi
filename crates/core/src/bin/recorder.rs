@@ -7,6 +7,7 @@ use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
 use recorder_core::adapters::driven::downloads::FolderDownloads;
+use recorder_core::adapters::driven::idle_time::MemoryIdle;
 use recorder_core::adapters::driven::media_finisher::command::CommandFinisher;
 use recorder_core::adapters::driven::messenger::discord::Discord;
 use recorder_core::adapters::driven::messenger::slack::Slack;
@@ -54,6 +55,10 @@ fn desk(folder: &Path, stand_ins: &StandIns) -> Result<Arc<Desk>, String> {
         spoken: spoken(elsewhere("LANG").as_deref()),
         discord: Arc::new(elsewhere("DISCORD_API").map_or_else(Discord::default, Discord::at)),
         slack: Arc::new(elsewhere("SLACK_API").map_or_else(Slack::default, Slack::at)),
+        updates: stand_ins.updates.clone(),
+        idle: Arc::new(MemoryIdle::default()),
+        in_sight: Arc::new(|| true),
+        quit: Arc::new(|| feed::print(&json!({ "quit": null }))),
         backup_into: Box::new(move |target| Box::new(FolderBackup::new(&recordings, target))),
         show: Box::new(|address| feed::print(&json!({ "show": address }))),
         tell: Arc::new(|notice| feed::print(&json!({ "notice": notice }))),

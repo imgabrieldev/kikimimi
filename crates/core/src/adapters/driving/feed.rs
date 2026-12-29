@@ -4,8 +4,9 @@
 //! In: `{"event": …}`, `{"piece": {"track", "seq", "data"}}`, `{"lost": null}`,
 //! `{"question": {"number", "what", "data"}}`. Of Slack, for which there is a stand-in: `{"slack": …}` with what the user
 //! allows, `{"look": …}` with how it is now, `{"heard": {"side", "at", "rate", "data"}}`, and `{"speech": …}` with the words
-//! that are found in it later.
-//! Out: `{"ask": "begin"}` and the rest of what the feed is asked, `{"notice": …}`, `{"answer": 1, "value": …}`.
+//! that are found in it later. `{"release": …}` is a version of the app that is out now.
+//! Out: `{"ask": "begin"}` and the rest of what the feed is asked, `{"notice": …}`, `{"answer": 1, "value": …}`, and
+//! `{"quit": null}` where the app would end for its newer version.
 
 use std::io::{BufRead, Write};
 use std::sync::Arc;
@@ -19,11 +20,13 @@ use serde_json::json;
 use super::desk::Desk;
 use crate::adapters::driven::huddle_feed::memory::MemoryHuddles;
 use crate::adapters::driven::transcriber::memory::MemoryTranscriber;
+use crate::adapters::driven::updates::memory::MemoryUpdates;
 use crate::domain::account::AccountId;
 use crate::domain::feed::FeedEvent;
 use crate::domain::huddle::{Heard, Side, Sighting};
 use crate::domain::pages::Page;
 use crate::domain::speech::Speech;
+use crate::domain::update::Release;
 use crate::domain::EpochMs;
 use crate::ports::driven::huddle_feed::Access;
 use crate::ports::driven::meeting_feed::MeetingFeed;
@@ -53,13 +56,15 @@ enum Said {
         data: String,
     },
     Speech(Speech),
+    Release(Option<Release>),
 }
 
-/// What is told from outside how Slack is, and what is said in it.
+/// What is told from outside how Slack is, what is said in it, and which version of the app is out.
 #[derive(Default)]
 pub struct StandIns {
     pub slack: Arc<MemoryHuddles>,
     pub transcriber: Arc<MemoryTranscriber>,
+    pub updates: Arc<MemoryUpdates>,
 }
 
 /// Asks by printing.
@@ -134,6 +139,7 @@ pub fn run(desk: Arc<Desk>, stand_ins: &StandIns, input: impl BufRead) -> Result
                 stand_ins.slack.say(Heard { side, at, rate, samples });
             }
             Said::Speech(speech) => stand_ins.transcriber.hear(speech),
+            Said::Release(release) => stand_ins.updates.publish(release),
         }
     }
     desk.close(Duration::ZERO);

@@ -2,6 +2,7 @@
 //! It also gives each finished recording to the slow work, off the thread that records.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ use serde_json::{json, Value};
 use super::accounts::{Reception, ReceptionPorts};
 use super::huddles::Huddles;
 use super::sending::{Sending, SendingPorts};
+use super::updates::{Updating, UpdatingPorts};
 use super::videos::{Videos, VideosPorts};
 use super::words::{Words, WordsPorts};
 use crate::application::complete::{complete, finished, BackupState};
@@ -25,6 +27,7 @@ use crate::domain::pages::{Landed, Page};
 use crate::domain::recording::{Recording, RecordingId};
 use crate::domain::schedule::ScheduledMeeting;
 use crate::domain::settings::{Look, Settings};
+use crate::domain::update::Moment;
 use crate::ports::driven::account_pages::AccountPages;
 use crate::ports::driven::account_store::AccountStore;
 use crate::ports::driven::backup::Backup;
@@ -32,6 +35,7 @@ use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::clock::Clock;
 use crate::ports::driven::downloads::Downloads;
 use crate::ports::driven::huddle_feed::HuddleFeed;
+use crate::ports::driven::idle_time::IdleTime;
 use crate::ports::driven::media_finisher::MediaFinisher;
 use crate::ports::driven::meeting_feed::MeetingFeed;
 use crate::ports::driven::messenger::Messenger;
@@ -40,6 +44,7 @@ use crate::ports::driven::recording_store::RecordingStore;
 use crate::ports::driven::schedule::{Schedule, ScheduleError};
 use crate::ports::driven::settings_store::SettingsStore;
 use crate::ports::driven::transcriber::Transcriber;
+use crate::ports::driven::updates::Updates;
 use crate::ports::driven::video_maker::VideoMaker;
 use crate::ports::driven::StorageError;
 
@@ -68,6 +73,12 @@ pub struct DeskPorts {
     pub transcriber: Arc<dyn Transcriber>,
     pub discord: Arc<dyn Messenger>,
     pub slack: Arc<dyn Messenger>,
+    pub updates: Arc<dyn Updates>,
+    pub idle: Arc<dyn IdleTime>,
+    /// Whether the app's window is there to be seen, or will be in a moment.
+    pub in_sight: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Ends the app, after what is being recorded is whole on the disk.
+    pub quit: Arc<dyn Fn() + Send + Sync>,
     /// The computer's own. The user may choose another.
     pub language: Language,
     /// What the captions listen for until the user chooses.
@@ -92,8 +103,30 @@ pub struct Desk {
     words: Words,
     videos: Videos,
     sending: Sending,
-    /// Wakes the threads that make, send and fetch.
+    updating: Updating,
+    /// How many things at this moment are between a call and what is made of it: recordings that are being completed or
+    /// wait for it, and whatever is just being told.
+    in_hand: AtomicUsize,
+    /// Somebody listens to a recording. They need not touch anything for that.
+    is_playing: AtomicBool,
+    /// Wakes the threads that make, send, fetch and update.
     bells: Mutex<Vec<Sender<()>>>,
+}
+
+/// One more thing in hand, until this is gone.
+struct InHand<'a>(&'a AtomicUsize);
+
+impl<'a> InHand<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for InHand<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn text(error: impl ToString) -> String {
@@ -158,7 +191,17 @@ impl Desk {
             slack: ports.slack.clone(),
             tell: ports.tell.clone(),
         });
+        let updating = UpdatingPorts {
+            updates: ports.updates.clone(),
+            tell: ports.tell.clone(),
+            in_sight: ports.in_sight.clone(),
+            quit: ports.quit.clone(),
+        };
+        let quiet = Moment { now: ports.clock.now(), in_a_call: false, at_work: false, untouched: None };
         let desk = Arc::new(Self {
+            updating: Updating::new(updating, settings.update_by_itself, quiet),
+            in_hand: AtomicUsize::new(0),
+            is_playing: AtomicBool::new(false),
             recorder: Mutex::new(LiveRecorder::new(live, settings.clone())),
             reception: Reception::new(reception, &settings.own_name),
             huddles: Huddles::new(of_huddles, settings.clone()),
@@ -178,6 +221,7 @@ impl Desk {
         desk.start_worker();
         desk.at_every_ring(Self::make_one);
         desk.at_every_ring(Self::fetch);
+        desk.at_every_ring(|desk| desk.updating.turn(&|| desk.moment()));
         desk.start_looking();
         desk.complete_all();
         Ok(desk)
@@ -191,6 +235,8 @@ impl Desk {
             for id in receiver {
                 let Some(desk) = desk.upgrade() else { return };
                 desk.complete(&id);
+                desk.in_hand.fetch_sub(1, Ordering::SeqCst);
+                desk.ring();
             }
         });
     }
@@ -271,10 +317,12 @@ impl Desk {
     }
 
     pub fn look_at_slack(&self) {
-        self.hear_of_a_huddle(self.huddles.look());
+        self.hear_of_a_huddle(Huddles::look);
     }
 
-    fn hear_of_a_huddle(&self, notices: Vec<Notice>) {
+    fn hear_of_a_huddle(&self, act: impl FnOnce(&Huddles) -> Vec<Notice>) {
+        let _until_it_is_told = InHand::new(&self.in_hand);
+        let notices = act(&self.huddles);
         self.hold_the_work();
         for notice in notices {
             match &notice {
@@ -338,7 +386,6 @@ impl Desk {
         self.videos.enlist(id);
         self.words.enlist(id);
         self.sending.enlist(id);
-        self.ring();
     }
 
     /// Finishes whatever is left of every recording: files to rewrite, copies to make.
@@ -350,7 +397,10 @@ impl Desk {
 
     fn queue(&self, id: RecordingId) {
         if let Some(work) = self.work.lock().expect("the work's lock").as_ref() {
-            let _ = work.send(id);
+            self.in_hand.fetch_add(1, Ordering::SeqCst);
+            if work.send(id).is_err() {
+                self.in_hand.fetch_sub(1, Ordering::SeqCst);
+            }
         }
     }
 
@@ -369,6 +419,7 @@ impl Desk {
     }
 
     fn with_recorder(&self, act: impl FnOnce(&mut LiveRecorder) -> Vec<Notice>) {
+        let _until_it_is_told = InHand::new(&self.in_hand);
         let notices = act(&mut self.recorder.lock().expect("the recorder's lock"));
         self.hold_the_work();
         for notice in notices {
@@ -440,6 +491,22 @@ impl Desk {
         recorder.in_call() || recorder.current().is_some()
     }
 
+    /// What is in the way of an update. ⚠️ The call first, and then what is made of it: the other way round, one that ends
+    /// meanwhile would be in neither.
+    fn moment(&self) -> Moment {
+        let in_a_call = self.is_busy() || self.huddles.is_on() || self.reception.has_a_call_coming();
+        let is_playing = self.is_playing.load(Ordering::Relaxed);
+        Moment {
+            now: self.ports.clock.now(),
+            in_a_call,
+            at_work: self.in_hand.load(Ordering::SeqCst) > 0
+                || self.videos.is_at_work()
+                || self.words.is_at_work()
+                || self.sending.is_at_work(),
+            untouched: if is_playing { Some(0) } else { self.ports.idle.untouched() },
+        }
+    }
+
     /// The user starts or stops a recording: the one of the call, or the huddle's where there is none of a call.
     pub fn record(&self, on: bool) {
         let is_of_the_call = if on { self.is_busy() } else { self.is_call_recorded() };
@@ -448,7 +515,7 @@ impl Desk {
         } else if on {
             self.huddles.start();
         } else {
-            self.hear_of_a_huddle(self.huddles.stop());
+            self.hear_of_a_huddle(Huddles::stop);
         }
     }
 
@@ -469,7 +536,7 @@ impl Desk {
 
     /// Ends everything that is being recorded, for an app that closes.
     pub fn close(&self, patience: Duration) {
-        self.hear_of_a_huddle(self.huddles.stop());
+        self.hear_of_a_huddle(Huddles::stop);
         self.leave_call(patience);
     }
 
@@ -519,6 +586,7 @@ impl Desk {
 
     /// Answers a screen. `None` for a question that is not the desk's.
     pub fn ask(&self, what: &str, data: &Value) -> Option<Result<Value, String>> {
+        self.updating.is_open();
         Some(match what {
             "state" => self.state(),
             "record" => {
@@ -559,6 +627,10 @@ impl Desk {
                 Value::Null
             }),
             "remove-account" => self.remove_account(data),
+            "playing" => {
+                self.is_playing.store(data["on"] == true, Ordering::Relaxed);
+                Ok(Value::Null)
+            }
             "huddles" => {
                 let mut state = self.huddles.state();
                 state["words"] = self.words.state();
@@ -578,6 +650,10 @@ impl Desk {
             _ => {
                 if let Some(answer) = self.at_reception(what, data) {
                     return Some(answer);
+                }
+                if let Some(answer) = self.updating.ask(what, &*self.ports.show) {
+                    self.ring();
+                    return Some(Ok(answer));
                 }
                 let of_a_video = self.videos.ask(what, data);
                 let answer = of_a_video.or_else(|| self.sending.ask(what, data, self.language()))?;
@@ -647,18 +723,23 @@ impl Desk {
     fn save_settings(&self, data: &Value) -> Result<Value, String> {
         let new = Settings::deserialize(data).map_err(text)?;
         self.ports.settings.save(&new).map_err(text)?;
-        let (another_backup, huddles) = {
+        let (another_backup, huddles, by_itself) = {
             let mut settings = self.settings.lock().expect("the settings' lock");
-            let changed = (settings.backup_folder != new.backup_folder, new.huddles && !settings.huddles);
+            let changed = (
+                settings.backup_folder != new.backup_folder,
+                new.huddles && !settings.huddles,
+                new.update_by_itself && !settings.update_by_itself,
+            );
             *settings = new.clone();
             changed
         };
         self.recorder.lock().expect("the recorder's lock").set_settings(new.clone());
-        self.hear_of_a_huddle(self.huddles.set_settings(new));
+        self.updating.leave_it_to_the_app(new.update_by_itself);
+        self.hear_of_a_huddle(|huddles| huddles.set_settings(new));
         if another_backup {
             self.complete_all();
         }
-        if huddles {
+        if huddles || by_itself {
             self.ring();
         }
         Ok(Value::Null)

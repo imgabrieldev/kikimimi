@@ -204,6 +204,12 @@ impl Sending {
         self.ports.maker.keep_only(&waiting);
     }
 
+    /// Whether something is on its way, or its time has come.
+    pub fn is_at_work(&self) -> bool {
+        let is_sending = self.now.lock().expect("the lock of what is on its way").is_some();
+        is_sending || self.due(&|_| false).is_some()
+    }
+
     fn due(&self, is_coming: &dyn Fn(&RecordingId) -> bool) -> Option<(RecordingId, Channel, Delivery)> {
         let outbox = self.outbox();
         let rewritten = |id: &RecordingId| self.ports.store.load(id).map_or(true, |recording| recording.seekable);

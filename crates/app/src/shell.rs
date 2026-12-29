@@ -201,7 +201,8 @@ pub fn dress(app: &AppHandle, look: Look) {
     }
 }
 
-pub fn open(app: &AppHandle) -> tauri::Result<()> {
+/// Opens the window. Out of sight, everything in it is there, and it comes when somebody clicks on the app.
+pub fn open(app: &AppHandle, in_sight: bool) -> tauri::Result<()> {
     let (again, asked) = channel::<bool>();
     app.manage(Shell {
         tab: Mutex::new("home".into()),
@@ -215,6 +216,8 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         .title("Kikimimi")
         .inner_size(1180.0, 780.0)
         .min_inner_size(380.0, 320.0)
+        .visible(in_sight)
+        .focused(in_sight)
         .background_color(ground(Theme::Light));
     #[cfg(target_os = "macos")]
     let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
@@ -222,7 +225,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
     dress(app, app.state::<Arc<Desk>>().look());
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let screens = format!("index.html?lang={}", app.state::<Arc<Desk>>().language().tag());
-    let screens = WebviewBuilder::new(SCREENS, WebviewUrl::App(screens.into()));
+    let screens = WebviewBuilder::new(SCREENS, WebviewUrl::App(screens.into())).focused(in_sight);
     window.add_child(screens, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height))?;
 
     // Off the main thread, where the window's events arrive, and once for a burst of them.
@@ -235,7 +238,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
             for_layout.state::<Shell>().lay_out(&for_layout, focus);
         }
     });
-    let _ = again.send(true);
+    let _ = again.send(in_sight);
     let (for_events, dressed) = (app.clone(), window.clone());
     window.on_window_event(move |event| match event {
         // The computer went from light to dark, or back.
@@ -284,11 +287,11 @@ fn hide(app: &AppHandle) {
     let _ = window.hide();
 }
 
-/// Whether the window is there to be seen. Bringing it back then would lay it over the one that somebody signs in with.
-#[cfg(target_os = "macos")]
-pub fn is_in_sight(app: &AppHandle) -> bool {
+/// Whether the window is there to be seen, or `None` before there is one. Bringing it back then would lay it over the one
+/// that somebody signs in with.
+pub fn is_in_sight(app: &AppHandle) -> Option<bool> {
     let of = |window: tauri::Window| Ok::<_, tauri::Error>(window.is_visible()? && !window.is_minimized()?);
-    app.get_window(WINDOW).is_some_and(|window| of(window).unwrap_or(false))
+    app.get_window(WINDOW).map(|window| of(window).unwrap_or(false))
 }
 
 /// Brings the window back, wherever it is.

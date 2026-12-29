@@ -4,5 +4,6 @@ pub mod desk;
 pub mod feed;
 pub mod huddles;
 pub mod sending;
+pub mod updates;
 pub mod videos;
 pub mod words;

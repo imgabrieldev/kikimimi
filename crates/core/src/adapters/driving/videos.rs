@@ -142,13 +142,23 @@ impl Videos {
             return None;
         }
         let mut work = self.work();
-        // Its files are rewritten when the call ends, and it waits for that.
-        let is_whole = |id: &RecordingId| self.ports.store.load(id).is_ok_and(|recording| recording.seekable);
-        let ready = |id: &RecordingId| is_whole(id) && !has_words_coming(id);
-        let next = work.wanted.iter().rposition(ready).filter(|_| self.ports.maker.can_make())?;
+        let next = self.ready(&work, has_words_coming)?;
         let id = work.wanted.remove(next);
         work.now = Some((id.clone(), 0));
         Some(id)
+    }
+
+    fn ready(&self, work: &Work, has_words_coming: &dyn Fn(&RecordingId) -> bool) -> Option<usize> {
+        // Its files are rewritten when the call ends, and it waits for that.
+        let is_whole = |id: &RecordingId| self.ports.store.load(id).is_ok_and(|recording| recording.seekable);
+        let ready = |id: &RecordingId| is_whole(id) && !has_words_coming(id);
+        work.wanted.iter().rposition(ready).filter(|_| self.ports.maker.can_make())
+    }
+
+    /// Whether one is being made, or could be at once.
+    pub fn is_at_work(&self) -> bool {
+        let work = self.work();
+        work.now.is_some() || self.ready(&work, &|_| false).is_some()
     }
 
     /// Notes how far it is. `false` when nobody wants it any more. Whoever makes the video goes on when this is answered,

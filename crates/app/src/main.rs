@@ -21,6 +21,10 @@ use recorder_core::adapters::driven::downloads::FolderDownloads;
 use recorder_core::adapters::driven::huddle_feed::mac::MacHuddles;
 #[cfg(not(target_os = "macos"))]
 use recorder_core::adapters::driven::huddle_feed::memory::MemoryHuddles;
+#[cfg(target_os = "macos")]
+use recorder_core::adapters::driven::idle_time::MacIdle;
+#[cfg(not(target_os = "macos"))]
+use recorder_core::adapters::driven::idle_time::MemoryIdle;
 use recorder_core::adapters::driven::media_finisher::command::CommandFinisher;
 use recorder_core::adapters::driven::messenger::discord::Discord;
 use recorder_core::adapters::driven::messenger::slack::Slack;
@@ -29,10 +33,12 @@ use recorder_core::adapters::driven::recording_store::folder::FolderRecordingSto
 use recorder_core::adapters::driven::schedule::google::{Endpoints, GoogleSchedule};
 use recorder_core::adapters::driven::settings_store::FileSettings;
 use recorder_core::adapters::driven::transcriber::parakeet::{self, Parakeet};
+use recorder_core::adapters::driven::updates::github::{GithubUpdates, OUT_OF_SIGHT};
 use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::language::{spoken, Language};
 use recorder_core::ports::driven::huddle_feed::HuddleFeed;
+use recorder_core::ports::driven::idle_time::IdleTime;
 use tauri::{AppHandle, Manager};
 
 const AGENDA_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -50,7 +56,15 @@ fn slack(_data: &Path) -> Arc<dyn HuddleFeed> {
     Arc::new(MemoryHuddles::default())
 }
 
-fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path) -> Result<Arc<Desk>, String> {
+/// For how long nobody touched the computer, on a system that tells.
+fn idle() -> Arc<dyn IdleTime> {
+    #[cfg(target_os = "macos")]
+    return Arc::new(MacIdle);
+    #[cfg(not(target_os = "macos"))]
+    return Arc::new(MemoryIdle::default());
+}
+
+fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path, opens_in_sight: bool) -> Result<Arc<Desk>, String> {
     let recordings = data.join("recordings");
     let schedule = GoogleSchedule::new(
         data.join("google-client.json"),
@@ -59,7 +73,7 @@ fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path) -> Result<Ar
         SystemClock,
     );
     let for_backup = recordings.clone();
-    let to_screens = app.clone();
+    let (to_screens, with_a_window, to_end) = (app.clone(), app.clone(), app.clone());
     // The languages the computer's owner reads, the one they chose first before the others.
     let read: Vec<String> = sys_locale::get_locales().collect();
     Desk::open(DeskPorts {
@@ -81,6 +95,10 @@ fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path) -> Result<Ar
         spoken: spoken(read.iter().map(String::as_str)),
         discord: Arc::new(Discord::default()),
         slack: Arc::new(Slack::default()),
+        updates: Arc::new(GithubUpdates::new(data.join("updates"))),
+        idle: idle(),
+        in_sight: Arc::new(move || shell::is_in_sight(&with_a_window).unwrap_or(opens_in_sight)),
+        quit: Arc::new(move || shell::quit(&to_end)),
         backup_into: Box::new(move |target| Box::new(FolderBackup::new(&for_backup, target))),
         show: Box::new(screens::open_outside),
         tell: Arc::new(move |notice| shell::tell(&to_screens, &notice)),
@@ -95,16 +113,16 @@ fn every(wait: Duration, act: impl Fn() + Send + 'static) {
     });
 }
 
-fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+fn start(app: &AppHandle, in_sight: bool) -> Result<(), Box<dyn std::error::Error>> {
     let data = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data)?;
     let pages = Arc::new(pages::WebPages::new(app.clone()));
-    let desk = desk(app, &pages, &data)?;
+    let desk = desk(app, &pages, &data, in_sight)?;
     app.asset_protocol_scope().allow_directory(data.join("recordings"), true)?;
     app.manage(pages);
     app.manage(desk.clone());
     app.manage(inbox::Inbox::open(desk.clone()));
-    shell::open(app)?;
+    shell::open(app, in_sight)?;
     menu::set(app, desk.language())?;
     menu::listen(app);
     let (ticking, reading, copying) = (desk.clone(), desk.clone(), desk);
@@ -127,17 +145,19 @@ fn main() {
             return;
         }
     }
+    let in_sight = !args.iter().any(|arg| arg == OUT_OF_SIGHT);
     let app = tauri::Builder::default();
+    // Whoever types in another app goes on typing there when this one comes back by itself without its window.
     #[cfg(target_os = "macos")]
-    let app = app.on_web_content_process_terminate(pages::lost);
+    let app = app.on_web_content_process_terminate(pages::lost).activate_ignoring_other_apps(in_sight);
     app.invoke_handler(tauri::generate_handler![inbox::feed_event, inbox::feed_piece, screens::ui])
-        .setup(|app| start(app.handle()))
+        .setup(move |app| start(app.handle(), in_sight))
         .build(tauri::generate_context!())
         .expect("the app could not start")
         .run(|_app, _event| {
             // A click on the app in the Dock, where it goes on without its window.
             #[cfg(target_os = "macos")]
-            if matches!(_event, tauri::RunEvent::Reopen { .. }) && !shell::is_in_sight(_app) {
+            if matches!(_event, tauri::RunEvent::Reopen { .. }) && shell::is_in_sight(_app) == Some(false) {
                 shell::show(_app);
             }
         });

@@ -12,6 +12,7 @@ use recorder_core::adapters::driven::catalog::memory::MemoryCatalog;
 use recorder_core::adapters::driven::clock::ManualClock;
 use recorder_core::adapters::driven::downloads::MemoryDownloads;
 use recorder_core::adapters::driven::huddle_feed::memory::MemoryHuddles;
+use recorder_core::adapters::driven::idle_time::MemoryIdle;
 use recorder_core::adapters::driven::media_finisher::memory::MemoryFinisher;
 use recorder_core::adapters::driven::meeting_feed::MemoryFeed;
 use recorder_core::adapters::driven::messenger::memory::MemoryMessenger;
@@ -20,6 +21,7 @@ use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingSto
 use recorder_core::adapters::driven::schedule::memory::MemorySchedule;
 use recorder_core::adapters::driven::settings_store::MemorySettings;
 use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
+use recorder_core::adapters::driven::updates::memory::MemoryUpdates;
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::account::AccountId;
@@ -110,6 +112,10 @@ impl Found {
             spoken: "es-MX",
             discord: discord.clone(),
             slack: Arc::new(MemoryMessenger::default()),
+            updates: Arc::new(MemoryUpdates::default()),
+            idle: Arc::new(MemoryIdle::default()),
+            in_sight: Arc::new(|| true),
+            quit: Arc::new(|| {}),
             backup_into: Box::new(|_| Box::new(MemoryBackup::default())),
             show: Box::new(move |page| showing.lock().unwrap().push(json!({ "shown": page }))),
             tell: Arc::new(move |what| telling.lock().unwrap().push(what)),

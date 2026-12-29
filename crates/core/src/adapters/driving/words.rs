@@ -145,16 +145,28 @@ impl Words {
     }
 
     fn next(&self) -> Option<RecordingId> {
-        if self.is_in_a_call() || self.ports.transcriber.missing() > 0 {
+        if self.is_in_a_call() {
             return None;
         }
         let mut work = self.work();
-        // Its two sides become one sound when it ends, and it waits for that.
-        let ready = |id: &RecordingId| self.ports.store.load(id).is_ok_and(|recording| recording.seekable);
-        let next = work.wanted.iter().rposition(ready)?;
+        let next = self.ready(&work)?;
         let id = work.wanted.remove(next);
         work.now = Some((id.clone(), 0));
         Some(id)
+    }
+
+    fn ready(&self, work: &Work) -> Option<usize> {
+        if self.ports.transcriber.missing() > 0 {
+            return None;
+        }
+        // Its two sides become one sound when it ends, and it waits for that.
+        work.wanted.iter().rposition(|id| self.ports.store.load(id).is_ok_and(|recording| recording.seekable))
+    }
+
+    /// Whether one is being written down, or could be at once.
+    pub fn is_at_work(&self) -> bool {
+        let work = self.work();
+        work.now.is_some() || self.ready(&work).is_some()
     }
 
     /// Notes how far it is. `false` when nobody wants it any more. The work goes on when this is answered, and that is

@@ -244,6 +244,11 @@ impl Reception {
         self.book().pages.is_in_call()
     }
 
+    /// Whether a call is open or may be in a moment, also one that waits for somebody to sign in.
+    pub fn has_a_call_coming(&self) -> bool {
+        self.book().pages.has_a_call_coming(self.ports.clock.now())
+    }
+
     /// In the order of the accounts. What a page showed on another day says nothing of this one.
     fn today<'a>(&self, book: &'a Book) -> impl Iterator<Item = (AccountId, &'a Day)> {
         let clock = self.ports.clock.clone();
