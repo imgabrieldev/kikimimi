@@ -73,8 +73,8 @@ pub enum Glance {
 
 /// What gives the pictures of a window.
 pub trait Camera: Sized {
-    /// `None` when that cannot be filmed now.
-    fn aim(scene: &Scene) -> Option<Self>;
+    /// Without one it says what a look at it would come to: `Over` when that cannot be filmed now, or `Refused`.
+    fn aim(scene: &Scene) -> Result<Self, Glance>;
     /// Draws the newest picture, when there is one since the last time.
     fn glance(&mut self, picture: &mut Vec<u8>) -> Glance;
 }
@@ -215,7 +215,9 @@ impl<C: Camera> Filming<C> {
             return;
         }
         self.next = Some((scene, now + AGAIN_MS));
-        self.aimed = scene.and_then(|scene| Some(Aimed { scene, camera: C::aim(&scene)?, has_given: false }));
+        let aimed = scene.map(|scene| C::aim(&scene).map(|camera| Aimed { scene, camera, has_given: false }));
+        self.is_refused = matches!(aimed, Some(Err(Glance::Refused)));
+        self.aimed = aimed.and_then(Result::ok);
         self.waiting.clear();
         // A film that goes on keeps the picture it has until there is one of the other window.
         if self.film.is_none() {
@@ -411,10 +413,14 @@ mod tests {
     struct Fake;
 
     impl Camera for Fake {
-        fn aim(scene: &Scene) -> Option<Self> {
+        fn aim(scene: &Scene) -> Result<Self, Glance> {
             desk(|desk| {
                 desk.aimed.push(*scene);
-                desk.gives.map(|_| Self)
+                match desk.gives {
+                    None => Err(Glance::Over),
+                    Some(Glance::Refused) => Err(Glance::Refused),
+                    Some(_) => Ok(Self),
+                }
             })
         }
 
@@ -636,6 +642,9 @@ mod tests {
         assert_eq!(b.sights().last().map(|(_, is_there)| *is_there), Some(false));
         let films = b.films();
         assert!(films.last().unwrap().1 < 19_500, "{films:?}");
+        let mut b = Bench::new();
+        b.goes(11_000, whole(7), Some(Glance::Refused), 60);
+        assert_eq!(aimed().len(), 1, "macOS may ask the user each time");
     }
 
     #[test]

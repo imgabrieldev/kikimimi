@@ -45,18 +45,23 @@ struct Shown {
     glance: Glance,
 }
 
-impl Shown {
-    /// Why is written down, if there is a place for that. Whoever holds the camera only needs to know that it is over.
-    fn end(&mut self, error: &NSError) {
-        let why = error.localizedDescription();
-        let _ = writeln!(std::io::stderr(), "The film of a huddle ended ({}): {why}", error.code());
-        self.glance = if BY_THE_USER.contains(&error.code()) { Glance::Refused } else { Glance::Over };
+/// Why there are no pictures is written down, if there is a place for that. Whoever holds the camera only needs to know
+/// that it is over.
+fn over(error: &NSError) -> Glance {
+    let (code, why) = (error.code(), error.localizedDescription());
+    let _ = writeln!(std::io::stderr(), "The huddle is not filmed ({code}): {why}");
+    if BY_THE_USER.contains(&code) {
+        Glance::Refused
+    } else {
+        Glance::Over
     }
 }
 
 /// Films one window until it is dropped.
 pub struct Film {
     stream: Retained<SCStream>,
+    /// The stream does not keep it, and goes on without anybody who hears of its pictures.
+    _listener: Retained<Listener>,
     shown: Arc<Mutex<Shown>>,
 }
 
@@ -95,7 +100,7 @@ define_class!(
     unsafe impl SCStreamDelegate for Listener {
         #[unsafe(method(stream:didStopWithError:))]
         fn ends(&self, _stream: &SCStream, error: &NSError) {
-            self.ivars().shown.lock().expect("the picture's lock").end(error);
+            self.ivars().shown.lock().expect("the picture's lock").glance = over(error);
         }
     }
 );
@@ -134,17 +139,18 @@ fn with_drawn(picture: &CVPixelBuffer, read: impl FnOnce(&Drawn) -> bool) -> boo
 }
 
 /// macOS hands it to whichever thread it likes.
-struct Sent(Retained<SCShareableContent>);
+struct Sent(Result<Retained<SCShareableContent>, Glance>);
 
 // SAFETY: what ScreenCaptureKit tells of the windows and the screens never changes, and any thread can read it.
 unsafe impl Send for Sent {}
 
 /// All windows and screens there are now.
-fn content() -> Option<Retained<SCShareableContent>> {
+fn content() -> Result<Retained<SCShareableContent>, Glance> {
     let (tell, told) = channel();
-    let answered = RcBlock::new(move |content: *mut SCShareableContent, _: *mut NSError| {
-        // SAFETY: it is there for as long as the block runs, or it is null.
-        let _ = tell.send(unsafe { Retained::retain(content) }.map(Sent));
+    let answered = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
+        // SAFETY: each of them is there for as long as the block runs, or it is null.
+        let (content, error) = unsafe { (Retained::retain(content), error.as_ref()) };
+        let _ = tell.send(Sent(content.ok_or_else(|| error.map_or(Glance::Over, over))));
     });
     // SAFETY: the block is copied before this returns.
     unsafe {
@@ -152,21 +158,22 @@ fn content() -> Option<Retained<SCShareableContent>> {
             true, false, &answered,
         );
     }
-    told.recv_timeout(PATIENCE).ok()?.map(|content| content.0)
+    told.recv_timeout(PATIENCE).map_or(Err(Glance::Over), |content| content.0)
 }
 
 /// Nothing but the huddle's window: on its screen, or by itself when it is on none.
-fn filter(scene: &Scene) -> Option<Retained<SCContentFilter>> {
+fn filter(scene: &Scene) -> Result<Retained<SCContentFilter>, Glance> {
     let (content, filter) = (content()?, SCContentFilter::alloc());
     // SAFETY: these only read what was told, and make something of it that keeps what it needs.
     unsafe {
-        let window = content.windows().to_vec().into_iter().find(|window| window.windowID() == scene.window)?;
+        let window = content.windows().to_vec().into_iter().find(|window| window.windowID() == scene.window);
+        let window = window.ok_or(Glance::Over)?;
         let Some(screen) = scene.screen else {
-            return Some(SCContentFilter::initWithDesktopIndependentWindow(filter, &window));
+            return Ok(SCContentFilter::initWithDesktopIndependentWindow(filter, &window));
         };
-        let display = content.displays().to_vec().into_iter().find(|display| display.displayID() == screen.number)?;
+        let display = content.displays().to_vec().into_iter().find(|display| display.displayID() == screen.number);
         let windows = NSArray::from_retained_slice(&[window]);
-        Some(SCContentFilter::initWithDisplay_includingWindows(filter, &display, &windows))
+        Ok(SCContentFilter::initWithDisplay_includingWindows(filter, &*display.ok_or(Glance::Over)?, &windows))
     }
 }
 
@@ -195,7 +202,7 @@ fn configuration(scene: &Scene, drawn: Size) -> Retained<SCStreamConfiguration> 
 }
 
 impl Camera for Film {
-    fn aim(scene: &Scene) -> Option<Self> {
+    fn aim(scene: &Scene) -> Result<Self, Glance> {
         let (filter, cut) = (filter(scene)?, Cut::of(scene));
         let shown = Arc::new(Mutex::new(Shown { cut, picture: black(), glance: Glance::Still }));
         let listener = Listener::new(shown.clone());
@@ -204,24 +211,24 @@ impl Camera for Film {
         let begun = RcBlock::new(move |error: *mut NSError| {
             // SAFETY: it is there for as long as the block runs, or it is null.
             if let Some(error) = unsafe { error.as_ref() } {
-                film.lock().expect("the picture's lock").end(error);
+                film.lock().expect("the picture's lock").glance = over(error);
             }
         });
         let queue = DispatchQueue::new("huddle.window", None);
         let output = ProtocolObject::from_ref(&*listener);
-        // SAFETY: the stream keeps the filter, the settings and its listener for as long as it needs them, and the block is
-        // copied before this returns.
+        // SAFETY: the stream keeps the filter and the settings for as long as it needs them, its listener is kept with it,
+        // and the block is copied before this returns.
         let stream = unsafe {
             let how = configuration(scene, cut.drawn);
             let delegate = Some(ProtocolObject::from_ref(&*listener));
             let stream = SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &how, delegate);
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(output, SCStreamOutputType::Screen, Some(&queue))
-                .ok()?;
+                .map_err(|error| over(&error))?;
             stream.startCaptureWithCompletionHandler(Some(&begun));
             stream
         };
-        Some(Self { stream, shown })
+        Ok(Self { stream, _listener: listener, shown })
     }
 
     fn glance(&mut self, picture: &mut Vec<u8>) -> Glance {
