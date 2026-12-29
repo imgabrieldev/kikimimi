@@ -1,6 +1,7 @@
 //! When a device is opened, opened again and closed. One that works can stop giving anything, or give nothing but
-//! zeros, and does not say so: the output was changed, the computer slept, or the user allowed it a moment too late. To
-//! open it again is all that helps, and as long as it does not help, that is done less and less often.
+//! zeros, and does not say so: the output was changed, the computer slept, the sound system stumbled, or the user
+//! allowed it a moment too late. To open it again is all that helps, and as long as it does not help, that is done less
+//! and less often.
 
 use std::time::Duration;
 
@@ -28,19 +29,31 @@ pub enum Busy {
 pub struct Rules {
     nothing: Duration,
     zeros: Duration,
+    /// The same for zeros in which a sound broke off, instead of fading.
+    broken_off: Duration,
     /// The first pause between two times that this is done because of the zeros, and the longest.
     pauses: [Duration; 2],
 }
 
-/// The same for zeros while somebody is shown as speaking, and its pauses. Slack goes on showing it for some seconds
-/// after they stopped.
+/// The same for zeros while somebody is shown as speaking. Slack goes on showing it for some seconds after they stopped.
 const SPEAKS: Duration = seconds(4);
-const SPEAKS_PAUSES: [Duration; 2] = [seconds(4), seconds(30)];
+/// The same when nothing was heard since they are shown, and nothing for as long before. The voice comes before the sign.
+const UNHEARD: Duration = seconds(1);
+/// The pauses when a sound broke off or somebody is shown as speaking.
+const DEAF_PAUSES: [Duration; 2] = [seconds(4), seconds(30)];
+/// A sound that was as loud as this a moment ago has not faded. It is a thousandth of the loudest there is.
+const LOUD: u16 = 33;
 
 /// What Slack plays is all zeros while nobody says anything.
-pub const OTHERS: Rules = Rules { nothing: seconds(3), zeros: seconds(15), pauses: [seconds(30), seconds(30)] };
-/// A microphone always has some noise in it.
-pub const USER: Rules = Rules { nothing: seconds(3), zeros: seconds(5), pauses: [seconds(2), seconds(60)] };
+pub const OTHERS: Rules = Rules {
+    nothing: seconds(3),
+    zeros: seconds(15),
+    broken_off: Duration::from_millis(500),
+    pauses: [seconds(30), seconds(30)],
+};
+/// A microphone always has some noise in it, unless it has a switch of its own.
+pub const USER: Rules =
+    Rules { nothing: seconds(3), zeros: seconds(5), broken_off: seconds(5), pauses: [seconds(2), seconds(60)] };
 /// The same pauses for a device that could not be opened, or was lost at once.
 const LOST: [Duration; 2] = [seconds(1), seconds(30)];
 
@@ -87,28 +100,35 @@ struct Tried<S> {
     /// When something came last, and when that was no zero.
     came: Duration,
     sounded: Duration,
-    /// When there was no doubt last: it sounded, or nobody was shown as speaking.
-    fitted: Duration,
+    /// When nobody was shown as speaking last.
+    calm: Duration,
 }
 
 impl<S> Tried<S> {
     fn new(source: S, now: Duration) -> Self {
-        Self { source, at: now, given: Given::default(), came: now, sounded: now, fitted: now }
+        Self { source, at: now, given: Given::default(), came: now, sounded: now, calm: now }
     }
 
     /// While Slack is not busy it is no wonder that nothing comes.
     fn hear(&mut self, now: Duration, given: Given, busy: Busy) {
-        let sounds = given.sounds != self.given.sounds;
         if given.samples != self.given.samples || busy == Busy::No {
             self.came = now;
         }
-        if sounds || busy == Busy::No {
+        if given.sounds != self.given.sounds || busy == Busy::No {
             self.sounded = now;
         }
-        if sounds || busy != Busy::Speaks {
-            self.fitted = now;
+        if busy != Busy::Speaks {
+            self.calm = now;
         }
         self.given = given;
+    }
+
+    /// Whether there are zeros where there cannot be silence.
+    fn is_deaf(&self, now: Duration, rules: &Rules) -> bool {
+        let has_broken_off = self.given.last.unsigned_abs() >= LOUD && now - self.sounded >= rules.broken_off;
+        let was_heard = self.given.sounds > 0 && self.sounded + UNHEARD >= self.calm;
+        let patience = if was_heard { SPEAKS } else { UNHEARD };
+        has_broken_off || now - self.calm >= patience && now - self.sounded >= patience
     }
 }
 
@@ -119,13 +139,13 @@ pub struct Upkeep<S, D> {
     tried: Option<Tried<S>>,
     lost: Pause,
     zeros: Pause,
-    speaks: Pause,
+    deaf: Pause,
 }
 
 impl<S: PartialEq, D: Device> Upkeep<S, D> {
     pub fn new(rules: Rules) -> Self {
-        let [lost, zeros, speaks] = [LOST, rules.pauses, SPEAKS_PAUSES].map(Pause::new);
-        Self { rules, device: None, tried: None, lost, zeros, speaks }
+        let [lost, zeros, deaf] = [LOST, rules.pauses, DEAF_PAUSES].map(Pause::new);
+        Self { rules, device: None, tried: None, lost, zeros, deaf }
     }
 
     /// Does what has to be done now. `clock` is asked again after a device was opened, because that can take seconds.
@@ -153,7 +173,7 @@ impl<S: PartialEq, D: Device> Upkeep<S, D> {
 
     fn is_due(&mut self, now: Duration, wanted: &S, busy: Busy) -> bool {
         let Some(tried) = self.tried.as_mut().filter(|tried| tried.source == *wanted) else {
-            [self.lost, self.zeros, self.speaks] = [LOST, self.rules.pauses, SPEAKS_PAUSES].map(Pause::new);
+            [self.lost, self.zeros, self.deaf] = [LOST, self.rules.pauses, DEAF_PAUSES].map(Pause::new);
             return true;
         };
         let Some(device) = &self.device else { return self.lost.is_over(now) };
@@ -166,13 +186,15 @@ impl<S: PartialEq, D: Device> Upkeep<S, D> {
         }
         if tried.sounded == now {
             self.zeros.be_short_again();
-            self.speaks.be_short_again();
+            self.deaf.be_short_again();
         }
         let is_silent = now - tried.sounded >= self.rules.zeros && self.zeros.is_over(now);
-        let is_deaf = now - tried.fitted >= SPEAKS && self.speaks.is_over(now);
+        let is_deaf = tried.is_deaf(now, &self.rules) && self.deaf.is_over(now);
         if is_silent || is_deaf {
             self.zeros.begin(now);
-            self.speaks.begin(now);
+        }
+        if is_deaf {
+            self.deaf.begin(now);
         }
         is_silent || is_deaf
     }
@@ -229,7 +251,9 @@ mod tests {
         Fail,
         Nothing,
         Zeros,
+        /// So soft at its end that it can be over.
         Sound,
+        Loud,
         /// Sound, but another than before.
         Change,
     }
@@ -303,11 +327,13 @@ mod tests {
         }
 
         fn turn(&mut self, wanted: Option<&'static str>, busy: Busy) {
-            let Given { samples, sounds } = self.given.get();
+            let given = self.given.get();
+            let (samples, sounds) = (given.samples + 512, given.sounds + 512);
             self.given.set(match self.does.get() {
-                Fail | Nothing => Given { samples, sounds },
-                Zeros => Given { samples: samples + 512, sounds },
-                Sound | Change => Given { samples: samples + 512, sounds: sounds + 512 },
+                Fail | Nothing => given,
+                Zeros => Given { samples, ..given },
+                Sound | Change => Given { samples, sounds, last: 32 },
+                Loud => Given { samples, sounds, last: -33 },
             });
             let clock = Rc::new(Cell::new(self.now));
             let open = |source: &&'static str| {
@@ -426,22 +452,53 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_that_does_not_hear_whoever_is_shown_as_speaking_is_opened_again_after_four_seconds() {
+    fn a_tap_that_does_not_hear_whoever_is_shown_as_speaking_is_opened_again_soon() {
         let mut side = Side::new(OTHERS);
         side.turns(5.0, Some("a"), true, Zeros);
         side.turns(120.0, Some("a"), Busy::Speaks, Zeros);
-        assert_eq!(side.opened(), at([0.0, 8.5, 12.5, 20.5, 36.5, 66.5, 96.5]), "nobody was shown as speaking at 4.5");
+        let times = [0.0, 5.5, 9.5, 17.5, 33.5, 63.5, 93.5];
+        assert_eq!(side.opened(), at(times), "nobody was shown as speaking at 4.5");
         side.turns(130.0, Some("a"), Busy::Speaks, Sound);
         side.turns(134.0, Some("a"), Busy::Speaks, Zeros);
-        assert_eq!(side.opened()[7..], at([133.5]), "it helped, so there is no pause");
+        assert_eq!(side.opened()[7..], at([133.5]), "it heard them at 129.5, and there is no pause any more");
         side.turns(163.0, Some("a"), true, Zeros);
         assert_eq!(side.opened().len(), 8, "and then it has half a minute, when nobody is shown as speaking");
         side.turns(164.0, Some("a"), true, Zeros);
         assert_eq!(side.opened()[8..], at([163.5]));
         side.turns(200.0, Some("a"), Busy::Speaks, Zeros);
-        side.turns(205.0, Some("b"), Busy::Speaks, Zeros);
+        side.turns(204.0, Some("b"), Busy::Speaks, Zeros);
         let last: Vec<_> = side.opened().into_iter().rev().take(2).collect();
-        assert_eq!(last, ["b at 204", "b at 200"], "another one is new");
+        assert_eq!(last, ["b at 201", "b at 200"], "another one is new");
+    }
+
+    #[test]
+    fn a_long_silence_leaves_no_pause_for_whoever_speaks_after_it() {
+        let mut side = Side::new(OTHERS);
+        side.turns(106.0, Some("a"), true, Zeros);
+        side.turns(107.0, Some("a"), Busy::Speaks, Zeros);
+        assert_eq!(side.opened(), at([0.0, 15.0, 45.0, 75.0, 105.0, 106.5]));
+    }
+
+    #[test]
+    fn a_tap_in_which_a_sound_breaks_off_is_opened_again_at_once() {
+        let mut side = Side::new(OTHERS);
+        side.turns(5.0, Some("a"), true, Loud);
+        side.turns(8.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened(), at([0.0, 5.0]), "it was heard last at 4.5, and the new one never");
+        side.turns(20.0, Some("a"), true, Sound);
+        side.turns(34.0, Some("a"), true, Zeros);
+        side.turns(36.0, Some("a"), true, Loud);
+        side.turns(40.0, Some("a"), false, Zeros);
+        assert_eq!(side.opened().len(), 2, "one that fades can be over, and so can one that Slack ends");
+        side.turns(42.0, Some("a"), true, Loud);
+        side.turns(42.5, Some("a"), true, Zeros);
+        side.turns(43.5, Some("a"), true, Loud);
+        side.turns(47.0, Some("a"), true, Zeros);
+        assert_eq!(side.opened()[2..], at([42.0, 46.0]), "but not all the time");
+        let mut microphone = Side::new(USER);
+        microphone.turns(5.0, Some("a"), true, Loud);
+        microphone.turns(10.0, Some("a"), true, Zeros);
+        assert_eq!(microphone.opened(), at([0.0, 9.5]), "a microphone can have a switch of its own");
     }
 
     #[test]
@@ -453,9 +510,12 @@ mod tests {
             side.turns(begins + 10.0, Some("a"), true, Zeros);
         }
         assert_eq!(side.opened(), at([0.0]));
-        side.turns(42.0, Some("a"), Busy::Speaks, Zeros);
-        side.turns(44.0, Some("a"), false, Zeros);
-        side.turns(46.0, Some("a"), Busy::Speaks, Zeros);
+        side.turns(40.5, Some("a"), true, Sound);
+        side.turns(41.5, Some("a"), true, Zeros);
+        side.turns(45.0, Some("a"), Busy::Speaks, Zeros);
+        assert_eq!(side.opened(), at([0.0]), "also when they are shown only a second after a remark");
+        side.turns(45.5, Some("a"), false, Zeros);
+        side.turns(46.5, Some("a"), Busy::Speaks, Zeros);
         assert_eq!(side.opened(), at([0.0]), "and when Slack plays nothing");
     }
 

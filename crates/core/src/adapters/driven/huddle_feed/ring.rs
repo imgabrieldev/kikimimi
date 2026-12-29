@@ -26,6 +26,8 @@ pub struct Given {
     pub samples: u64,
     /// Those that are not exactly zero. A living microphone always has some noise in it.
     pub sounds: u64,
+    /// The last one of those. A sound that ends by itself has faded by then.
+    pub last: i16,
 }
 
 struct Mark {
@@ -45,6 +47,7 @@ struct Ring {
     samples_taken: AtomicUsize,
     given: AtomicU64,
     sounds: AtomicU64,
+    last: AtomicI16,
 }
 
 /// For the device's thread.
@@ -78,6 +81,7 @@ fn with_room(samples: usize) -> (Writer, Reader, Gauge) {
         samples_taken: AtomicUsize::new(0),
         given: AtomicU64::new(0),
         sounds: AtomicU64::new(0),
+        last: AtomicI16::new(0),
     });
     let writer = Writer { ring: ring.clone(), marked: 0, written: 0 };
     let reader = Reader { ring: ring.clone(), marks_taken: 0, samples_taken: 0 };
@@ -95,9 +99,13 @@ impl Writer {
         let mut places = after.iter().chain(before).take(if has_room { count } else { 0 });
         let mut sounds = 0;
         for sample in run {
-            sounds += u64::from(sample != 0.0);
+            let kept = in_16_bits(sample);
+            if sample != 0.0 {
+                sounds += 1;
+                ring.last.store(kept, Ordering::Relaxed);
+            }
             if let Some(place) = places.next() {
-                place.store(in_16_bits(sample), Ordering::Relaxed);
+                place.store(kept, Ordering::Relaxed);
             }
         }
         ring.given.fetch_add(count as u64, Ordering::Relaxed);
@@ -149,7 +157,11 @@ impl Reader {
 
 impl Gauge {
     pub fn given(&self) -> Given {
-        Given { samples: self.0.given.load(Ordering::Relaxed), sounds: self.0.sounds.load(Ordering::Relaxed) }
+        Given {
+            samples: self.0.given.load(Ordering::Relaxed),
+            sounds: self.0.sounds.load(Ordering::Relaxed),
+            last: self.0.last.load(Ordering::Relaxed),
+        }
     }
 }
 
@@ -247,9 +259,12 @@ mod tests {
         let (mut writer, _reader, gauge) = with_room(100);
         assert_eq!(gauge.given(), Given::default());
         writer.write(None, 1, [0.0, -0.0, 1e-9].into_iter());
-        assert_eq!(gauge.given(), Given { samples: 3, sounds: 1 });
+        assert_eq!(gauge.given(), Given { samples: 3, sounds: 1, last: 0 });
         write(&mut writer, 1, 200);
-        assert_eq!(gauge.given(), Given { samples: 203, sounds: 201 });
+        assert_eq!(gauge.given(), Given { samples: 203, sounds: 201, last: 1 });
+        writer.write(None, 1, [0.5, -0.5, 0.0].into_iter());
+        writer.write(None, 1, [0.0; 3].into_iter());
+        assert_eq!(gauge.given().last, -16_384, "zeros after a sound leave it as it was");
     }
 
     #[test]
