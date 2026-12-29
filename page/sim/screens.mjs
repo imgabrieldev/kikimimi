@@ -221,8 +221,12 @@ await page.keyboard.press("ControlOrMeta+a");
 await page.keyboard.type("Orçamento de março");
 await page.keyboard.press("Enter");
 await until("the new title is kept", async () => (await desk("recordings")).some((r) => r.title === "Orçamento de março"));
+// Its text comes once more with the new title, and until then there is nothing to copy.
+await page.waitForTimeout(1000);
 await page.click("#copy");
-await until("the transcript is copied", async () => (await page.evaluate(() => navigator.clipboard.readText())).includes("Certo, eu vejo com a Bia."));
+// The clipboard is read after the button says that it was written: Chromium never answers whoever reads it meanwhile.
+await until("the button says that the transcript is copied", async () => (await text("#copy-t")) === "Copiada");
+expect((await page.evaluate(() => navigator.clipboard.readText())).includes("Certo, eu vejo com a Bia."), "the transcript is copied");
 await page.fill("#find", "segund");
 expect((await page.locator("#lines .ln").count()) === 0 && (await page.isVisible("#no-match")), "a search with no match says so");
 await page.fill("#find", "second");

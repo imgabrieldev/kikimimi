@@ -18,8 +18,9 @@ work=$(mktemp -d)
 app=/Applications/Kikimimi.app slack=/Applications/Slack.app
 data="$HOME/Library/Application Support/dev.imgabriel.meeting-recorder"
 
+command -v ffmpeg > /dev/null || brew install --quiet ffmpeg
 # What is played goes straight into the microphone, as it does without headphones.
-brew install --quiet ffmpeg switchaudio-osx blackhole-2ch
+brew install --quiet switchaudio-osx blackhole-2ch
 sudo killall coreaudiod
 sleep 5
 for kind in output input; do SwitchAudioSource -t "$kind" -s "BlackHole 2ch"; done
@@ -77,8 +78,9 @@ says "Ana Lima" "Bom dia, gente. Hoje nós vamos fechar o painel novo e depois o
 says "Davi" "Pode deixar comigo. Eu termino o relatório até o fim da tarde e mando para vocês antes do jantar."
 says "Caio Reis" "Perfeito. Então amanhã a gente apresenta o resultado para o cliente e combina os próximos passos."
 says "Ana Lima" "Combinado. Obrigada pela ajuda de todos, e até a próxima semana."
-# The user has closed the huddle's window and is still in it. Nobody can tell who this is.
-says "Others" "Só mais uma coisa: a reunião de sexta mudou para as dez e meia da manhã."
+# The user has closed the huddle's window and is still in it. Nobody can tell who this is. No sentence has a number: the
+# model writes some of them as figures.
+says "Others" "Só mais uma coisa: eu vou chegar um pouco mais tarde amanhã, mas podem começar sem mim."
 node page/sim/huddle.mjs write "$work/says" "$work/huddle.json"
 
 failures=0

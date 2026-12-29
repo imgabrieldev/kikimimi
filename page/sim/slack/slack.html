@@ -15,6 +15,8 @@
   const passed = (ms) => new Promise((done) => setTimeout(done, ms));
   /** Slack shows this late that somebody speaks, and goes on showing it for so long. */
   const LATE_MS = 500, ON_MS = 1500;
+  /** Nobody speaks in the very moment a huddle begins. */
+  const FIRST_MS = 2000;
 
   /** The others are played by this app. The user speaks into the microphone, so another program plays them. */
   const play = (who, sound) => new Promise((done, failed) => {
@@ -31,6 +33,7 @@
     bar.hidden = false;
     try {
       const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+      await passed(FIRST_MS);
       for (const { who, sound } of says) {
         if (!people.includes(who)) ipcRenderer.send("close");
         const shown = passed(LATE_MS).then(() => ipcRenderer.send("shows", who, true));
