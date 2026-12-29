@@ -17,6 +17,9 @@ use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
 use recorder_core::adapters::driven::downloads::FolderDownloads;
+#[cfg(target_os = "macos")]
+use recorder_core::adapters::driven::huddle_feed::mac::MacHuddles;
+#[cfg(not(target_os = "macos"))]
 use recorder_core::adapters::driven::huddle_feed::memory::MemoryHuddles;
 use recorder_core::adapters::driven::media_finisher::command::CommandFinisher;
 use recorder_core::adapters::driven::messenger::discord::Discord;
@@ -25,15 +28,27 @@ use recorder_core::adapters::driven::outbox_store::FileOutbox;
 use recorder_core::adapters::driven::recording_store::folder::FolderRecordingStore;
 use recorder_core::adapters::driven::schedule::google::{Endpoints, GoogleSchedule};
 use recorder_core::adapters::driven::settings_store::FileSettings;
-use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
+use recorder_core::adapters::driven::transcriber::parakeet::{self, Parakeet};
 use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::language::{spoken, Language};
+use recorder_core::ports::driven::huddle_feed::HuddleFeed;
 use tauri::{AppHandle, Manager};
 
 const AGENDA_EVERY: Duration = Duration::from_secs(5 * 60);
 /// A backup folder that was not there may be back.
 const BACKUP_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// Slack's app, on a system where one app can hear another.
+#[cfg(target_os = "macos")]
+fn slack(data: &Path) -> Arc<dyn HuddleFeed> {
+    Arc::new(MacHuddles::new(data.join("slack-windows.txt")))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn slack(_data: &Path) -> Arc<dyn HuddleFeed> {
+    Arc::new(MemoryHuddles::default())
+}
 
 fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path) -> Result<Arc<Desk>, String> {
     let recordings = data.join("recordings");
@@ -60,8 +75,8 @@ fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path) -> Result<Ar
         outbox: Arc::new(FileOutbox(data.join("sending.json"))),
         maker: Arc::new(FfmpegVideoMaker::new(&recordings, data.join("sending"))),
         downloads: Arc::new(FolderDownloads::new(app.path().download_dir().map_err(|e| e.to_string())?)),
-        huddles: Arc::new(MemoryHuddles::default()),
-        transcriber: Arc::new(MemoryTranscriber::default()),
+        huddles: slack(data),
+        transcriber: Arc::new(Parakeet::new(&recordings, data.join("speech"))),
         language: Language::first_of(read.iter().map(String::as_str)),
         spoken: spoken(read.iter().map(String::as_str)),
         discord: Arc::new(Discord::default()),
@@ -101,6 +116,17 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    // The app starts itself once more to write down a huddle, and that one has no window.
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [command, home] = &args[..] {
+        if command == parakeet::COMMAND {
+            if let Err(why) = parakeet::serve(Path::new(home)) {
+                eprintln!("{why}");
+                std::process::exit(2);
+            }
+            return;
+        }
+    }
     let app = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let app = app.on_web_content_process_terminate(pages::lost);
