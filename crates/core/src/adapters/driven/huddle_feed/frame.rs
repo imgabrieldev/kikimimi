@@ -67,6 +67,8 @@ pub struct Scene {
     pub is_part: bool,
     /// Where the huddle is to be seen.
     pub screen: Option<Screen>,
+    /// The window lies in the Dock.
+    pub is_docked: bool,
 }
 
 impl Scene {
@@ -79,7 +81,12 @@ impl Scene {
         let shows = |screen: &&Screen| huddle.within(screen.area).dots() * 2.0 > huddle.dots();
         let screen = screens.iter().find(shows).copied();
         let huddle = screen.map_or(huddle, |screen| huddle.within(screen.area));
-        Self { window, frame, huddle, is_part, screen }
+        Self { window, frame, huddle, is_part, screen, is_docked: false }
+    }
+
+    /// Nobody knows where in the window the huddle is while it lies there.
+    pub fn docked(window: u32, frame: Area) -> Self {
+        Self { is_docked: true, ..Self::new(window, frame, None, &[]) }
     }
 
     /// The part of the desktop that macOS draws for it, counted from the corner of the screen or of the window.
