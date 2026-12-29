@@ -474,6 +474,37 @@ await until("the switch is saved", async () => (await desk("settings")).record_a
 expect((await page.inputValue("#language")) === "pt-BR", "the captions are in the language of where the computer is, unless another is chosen");
 await page.selectOption("#language", "en-US");
 await until("the language is saved", async () => (await desk("settings")).caption_language === "en-US");
+const means = async (choice, start) => (await page.inputValue("#scribe")) === choice && (await text("#scribe-t")).startsWith(start);
+await until("macOS's own is the one that writes, and what it needs is said where it cannot", () => means("apple", "Ela precisa do macOS 26. No lugar dela, o Kikimimi transcreve os huddles"));
+tell({ apple: true });
+await tab("home");
+await tab("settings");
+await until("and that it is ready where it can", () => means("apple", "Pronta. Nas chamadas, as legendas do Meet continuam ligadas"));
+for (const [choice, start] of [["captions", "O Meet escreve as legendas durante a chamada."], ["parakeet", "Pronta. É o Parakeet, da NVIDIA."], ["apple", "Pronta."]]) {
+  await page.selectOption("#scribe", choice);
+  await until(`somebody else can be chosen (${choice})`, async () => (await desk("settings")).transcription === choice && (await means(choice, start)));
+}
+// A call has what Meet wrote during it, and is written down by whoever listens to it. What is heard in it here is the same.
+const [{ id: ofCall }] = await desk("recordings"), { transcript: captions } = await desk("recording", { id: ofCall });
+const heardOf = (isUser) => captions.lines.filter((line) => line.is_self === isUser).flatMap(({ text, start, end }) => {
+  const said = text.split(" "), lasts = (end - start) / said.length;
+  return said.map((one, i) => word(one, Math.round(start + i * lasts), Math.round(start + (i + 1) * lasts)));
+});
+tell({ speech: { others: heardOf(false), user: heardOf(true) } });
+// Who wrote it, for a core that does not say.
+let by = "captions";
+windowAnswers.recording = async (data) => ({ by, ...(await desk("recording", data)) });
+await tab("library");
+if (await page.isVisible("#lib-rec")) await tab("library");
+await openFirst();
+await until("under a transcript is who wrote it", async () => (await text("#words-t")) === "Legendas do Meet" && (await text("#write-down")) === "Transcrever de novo");
+await goTo(10);
+by = "apple";
+await page.click("#write-down");
+await until("and somebody else can", async () => (await text("#words-t")) === "Transcrição da Apple" && (await text("#lamp-b")) === "A transcrição está pronta" && (await desk("recordings"))[0].words.is === "none");
+expect((await page.locator("#lines .ln").count()) > 0 && Math.abs((await at()) - 10) < 0.5, "with the lines in their place, and the recording where it was");
+await shot("recording-written");
+await tab("settings");
 await page.click("#drives button");
 await until("the folder found is chosen by a click", async () => (await desk("settings")).backup_folder.includes("GoogleDrive"));
 expect((await page.inputValue("#look")) === "system", "the app is light or dark as the computer is");
@@ -608,6 +639,14 @@ const fitsEverywhere = async () => {
   windowAnswers.agenda = () => agenda ?? desk("agenda");
   await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
 };
+/** A part of the screen, by day and by night. */
+const looks = async (name, part) => {
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    if (shots) await page.locator(part).screenshot({ path: join(shots, `${name}-${colorScheme}-${await language()}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+};
 /** Whoever has all of a huddle but its pictures: how each answer of macOS looks in the settings, and Home's line. */
 const picturesEverywhere = async () => {
   const has = { can: true, slack: true, sound: "given", microphone: "given", names: "given", picture: "unknown", words: { is: "ready", megabytes: 0 } };
@@ -616,14 +655,6 @@ const picturesEverywhere = async () => {
     windowAnswers.huddles = () => ({ ...has, ...now });
     await page.evaluate(() => window.__shell.on({ kind: "transcription" }));
     await page.waitForTimeout(150);
-  };
-  /** Of one part of the screen, by day and by night. */
-  const looks = async (name, part) => {
-    for (const colorScheme of ["light", "dark"]) {
-      await page.emulateMedia({ colorScheme });
-      if (shots) await page.locator(part).screenshot({ path: join(shots, `${name}-${colorScheme}-${await language()}.png`) });
-    }
-    await page.emulateMedia({ colorScheme: "light" });
   };
   const placeOf = async (what) => { const { x, y } = await page.locator(what).boundingBox(); return `${Math.round(x)} ${Math.round(y)}`; };
   for (const [width, wide] of [[1180, true], [960, true], [959, false], [760, false], [380, false]]) {
@@ -640,6 +671,8 @@ const picturesEverywhere = async () => {
     }
     expect(new Set(places).size === 1, `at ${width} points what stands under the step stays where it is: ${places}`);
     await shape(width, wide);
+    // Whoever has them given is told nothing of them again, and that may still be on its way.
+    await say({});
     await page.evaluate(() => localStorage.removeItem("told of the pictures of huddles"));
     await say({});
     await tab("home");
@@ -654,8 +687,96 @@ const picturesEverywhere = async () => {
   expect((await text("#side .slack small")).length > 0 && !(await page.isVisible("#pictures")), "and not when the app is opened again either");
   delete windowAnswers.huddles;
 };
-await fitsEverywhere();
-await picturesEverywhere();
+const READY = { is: "ready" };
+/** The window as it opens the first time, the narrowest that has its parts side by side, and the smallest there is. */
+const SIZES = [[1180, true], [960, true], [380, false]];
+/** Who writes down what is said: each choice in the settings, however it stands, for whoever has huddles recorded. */
+const choicesEverywhere = async () => {
+  const coming = { is: "coming", share: 42, megabytes: 390 }, unsaid = { megabytes: null };
+  const apples = (apple) => ["apple", { calls: "apple", huddles: "apple", apple, parakeet: READY }];
+  const none = (why, parakeet) => ["apple", { calls: null, huddles: "parakeet", apple: { is: "cannot", why }, parakeet }];
+  const own = (parakeet) => ["parakeet", { calls: "parakeet", huddles: "parakeet", apple: READY, parakeet }];
+  const meets = (parakeet) => ["captions", { calls: null, huddles: "parakeet", apple: READY, parakeet }];
+  const choices = {
+    "apple-ready": apples(READY), "apple-missing": apples({ is: "missing", ...unsaid }), "apple-coming": apples({ ...coming, ...unsaid }), "apple-failed": apples({ ...noModel, ...unsaid }),
+    "apple-system": none("system", READY), "apple-computer": none("computer", coming), "apple-language": none("language", noModel),
+    "own-ready": own(READY), "own-missing": own({ is: "missing", megabytes: 672 }), "own-coming": own(coming), "own-failed": own(noModel),
+    "captions-ready": meets(READY), "captions-coming": meets(coming), "captions-failed": meets(noModel),
+  };
+  for (const [width, wide] of SIZES) {
+    await shape(width, wide, 1300);
+    for (const [name, [chosen, now]] of Object.entries(choices)) {
+      Object.assign(windowAnswers, {
+        settings: async () => ({ ...(await desk("settings")), transcription: chosen }),
+        transcription: () => now,
+        huddles: () => ({ can: true, slack: true, sound: "given", microphone: "given", names: "given", picture: "given", words: now[now.huddles] }),
+      });
+      // The settings are read when they are opened.
+      await tab("home");
+      await tab("settings");
+      await page.waitForTimeout(150);
+      expect((await page.inputValue("#scribe")) === chosen, `the settings show the choice (${name})`);
+      await isInside(`the choice (${name})`, width);
+      await looks(`transcription-${name}-${width}`, "#transcription-card");
+    }
+    await looks(`huddles-unwritten-${width}`, "#huddles-card");
+  }
+  for (const what of ["settings", "transcription", "huddles"]) delete windowAnswers[what];
+};
+/** A call that has its captions, while it is written down and when that goes wrong: in the list, and under its transcript.
+ *  Before that, one that has none. */
+const writingEverywhere = async () => {
+  const [{ id }] = await desk("recordings"), tellWords = (words) => page.evaluate((e) => window.__shell.on(e), { kind: "words", id, words });
+  const heightOf = async (what) => Math.round((await page.locator(what).first().boundingBox()).height);
+  windowAnswers.transcription = () => ({ calls: "apple", huddles: "apple", apple: READY, parakeet: READY });
+  await page.evaluate(() => window.__shell.on({ kind: "transcription" }));
+  const whole = windowAnswers.recording, open = async () => {
+    await tab("library");
+    if (await page.isVisible("#lib-rec")) await tab("library");
+    await openFirst();
+  };
+  for (const [width, wide] of SIZES) {
+    await shape(width, wide);
+    windowAnswers.recording = async (data) => ({ ...(await whole(data)), transcript: { lines: [] }, by: null });
+    await open();
+    await isInside("the page of a call without a transcript", width);
+    await looks(`words-none-${width}`, ".trw");
+    windowAnswers.recording = whole;
+    await open();
+    await tab("home");
+    await page.waitForTimeout(300);
+    const row = await heightOf("#recent .ri");
+    await tellWords({ is: "writing", share: 42 });
+    expect((await heightOf("#recent .ri")) === row && (await page.locator("#recent .ri").first().locator(".strip").isVisible()), `at ${width} points a call keeps its words in the list while it is written down`);
+    await isInside("the list while a call is written down", width);
+    await looks(`home-writing-${width}`, "body");
+    await open();
+    const heights = [];
+    for (const [name, words] of Object.entries({ writing: { is: "writing", share: 42 }, fetching: { is: "fetching" }, rest: { is: "none" }, failed: { is: "failed", why: { kind: "disk_full" } } })) {
+      await tellWords(words);
+      await page.waitForTimeout(300);
+      heights.push(await heightOf("#words"));
+      await isInside(`the page of a call (${name})`, width);
+      await looks(`words-${name}-${width}`, ".trw");
+    }
+    expect(new Set(heights).size === 1, `at ${width} points nothing moves under a transcript when that changes: ${heights}`);
+    const box = page.locator(wide ? "#lines" : "#main"), isAt = () => box.evaluate((e) => e.scrollTop);
+    await box.evaluate((e) => { e.scrollTop = 40; });
+    const was = await isAt();
+    await tellWords({ is: "writing", share: 99 });
+    await tellWords({ is: "none" });
+    await page.waitForTimeout(500);
+    expect((await isAt()) === was, `at ${width} points whoever reads stays where they were when the words come: ${was}, ${await isAt()}`);
+  }
+  delete windowAnswers.transcription;
+};
+const everywhere = async () => {
+  await fitsEverywhere();
+  await picturesEverywhere();
+  await choicesEverywhere();
+  await writingEverywhere();
+};
+await everywhere();
 
 await page.setViewportSize({ width: 1360, height: 860 });
 await tab("settings");
@@ -664,9 +785,8 @@ await until("the app opens again in English", async () => (await page.getAttribu
 expect((await desk("settings")).language === "en", "which it will be the next time too");
 await until("where it was", () => page.isVisible("#settings"));
 expect((await page.locator("[role=tab] span").allInnerTexts()).join() === "Home,Call,Recordings,Meetings,Settings", "with its tabs in English");
-await until("and what it records is said in English", async () => (await text("#lamp-b")).startsWith("Recording 01:") && /^Goes to daily.* when it ends\.$/.test(await text("#lamp-s")));
-await fitsEverywhere();
-await picturesEverywhere();
+await until("and what it records is said in English", async () => /^Recording \d\d:\d\d/.test(await text("#lamp-b")) && /^Goes to daily.* when it ends\.$/.test(await text("#lamp-s")));
+await everywhere();
 
 await page.setViewportSize({ width: 1360, height: 860 });
 await tab("settings");
