@@ -108,7 +108,7 @@ export const PORTUGUESE = {
   'To know who is speaking: what stands in Slack’s window. macOS calls that Accessibility. If Kikimimi is on there already, turn it off and on again.': 'Para saber quem está falando: o que aparece na janela do Slack. O macOS chama isso de Acessibilidade. Se o Kikimimi já estiver ligado lá, desligue e ligue de novo.',
   'Allow': 'Permitir',
   'Open System Settings': 'Abrir Ajustes do Sistema',
-  'Every huddle is recorded while Kikimimi is open, also with its window closed. To have it open together with the Mac, right-click its icon in the Dock and choose Options, Open at Login.': 'Todo huddle é gravado enquanto o Kikimimi estiver aberto, mesmo com a janela fechada. Para ele abrir junto com o Mac, clique com o botão direito no ícone dele no Dock e, em Opções, escolha abrir ao iniciar a sessão.',
+  'Every huddle with somebody else in it is recorded while Kikimimi is open, also with its window closed. To have it open together with the Mac, right-click its icon in the Dock and choose Options, Open at Login.': 'Todo huddle com mais alguém é gravado enquanto o Kikimimi estiver aberto, mesmo com a janela fechada. Para ele abrir junto com o Mac, clique com o botão direito no ícone dele no Dock e, em Opções, escolha abrir ao iniciar a sessão.',
   'The speech model is fetched once, by itself: {size}.': 'O modelo de fala é baixado uma vez só, sozinho: {size}.',
   'Fetching the speech model, {n}%. Still to come: {size}.': 'Baixando o modelo de fala, {n}%. Ainda falta: {size}.',
   'The speech model could not be fetched. {why} The app tries again by itself.': 'Não foi possível baixar o modelo de fala. {why} O app tenta de novo sozinho.',

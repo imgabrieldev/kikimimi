@@ -202,7 +202,7 @@ it("shows what is left to allow, to the eyes and to the ears, and no steps when 
   }
   await shown(SET_UP);
   assert.deepEqual(seen(), [false, true]);
-  assert.match(text("#huddles-ready"), /^Todo huddle é gravado enquanto o Kikimimi estiver aberto, mesmo com a janela fechada\./);
+  assert.match(text("#huddles-ready"), /^Todo huddle com mais alguém é gravado enquanto o Kikimimi estiver aberto, mesmo com a janela fechada\./);
 });
 
 it("asks for one thing at a time, and leads to the System Settings when macOS does not ask again", async () => {

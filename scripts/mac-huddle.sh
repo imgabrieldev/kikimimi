@@ -165,7 +165,7 @@ round() {
   sleep 5
   screencapture -x "$out/$1-settings.png" || true
   parts > "$out/$1-settings.txt" || true
-  grep -q "Every huddle is recorded" "$out/$1-settings.txt" || wrong "the settings did not open"
+  grep -q "Every huddle with somebody else" "$out/$1-settings.txt" || wrong "the settings did not open"
   ditto "$data/recordings" "$out/$1" || true
   pkill -x Kikimimi || wrong "the app was not open any more"
   rm -rf "$data/recordings" "$data/slack-windows.txt"
