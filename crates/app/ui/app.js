@@ -453,8 +453,10 @@ let readings = 0;
 async function readRec(item) {
   const mine = ++readings, opened = await ask('recording', { id: item.id });
   if (state.current !== item || mine !== readings) return false;
+  const faces = opened.faces.map((face) => ({ ...face, picture: face.picture && srcOf(face.picture) }));
   // Whatever plays goes on.
-  if (!state.opened?.files.length) player.open(opened.recording, opened.files.map(srcOf));
+  if (state.opened?.files.length) player.meet(faces);
+  else player.open(opened.recording, opened.files.map(srcOf), faces, opened.screens);
   state.opened = opened;
   // The list may have it from before its two sides were one sound.
   if (opened.files.length) item.bytes = opened.recording.tracks.reduce((all, { bytes }) => all + bytes, 0);

@@ -60,7 +60,7 @@ const answers = {
   recording: (asked) => ({
     recording: { id, title: "", duration: 1_560_000, tracks: [], tiles: [], problems: asked.id === huddle ? ["Nothing was heard of the others."] : ["camera-00 stopped giving pieces. Its recorder was started again."] },
     transcript: { lines: asked.id === id ? [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }, { speaker: "x", is_self: true, start: 3000, end: 4000, text: "Hi." }] : [] },
-    files: [], deliveries: [],
+    files: [], faces: [], screens: [], deliveries: [],
   }),
   sending: { can_make: false, channels: [channel], meetings: [{ code: "abc-defg-hij", title: "Weekly", rhythm: { every: "day" }, minute: 690, days: 4, last: now, channel: channel.id, transcript: true, last_sent: null }] },
   drives: ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],

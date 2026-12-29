@@ -188,7 +188,7 @@ await page.locator("#days .rc").last().click();
 await until("the recording opens", async () => (await page.locator(".cell").count()) > 0);
 const at = () => page.evaluate(async () => (await import("./app.js")).player.currentTime);
 await until("a result opens at the words found", async () => Math.abs((await at()) - 10.3) < 1.5);
-expect((await page.locator("#lines .ln").count()) === 7, "the transcript has its seven lines");
+expect((await page.locator("#lines .ln").count()) === 8, "the transcript has its eight lines");
 expect((await text("#lines")).includes("Você"), "the user's own lines say Você");
 await page.waitForTimeout(800);
 await shot("recording-paused");
@@ -198,7 +198,8 @@ await page.waitForTimeout(4000);
 const drift = await page.evaluate(async () => (await import("./app.js")).player.drift());
 console.log("cameras against the sound, in ms:", JSON.stringify(drift));
 expect(drift.length === 3 && drift.every(([, ms]) => Math.abs(ms) <= 100), `the three cameras play in step: ${JSON.stringify(drift)}`);
-expect((await page.locator(".cell:visible").count()) === 3, "the three cameras are in sight");
+const inSight = () => page.locator(".cell:visible").count();
+expect((await page.locator(".cell:visible video.on").count()) === 3 && (await inSight()) === 4, "the three cameras are in sight, and who has none");
 expect((await page.locator("#lines .ln.cur").count()) === 1, "the line being said is marked");
 await shot("recording-playing");
 await page.locator(".cell:visible").first().click();
@@ -206,12 +207,25 @@ await until("a click puts one person in front", () => page.isVisible("#mosaic.so
 await shot("recording-solo");
 await page.locator(".cell.main").click();
 
-// The seat changes hands at 12 s, and the tile is named for who is in it. My camera is off from 14 to 18 s.
-await page.evaluate(async () => { (await import("./app.js")).player.currentTime = 15.5; });
+// The seat changes hands at 12 s, and the tile is named for who is in it. My camera is off from 14 to 18 s, and Duda, who
+// has none, speaks then and leaves at 19 s.
+const goTo = (seconds) => page.evaluate(async (to) => { (await import("./app.js")).player.currentTime = to; }, seconds);
+const names = async () => (await page.locator(".cell:visible .nm").allInnerTexts()).sort().join();
+await page.click("#pp");
+await goTo(15.6);
 await page.waitForTimeout(1200);
-const names = async () => (await page.locator(".cell:visible span").allInnerTexts()).sort().join();
-expect((await names()).includes("Ana Lima") && !(await names()).includes("Você"), `at 15.5 s the tiles are ${await names()}`);
-await page.evaluate(async () => { (await import("./app.js")).player.currentTime = 22; });
+expect((await names()) === "Ana Lima,Caio Reis,Duda Ramos,Você", `at 15.6 s the tiles are ${await names()}`);
+const cell = (name) => page.locator(".cell:visible", { hasText: name });
+expect(await cell("Duda Ramos").locator("img").evaluate((image) => image.naturalWidth === 256), "who has a picture in Meet is there with it");
+expect(await cell("Você").locator(".av svg").isVisible(), "and I am a face while my camera is off");
+expect((await page.locator(".cell.speaks:visible .nm").allInnerTexts()).join() === "Duda Ramos", "whoever speaks is marked, and nobody else");
+await shot("recording-faces");
+await cell("Duda Ramos").click();
+await until("a face can be in front as a camera can", async () => (await page.locator(".cell.main .nm").innerText()) === "Duda Ramos");
+await shot("recording-face-solo");
+await cell("Duda Ramos").click();
+await page.click("#pp");
+await goTo(22);
 await until("Caio and I are back at 22 s", async () => (await names()) === "Ana Lima,Caio Reis,Você");
 await until("the call ends where it ended, and not where the files do", async () => (await page.evaluate(async () => { const { player } = await import("./app.js"); return player.paused && Math.abs(player.currentTime - player.duration) < 0.2; })));
 expect((await text("#t-now")) === (await text("#t-all")), `and says so: ${await text(".ctl .t")}`);
@@ -323,7 +337,7 @@ if (kept.length > 1) {
   await until("the list is whole again", async () => (await page.locator("#days .rc").count()) === kept.length - 1);
   await page.locator("#days .rc").first().click();
   await page.waitForTimeout(1500);
-  expect((await page.locator(".cell:visible").count()) === 3, "a recording opens with its pictures in sight");
+  expect((await inSight()) === 4, "a recording opens with everybody in sight");
   expect((await text("#notes")).includes("retomada"), "what went wrong in a recording is said");
   await shot("recording-other");
 }
@@ -377,6 +391,10 @@ clearInterval(over);
 expect(/Ana Lima\s+Vamos publicar hoje\?\s+[\s\S]*Você\s+Vamos sim\./.test(await text("#lines")), `each with who said it: ${await text("#lines")}`);
 const lasts = () => page.evaluate(async () => (await import("./app.js")).player.duration);
 await until("and both sides as one sound", async () => Math.abs((await lasts()) - 4) < 0.5 && (await desk("recording", { id: (await desk("recordings"))[0].id })).files.length === 1);
+expect((await names()) === "Ana Lima,Você", `and everybody who was in it: ${await names()}`);
+// What Slack showed is no more what marks them. It was their words that came.
+await until("whoever speaks is marked by the words", async () => (await page.locator(".cell.speaks").count()) === 0);
+await page.waitForTimeout(500);
 await shot("huddle");
 await desk("delete", { id: (await desk("recordings"))[0].id });
 await tab("home");
@@ -405,6 +423,8 @@ expect((await ground()) !== byDay, "the page follows the window into the dark");
 await tab("library");
 if (await page.isVisible("#lib-rec")) await tab("library");
 await openFirst();
+await goTo(15.6);
+await page.waitForTimeout(1200);
 await shot("dark-recording");
 await tab("library");
 for (const name of TABS) {

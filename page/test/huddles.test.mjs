@@ -22,7 +22,7 @@ const CALL = item("20261223T103000Z-abc-defg-hij", { code: "abc-defg-hij", title
 const WITH_CAMERA = { ...CALL, id: "20261222T103000Z-abc-defg-hij", cover: "cover" };
 const DAILY = { id: "discord-1", service: "discord", name: "daily", team: "", private: false, limit: 1e7 };
 const track = (name, media) => ({ name, media, mime: "video/mp4", offset: 0, end: 25 * MINUTE, bytes: 10 });
-const opened = { recording: { duration: 25 * MINUTE, problems: [], tracks: [], tiles: [] }, transcript: { lines: LINES }, files: [], deliveries: [] };
+const opened = { recording: { duration: 25 * MINUTE, problems: [], tracks: [], tiles: [] }, transcript: { lines: LINES }, files: [], faces: [], screens: [], deliveries: [] };
 
 const answers = {};
 const first = {
@@ -568,6 +568,19 @@ it("puts the transcript in the page that is open as soon as it is there, and tak
   $("#lamp-k").click();
   await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
   assert.equal(text("#lamp-b"), "Não está gravando", "and it is said once");
+});
+
+it("marks who speaks by the words as soon as they are there", async () => {
+  const sound = { recording: { ...opened.recording, tracks: [track("sound", "sound")] }, files: ["a"] };
+  const ana = { name: "Ana Lima", is_user: false, here: [[0, 60_000]], speaks: [], picture: "/recordings/face-00.jpg" };
+  await open({ ...NEW, words: writes(98) }, { ...sound, faces: [ana] });
+  player.currentTime = 7;
+  const cell = $("#mosaic .cell"), speaks = () => cell.classList.contains("speaks");
+  assert.deepEqual([cell.querySelector("img").src, speaks()], ["http://localhost//recordings/face-00.jpg", false]);
+  answers.recording = { ...opened, ...sound, faces: [{ ...ana, speaks: [[6000, 9000]] }] };
+  await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
+  player.currentTime = 7;
+  assert.deepEqual([speaks(), $("#mosaic .cell") === cell], [true, true]);
 });
 
 it("keeps what a recording holds off the page of another one, when the user leaves before the app answers", async () => {
