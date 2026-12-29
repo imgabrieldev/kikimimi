@@ -4,12 +4,15 @@
 //   npm run screens -- <folder of recordings> [--shots=<folder>]
 //
 // It takes two calls: one of `scripts/simulate.sh --keep=<folder>`, and then another with `--dead`.
+import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { openApp } from "./app.mjs";
 import { channels, TOKEN, WEBHOOK } from "./channel.mjs";
 
+const run = promisify(execFile);
 const [source, ...flags] = process.argv.slice(2);
 const shots = flags.find((f) => f.startsWith("--shots="))?.slice(8);
 if (shots) await mkdir(shots, { recursive: true });
@@ -404,7 +407,25 @@ expect(/Ana Lima\s+Vamos publicar hoje\?\s+[\s\S]*Você\s+Vamos sim\./.test(awai
 const lasts = () => page.evaluate(async () => (await import("./app.js")).player.duration);
 await until("and both sides as one sound", async () => Math.abs((await lasts()) - 4) < 0.5 && (await desk("recording", { id: (await desk("recordings"))[0].id })).files.length === 1);
 await shot("huddle");
-await desk("delete", { id: (await desk("recordings"))[0].id });
+// On a Mac it has a film of its window, which here was out of sight for its last two seconds.
+const { id: ofHuddle } = (await desk("recordings"))[0], its = (name) => join(folder, ofHuddle, name);
+const people = ["0x5b8def", "0x58a27c", "0xc07a4a"].map((colour, i) => `drawbox=${140 + i * 560}:360:520:360:${colour}:fill`);
+const drawn = `color=0x2f1b36:s=1920x1080:r=15:d=4,${people}`;
+await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", drawn, "-pix_fmt", "yuv420p", its("window.mp4")]);
+const heard = JSON.parse(await readFile(its("recording.json"), "utf8")), window_gone = [{ from: 2000, to: 4000 }];
+const itsFilm = { name: "window", media: "window", mime: "video/mp4", offset: 0, width: 1920, height: 1080, bytes: 1, end: 4000 };
+await writeFile(its("recording.json"), JSON.stringify({ ...heard, tracks: [...heard.tracks, itsFilm], window_gone }));
+await tab("home");
+await page.locator("#recent .rc").first().click();
+const goTo = (second) => page.evaluate(async (to) => { (await import("./app.js")).player.currentTime = to; }, second);
+const inSight = () => page.locator("#mosaic .cell:visible").count();
+await goTo(1);
+await until("a huddle has the film of its window", async () => (await inSight()) === 1 && (await page.isVisible("#mosaic video.on")));
+await page.waitForTimeout(500);
+await shot("huddle-film");
+await goTo(3);
+await until("and nothing where the window was out of sight", async () => (await inSight()) === 0);
+await desk("delete", { id: ofHuddle });
 await tab("home");
 await until("and it can be deleted as any other", async () => !(await text("#recent")).includes("#deploy"));
 

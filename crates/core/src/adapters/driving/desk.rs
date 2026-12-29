@@ -622,10 +622,10 @@ impl Desk {
         Ok(items.collect())
     }
 
-    /// The camera that stands for a recording in the list: somebody else's, when there is one.
+    /// The file whose picture stands for a recording in the list: somebody else's camera, when there is one.
     fn cover(&self, recording: &Recording) -> Option<PathBuf> {
         let of = |media| recording.tracks.iter().find(|track| track.media == media && track.bytes > 0);
-        let track = of(TrackMedia::Camera).or_else(|| of(TrackMedia::OwnCamera))?;
+        let track = [TrackMedia::Camera, TrackMedia::OwnCamera, TrackMedia::Window].into_iter().find_map(of)?;
         Some(self.file(&recording.id, &track.file_name()))
     }
 

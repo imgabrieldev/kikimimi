@@ -33,6 +33,7 @@ use recorder_core::domain::recording::{Recording, RecordingId, RecordingState, T
 use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::speech::{Speech, Word};
 use recorder_core::domain::transcript::{Line, Transcript};
+use recorder_core::domain::video::Size;
 use recorder_core::ports::driven::huddle_feed::{Access, HuddleFeed, Leave, Need};
 use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
@@ -1184,6 +1185,30 @@ fn a_call_is_told_to_the_screens_and_ends_in_the_list() {
     assert_ne!(b.ask("disconnect-agenda", Value::Null).unwrap()["from"], "calendar");
     b.ask("page-for-key", json!({ "service": "slack" })).unwrap();
     assert!(b.told.lock().unwrap().iter().any(|what| what["shown"].is_string()));
+}
+
+#[test]
+fn what_stands_for_a_recording_is_a_camera_or_a_huddles_window() {
+    let cover = |media: &[TrackMedia]| {
+        let store = MemoryRecordingStore::default();
+        let mut one = Recording::begin(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), "Weekly".into(), T0);
+        one.state = RecordingState::Finished;
+        let size = Size { width: 1280, height: 720 };
+        let track = |media: &TrackMedia| Track {
+            media: *media,
+            bytes: 1,
+            ..Track::of_window(format!("{media:?}").to_lowercase(), size, 0)
+        };
+        one.tracks = media.iter().map(track).collect();
+        store.create(&one).unwrap();
+        let list = bench(store).ask("recordings", Value::Null).unwrap();
+        list[0]["cover"].as_str().map(|path| path.rsplit('/').next().unwrap().to_string())
+    };
+    use TrackMedia::{Camera, OwnCamera, Sound};
+    assert_eq!(cover(&[Sound]), None);
+    assert_eq!(cover(&[Sound, OwnCamera, Camera]).as_deref(), Some("camera.mp4"), "somebody else's, when there is one");
+    assert_eq!(cover(&[Sound, OwnCamera]).as_deref(), Some("owncamera.mp4"));
+    assert_eq!(cover(&[Sound, TrackMedia::Window]).as_deref(), Some("window.mp4"));
 }
 
 #[test]

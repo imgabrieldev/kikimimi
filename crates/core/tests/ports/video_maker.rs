@@ -8,7 +8,7 @@ use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::domain::feed::TrackMedia;
 use recorder_core::domain::outbox::Trouble;
 use recorder_core::domain::recording::{Recording, Track};
-use recorder_core::domain::video::{plan, Plan, Stretch};
+use recorder_core::domain::video::{plan, Plan, Size, Stretch};
 use recorder_core::ports::driven::video_maker::{VideoError, VideoMaker, VideoOrder};
 use recorder_core::ports::driven::Content;
 
@@ -189,6 +189,27 @@ fn the_cameras_that_are_on_share_the_picture() {
         assert_eq!([colour(video, both, 0.25, 0.4), colour(video, both, 0.75, 0.4)], ["Ana", "Bia"], "{both}");
         assert_eq!(colour(video, both, 0.5, 0.05), "nobody");
     }
+}
+
+#[test]
+fn the_film_of_a_huddles_window_is_the_picture_until_the_window_is_gone() {
+    let bench = Bench::new();
+    let mut call = call();
+    call.tracks.truncate(1);
+    call.tracks.push(Track::of_window("window".into(), Size { width: 1920, height: 1080 }, 1000));
+    call.tracks[1].end = LENGTH;
+    // It is red, and blue from its fourth second on.
+    let film = "color=red:s=1920x1080:r=15:d=7,drawbox=c=blue:t=fill:enable='gte(t,4)'";
+    let file = bench.file("window.mp4");
+    ffmpeg(&["-f", "lavfi", "-i", film, "-c:v", "libx264", "-pix_fmt", "yuv420p", file.to_str().unwrap()]);
+    call.window_gone = vec![Stretch { from: 3000, to: 4500 }];
+    let video = &bench.make(&call, &whole(), &[])[0];
+    assert!((length(video) - 8.0).abs() < 0.1, "{}", length(video));
+    for (at, whose) in [(1.2, "Ana"), (2.8, "Ana"), (4.7, "Ana"), (5.2, "Bia"), (7.8, "Bia")] {
+        let corners = [(0.02, 0.02), (0.98, 0.02), (0.5, 0.5), (0.98, 0.98)].map(|(x, y)| colour(video, at, x, y));
+        assert_eq!(corners, [whose; 4], "at {at}");
+    }
+    assert_eq!([0.5, 3.2, 4.3].map(|at| colour(video, at, 0.5, 0.5)), ["nobody"; 3]);
 }
 
 #[test]

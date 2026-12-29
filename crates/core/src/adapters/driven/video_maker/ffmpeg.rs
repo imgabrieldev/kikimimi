@@ -155,8 +155,9 @@ impl<'a> Job<'a> {
         go_on: &'a dyn Fn(u32) -> bool,
     ) -> Result<Self, VideoError> {
         let (mut looks, mut starts) = (BTreeMap::new(), BTreeMap::new());
-        let is_camera = |track: &&Track| matches!(track.media, TrackMedia::Camera | TrackMedia::OwnCamera);
-        for track in order.recording.tracks.iter().filter(is_camera) {
+        let has_pictures =
+            |track: &&Track| matches!(track.media, TrackMedia::Camera | TrackMedia::OwnCamera | TrackMedia::Window);
+        for track in order.recording.tracks.iter().filter(has_pictures) {
             if !go_on(0) {
                 return Err(VideoError::Stopped);
             }

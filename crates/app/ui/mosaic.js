@@ -1,6 +1,7 @@
 // Plays the files of one call as one recording: the sound is the clock, and each camera is put in step
 // with it. A tile's speed is never changed to catch up, because that makes it worse: a tile that is off is
-// placed again and then left alone for a moment.
+// placed again and then left alone for a moment. A huddle has no files of its cameras, but a film of its window. That
+// goes on while the window is out of sight, with the picture that was the last one, and is not shown for as long.
 
 import { isHuddle } from './huddles.js';
 import { t } from './language.js';
@@ -71,9 +72,10 @@ async function prime(file) {
 
 /** One tile: every file of one camera. My own cameras share one, since only one is on at a time. */
 class Cell {
-  constructor(key, own) {
+  constructor(key, own, isWindow) {
     this.key = key;
     this.own = own;
+    this.isWindow = isWindow;
     this.files = [];
     this.box = document.createElement('div');
     this.box.className = 'cell';
@@ -84,7 +86,7 @@ class Cell {
 }
 
 export class Mosaic extends EventTarget {
-  #box; #ownName; #sounds = []; #cells = []; #names = []; #main = null;
+  #box; #ownName; #sounds = []; #cells = []; #names = []; #gone = []; #main = null;
   #at = 0; #since = 0; #playing = false; #rate = 1; #muted = false; #timer = 0; #shape = '';
 
   constructor(box, ownName) {
@@ -98,11 +100,12 @@ export class Mosaic extends EventTarget {
     this.close();
     this.duration = recording.duration / 1000;
     this.#names = recording.tiles;
+    this.#gone = recording.window_gone ?? [];
     recording.tracks.forEach((track, i) => {
       if (track.media === 'sound') { this.#sounds.push(new File(track, srcs[i], 'audio')); return; }
       const own = track.media === 'own_camera', key = own ? 'own' : track.name.split('.')[0];
       let cell = this.#cells.find((c) => c.key === key);
-      if (!cell) { cell = new Cell(key, own); this.#cells.push(cell); }
+      if (!cell) { cell = new Cell(key, own, track.media === 'window'); this.#cells.push(cell); }
       const file = new File(track, srcs[i], 'video');
       file.node.muted = true;
       cell.files.push(file);
@@ -110,6 +113,7 @@ export class Mosaic extends EventTarget {
     });
     for (const cell of this.#cells) {
       cell.box.append(cell.label);
+      if (cell.isWindow) continue;
       cell.box.title = t('Click on a person to see them larger');
       cell.box.addEventListener('click', () => { this.#main = this.#main === cell ? null : cell; this.#shape = ''; this.#sync(); });
     }
@@ -210,13 +214,14 @@ export class Mosaic extends EventTarget {
       for (const file of cell.files) file.follow(at, this.#playing, this.#rate);
       cell.label.textContent = cell.own ? this.#ownName : this.#names.filter((n) => n.tile === cell.key && n.at <= at * 1000 + 500).at(-1)?.name ?? '';
     }
-    this.#arrange();
+    this.#arrange(at * 1000);
     if (this.#playing) this.#say('time');
   }
 
   /** Shows who is on now. The others leave the grid, so it never has holes. */
-  #arrange() {
-    const shown = this.#cells.filter((cell) => cell.on), main = shown.includes(this.#main) ? this.#main : null;
+  #arrange(ms) {
+    const isGone = this.#gone.some(({ from, to }) => ms >= from && ms < to);
+    const shown = this.#cells.filter((cell) => cell.on && !(cell.isWindow && isGone)), main = shown.includes(this.#main) ? this.#main : null;
     const shape = shown.map((cell) => cell.key).join() + '|' + (main?.key ?? '');
     if (shape === this.#shape) return;
     this.#shape = shape;

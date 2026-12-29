@@ -1,5 +1,6 @@
 //! What is in the picture of a recording's one video, moment by moment. Who has the camera on shares it, and who has
 //! not leaves no hole, as in the player. A shared screen is one more camera to the recorder, and here it gets the room.
+//! The film of a huddle's window has everybody in it already, and nothing stands beside that.
 
 use std::collections::BTreeMap;
 
@@ -110,7 +111,7 @@ pub fn shots(recording: &Recording, looks: &BTreeMap<String, Look>, own_name: &s
 
 /// When the picture changes, and when each change has settled.
 fn changes(recording: &Recording, looks: &BTreeMap<String, Look>) -> Vec<(OffsetMs, OffsetMs)> {
-    let seen = recording.tracks.iter().flat_map(|track| seen_of(track, looks));
+    let seen = recording.tracks.iter().flat_map(|track| seen_of(recording, track, looks));
     let mut moments: Vec<OffsetMs> = seen.flat_map(|seen| [seen.from, seen.to]).collect();
     moments.extend(recording.tiles.iter().map(|tile| tile.at - NAMED_LATE_MS));
     moments.retain(|at| *at > 0 && *at <= recording.duration - LEAST_SHOT_MS);
@@ -128,10 +129,24 @@ fn changes(recording: &Recording, looks: &BTreeMap<String, Look>) -> Vec<(Offset
 }
 
 /// When a track has something to see, in the call's time.
-fn seen_of<'a>(track: &'a Track, looks: &'a BTreeMap<String, Look>) -> impl Iterator<Item = Stretch> + 'a {
+fn seen_of<'a>(
+    recording: &'a Recording,
+    track: &'a Track,
+    looks: &'a BTreeMap<String, Look>,
+) -> impl Iterator<Item = Stretch> + 'a {
     let look = looks.get(&track.name).filter(|_| track.media != TrackMedia::Sound);
     let in_the_call = move |seen: &Stretch| Stretch { from: track.offset + seen.from, to: track.offset + seen.to };
-    look.into_iter().flat_map(|look| &look.seen).map(in_the_call)
+    // The film of a window goes on while the window is out of sight, with the picture that was the last one.
+    let gone = if track.media == TrackMedia::Window { &recording.window_gone[..] } else { &[] };
+    look.into_iter().flat_map(|look| &look.seen).map(in_the_call).flat_map(|seen| without(seen, gone))
+}
+
+/// What the others leave of a stretch. They are in order and apart from each other.
+fn without(whole: Stretch, others: &[Stretch]) -> Vec<Stretch> {
+    let ends = others.iter().map(|other| other.from).chain([whole.to]);
+    let begins = [whole.from].into_iter().chain(others.iter().map(|other| other.to));
+    let left = begins.zip(ends).map(|(from, to)| Stretch { from: from.max(whole.from), to: to.min(whole.to) });
+    left.filter(|left| left.from < left.to).collect()
 }
 
 /// Who is in sight at a moment. A tile is one picture, however many files it has.
@@ -143,7 +158,7 @@ fn seen_at<'a>(
 ) -> Vec<Seen<'a>> {
     let mut seen: Vec<Seen> = Vec::new();
     for file in &recording.tracks {
-        if !seen_of(file, looks).any(|seen| (seen.from..seen.to).contains(&at)) {
+        if !seen_of(recording, file, looks).any(|seen| (seen.from..seen.to).contains(&at)) {
             continue;
         }
         let own = file.media == TrackMedia::OwnCamera;
@@ -412,6 +427,46 @@ mod tests {
         call.1.remove("camera-00");
         assert_eq!(call.story(), ["0-10000 camera-01"]);
         assert_eq!(Call::of(10_000).story(), ["0-10000 "], "and a call without cameras is one shot of nothing");
+    }
+
+    #[test]
+    fn a_huddles_window_is_the_picture_while_it_is_in_sight() {
+        let mut call = Call::of(100_000).file("window", TrackMedia::Window, SCREEN, 2000, 60_000).file(
+            "window.2",
+            TrackMedia::Window,
+            SCREEN,
+            80_000,
+            100_000,
+        );
+        call.0.window_gone = [(20_000, 30_000), (55_000, 80_500)].map(|(from, to)| Stretch { from, to }).to_vec();
+        assert_eq!(
+            call.story(),
+            [
+                "0-2000 ",
+                "2000-20000 window",
+                "20000-30000 ",
+                "30000-55000 window",
+                "55000-80500 ",
+                "80500-100000 window.2"
+            ]
+        );
+        let shots = call.shots();
+        let window = &shots[3].pictures[0];
+        assert_eq!((window.name.as_str(), window.at), ("", 28_000));
+        assert_eq!(window.place, Place { x: 0, y: 0, width: 1280, height: 720 });
+    }
+
+    #[test]
+    fn what_is_left_of_a_stretch_is_whatever_no_other_one_has() {
+        let left = |others: &[(OffsetMs, OffsetMs)]| {
+            let others: Vec<_> = others.iter().map(|(from, to)| Stretch { from: *from, to: *to }).collect();
+            without(Stretch { from: 10, to: 20 }, &others).iter().map(|left| (left.from, left.to)).collect::<Vec<_>>()
+        };
+        assert_eq!(left(&[]), [(10, 20)]);
+        assert_eq!(left(&[(12, 14), (16, 17)]), [(10, 12), (14, 16), (17, 20)]);
+        assert_eq!(left(&[(0, 5), (8, 11), (19, 30), (40, 50)]), [(11, 19)]);
+        assert_eq!(left(&[(10, 12), (18, 20)]), [(12, 18)]);
+        assert_eq!(left(&[(0, 30)]), []);
     }
 
     #[test]
