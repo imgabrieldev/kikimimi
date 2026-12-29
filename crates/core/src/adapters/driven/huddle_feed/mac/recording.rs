@@ -1,14 +1,15 @@
-//! Both sides of a huddle, from when somebody begins to listen until they stop. Each side opens and closes its devices on
-//! a thread of its own.
+//! Both sides of a huddle and the film of it, from when somebody begins to listen until they stop. Each side opens and
+//! closes its devices on a thread of its own, and the film has one too.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use objc2::rc::autoreleasepool;
 use objc2_core_audio::AudioObjectID;
 
+use super::super::film::{self, Filming, Sight};
 use super::super::ring::Reader;
 use super::super::runs::{HostClock, Line};
 use super::super::threads::Threads;
@@ -17,43 +18,60 @@ use super::clock;
 use super::device::Opened;
 use super::microphone::{self, Microphone};
 use super::permissions::{ask_for_sound, leave};
+use super::picture::Film;
 use super::processes::{slacks, Process};
 use super::tap::{output, Tap, Taps};
-use crate::domain::huddle::{Heard, Side};
+use crate::adapters::driven::clock::SystemClock;
+use crate::domain::huddle::{Caught, Heard, Side};
+use crate::ports::driven::clock::Clock;
 use crate::ports::driven::huddle_feed::{Leave, Need};
 
+/// How often it is seen to that a side is heard.
+const TURN: Duration = Duration::from_millis(500);
 /// What seldom changes is only looked at once in so many turns.
 const SELDOM: usize = 4;
 
 /// The sound that was not taken away yet, of each device that was opened, from the first to the last.
 type Lines = Arc<Mutex<Vec<(Line, Reader)>>>;
 
+/// Where the huddle was last. Whoever looks at Slack's windows puts it there for the film.
+pub type Place = Arc<Mutex<Option<Sight>>>;
+
 pub struct Recording {
     threads: Threads,
     lines: Lines,
+    filmed: Arc<Mutex<Caught>>,
 }
 
 impl Recording {
     /// `None` when the system gives no thread. `others_speak` is what Slack's window shows of the others.
-    pub fn begin(taps: Taps, others_speak: Arc<AtomicBool>) -> Option<Self> {
+    pub fn begin(taps: Taps, others_speak: Arc<AtomicBool>, place: Place) -> Option<Self> {
         let (mut threads, track) = (Threads::new(), Track::new());
         let lines = track.lines.clone();
         let mut others = Others::new(taps, track.clone(), others_speak);
         let mut user = User::new(track);
-        threads.begin(move |turn| autoreleasepool(|_| others.tend(turn)))?;
-        threads.begin(move |turn| autoreleasepool(|_| user.tend(turn)))?;
-        Some(Self { threads, lines })
+        threads.begin(TURN, move |turn| autoreleasepool(|_| others.tend(turn)))?;
+        threads.begin(TURN, move |turn| autoreleasepool(|_| user.tend(turn)))?;
+        let filmed = Arc::default();
+        let mut filming = Filming::<Film>::new(Arc::clone(&filmed));
+        let sight = move || *place.lock().expect("the place's lock");
+        threads.begin(film::TURN, move |_| autoreleasepool(|_| filming.tend(SystemClock.now(), sight())))?;
+        Some(Self { threads, lines, filmed })
     }
 
-    pub fn heard(&self) -> Vec<Heard> {
-        heard(&self.lines)
+    pub fn caught(&self) -> Caught {
+        caught(&self.lines, &self.filmed)
     }
 
     /// Gives what is left. A thread that hangs in the system is left behind, with nothing that another recording uses.
-    pub fn stop(self) -> Vec<Heard> {
+    pub fn stop(self) -> Caught {
         self.threads.stop();
-        heard(&self.lines)
+        caught(&self.lines, &self.filmed)
     }
+}
+
+fn caught(lines: &Lines, filmed: &Mutex<Caught>) -> Caught {
+    Caught { heard: heard(lines), ..std::mem::take(&mut *filmed.lock().expect("the film's lock")) }
 }
 
 /// Takes away what there is, and forgets the devices that are closed.

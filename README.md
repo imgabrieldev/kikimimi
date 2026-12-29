@@ -17,8 +17,8 @@ up to listen.
 ## What it does
 
 - Opens Google Meet inside itself, and makes one video of everybody from each call you take there.
-- Records the huddles of Slack's app by itself: the sound and the words. Cameras and shared screens in a huddle are
-  not recorded yet.
+- Records the huddles of Slack's app by itself: the sound, the words, and the cameras and shared screens that Slack
+  shows.
 - Writes a transcript with everyone's name.
 - Works with several Google accounts at once, and shows the day's meetings of all of them in one list.
 - Sends a recording to a Discord or Slack channel, also by itself for meetings that repeat.
@@ -47,8 +47,8 @@ scripts/install-mac.sh
 The script puts `Kikimimi.app` in `/Applications`. On the first launch:
 
 - Connect your Google account. A passkey does not work inside the app: choose the password.
-- macOS asks for the camera and the microphone. For huddles it also asks to hear what Slack plays and to read its
-  window. Your answers hold for the next versions too.
+- macOS asks for the camera and the microphone. For huddles it also asks to hear what Slack plays, to read its window
+  and to film it. Your answers hold for the next versions too.
 
 **To update**, quit the app with ⌘Q, then run `git pull` and `scripts/install-mac.sh` again.
 

@@ -131,7 +131,7 @@ const { page, origin, desk, close } = await openApp(folder, {
     window: () => ({ wide: true, pad: 0, seq: 1, tab: "home" }), tab: nothing, viewport: nothing, drives: () => [],
     accounts: () => ({ accounts: ACCOUNTS, signing_in: null, waits_for: null, call: null }),
     agenda: () => ({ state: "read", from: "meet", at: NOW - 4 * 60_000, meetings: DAY }),
-    huddles: () => ({ can: true, slack: true, sound: "given", microphone: "given", names: "given", words: { is: "ready", megabytes: 0 } }),
+    huddles: () => ({ can: true, slack: true, sound: "given", microphone: "given", names: "given", picture: "given", words: { is: "ready", megabytes: 0 } }),
   },
   env: { ...service.env, LANG: "en_US.UTF-8", TZ: "America/Sao_Paulo" },
   look: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "America/Sao_Paulo", colorScheme: "light" },

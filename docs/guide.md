@@ -36,10 +36,9 @@ shows the day's meetings of all of them in one list.
 
 ## A recording
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="pictures/recording-dark.png">
-  <img src="pictures/recording.png" alt="A recording: everybody's camera side by side, who spoke when, and the transcript, which follows">
-</picture>
+<picture> <source media="(prefers-color-scheme: dark)" srcset="pictures/recording-dark.png"> <img
+src="pictures/recording.png" alt="A recording: everybody's camera side by side, who spoke when, and the transcript,
+which follows"> </picture>
 
 A Meet call that you take inside the app is recorded with:
 
@@ -72,13 +71,14 @@ For huddles, see [what has your voice](#what-has-your-voice).
 
 ## Without ffmpeg
 
-`ffmpeg` makes the one video of each call, and the sound of a huddle. Install it with `brew install ffmpeg`. On a Mac
-with an Intel chip Homebrew builds it from its source, which takes an hour or more.
+`ffmpeg` makes the one video of each call, and the sound and the pictures of a huddle. Install it with
+`brew install ffmpeg`. On a Mac with an Intel chip Homebrew builds it from its source, which takes an hour or more.
 
 Until it is there:
 
 - A call is recorded and plays the same, and has nothing to download or to send.
 - A huddle has no sound, no words and no copy in Drive. It goes on taking the 700 MB an hour that it is recorded in.
+- A huddle has no pictures, and those do not come later.
 
 ## Sending to Discord or Slack
 
@@ -121,23 +121,44 @@ You start and answer huddles in Slack, as before. Kikimimi records them from the
 - What Slack plays is the others.
 - Your microphone is you.
 - Slack's window says who is there and who speaks.
+- A film of that window has every camera and every shared screen, also one that is turned on in the middle.
 
-No other sound of the Mac is recorded. **The cameras and the shared screens of a huddle are not recorded yet**: a huddle
-has its sound and its words.
+No other sound of the Mac is recorded, and nothing else of the screen. When the huddle is inside Slack's large window,
+only that part of it is filmed.
 
 ### What it needs
 
 - macOS 14.2 or newer.
 - Slack's own app. A huddle in a browser is not recorded.
-- Two permissions more than a call: to hear what Slack plays, and to read its window, for the names. Settings has a
-  button for each, and says what is missing without it.
+- Three permissions more than a call: to hear what Slack plays, to read its window, for the names, and to film it, for
+  [the pictures](#the-pictures). Settings has a button for each, and says what is missing without it.
 - [ffmpeg](#without-ffmpeg).
+
+### The pictures
+
+Without the permission to film, a huddle has its sound and its words. To allow it:
+
+1. In Settings, under "Slack huddles", press "Allow" at the last step.
+2. macOS opens its list, "Screen & System Audio Recording". Before macOS 15 it is called "Screen Recording". Switch
+   Kikimimi on in it. If there are two lists, it is the upper one. Kikimimi is in the lower one for the sound.
+3. macOS says that Kikimimi has to be quit first. Choose "Quit & Reopen". If you choose "Later", quit it with ⌘Q and
+   open it again yourself. There are no pictures before that.
+
+What macOS shows and asks then:
+
+- **While Kikimimi films there is a purple sign in the menu bar.** The huddle's window has a purple button too, in the
+  place of its three buttons.
+- **About once a month macOS asks whether Kikimimi may go on.** It says that the app "is requesting to bypass the system
+  private window picker and directly access your screen and audio". That is this same permission. macOS 14 does not ask.
+
+The huddle's window may lie under other windows. While it is minimized, hidden or on another desktop, there are no
+pictures of it, and nothing says who speaks. The recording shows everybody's face for as long.
 
 ### During a huddle
 
 - **Use headphones**, or your microphone hears the others too.
-- **Leave the huddle's window open.** The names are in it. Without it the recording goes on, and whoever speaks is
-  "Others".
+- **Leave the huddle's window open.** The names and the pictures are in it. Without it the recording goes on, and
+  whoever speaks is "Others".
 - Kikimimi has to be open, but its window does not. Closing the window ends a Meet call, and the app goes on listening
   for huddles. A click on it in the Dock brings the window back, and ⌘Q quits.
 - When recording huddles is off, or Slack's app is not on the Mac, closing the window quits the app.
@@ -162,12 +183,14 @@ What you send, download or copy has your voice and your words only where Slack s
 
 No huddle goes to a channel by itself: open it and press "Send".
 
-An hour takes about 700 MB while it goes on, and about 70 MB after, with its video.
+An hour takes about 700 MB while it goes on, and about 70 MB after, with its video. The pictures take up to 1.1 GB more,
+and a video that has them up to 560 MB.
 
 ## A copy in Google Drive
 
 In Settings you can choose a folder that Google Drive keeps in step. The app makes a folder there called
-`Meeting Recorder`, with the sound, the cameras and the transcript of each recording, and without the video.
+`Meeting Recorder`, with the sound, the cameras, the film of a huddle and the transcript of each recording, and without
+the video.
 
 ## The calendar
 
@@ -212,6 +235,7 @@ The folder of a recording has:
 | `sound.mp4` | the sound |
 | `camera-NN.mp4` | each camera |
 | `face-NN.jpg` | the picture in Meet of who had no camera on |
+| `window.mp4`, `window.2.mp4` | the film of a huddle's window, which can have several parts |
 | `transcript.md`, `transcript.json` | the transcript |
 | `events.jsonl` | the log that the transcript is made from |
 | `pieces.jsonl` | when each piece arrived |

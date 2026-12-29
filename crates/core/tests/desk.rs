@@ -24,7 +24,7 @@ use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::account::AccountId;
 use recorder_core::domain::feed::TrackMedia;
-use recorder_core::domain::huddle::{Heard, Side, Sighting, Tile, Window};
+use recorder_core::domain::huddle::{Caught, Heard, Side, Sighting, Tile, Window};
 use recorder_core::domain::language::Language;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::{Channel, ChannelId, Outbox, Secret, Service, Trouble};
@@ -33,6 +33,7 @@ use recorder_core::domain::recording::{Recording, RecordingId, RecordingState, T
 use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::speech::{Speech, Word};
 use recorder_core::domain::transcript::{Line, Transcript};
+use recorder_core::domain::video::Size;
 use recorder_core::ports::driven::huddle_feed::{Access, HuddleFeed, Leave, Need};
 use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
@@ -684,7 +685,7 @@ fn there_are_no_huddles_while_the_user_wants_none() {
 /// Slack's app is there, and the user allows some of what is needed.
 fn allowed(sound: Leave) -> MemoryHuddles {
     let huddles = MemoryHuddles::default();
-    huddles.allow(Access { slack: true, sound, microphone: Leave::Given, names: Leave::Unknown });
+    huddles.allow(Access { slack: true, sound, microphone: Leave::Given, ..Access::default() });
     huddles
 }
 
@@ -708,15 +709,15 @@ fn the_screens_learn_what_huddles_still_need() {
     huddles.allow(Access { slack: false, sound: Leave::Refused, ..Access::default() });
     let b = Found { huddles, transcriber: Some(transcriber.clone()), ..Found::default() }.open();
     let expected = json!({
-        "can": true, "slack": false, "sound": "refused", "microphone": "unknown", "names": "unknown",
+        "can": true, "slack": false, "sound": "refused", "microphone": "unknown", "names": "unknown", "picture": "unknown",
         "words": { "is": "missing", "megabytes": 672 },
     });
     assert_eq!(b.ask("huddles", Value::Null).unwrap(), expected);
-    for need in ["sound", "names", "microphone"] {
+    for need in ["sound", "names", "microphone", "picture"] {
         b.ask("allow-huddles", json!({ "need": need })).unwrap();
     }
     assert!(b.ask("allow-huddles", json!({ "need": "screen" })).is_err());
-    assert_eq!(b.huddles.asked_for(), [Need::Sound, Need::Names, Need::Microphone]);
+    assert_eq!(b.huddles.asked_for(), [Need::Sound, Need::Names, Need::Microphone, Need::Picture]);
 }
 
 #[test]
@@ -844,11 +845,11 @@ impl HuddleFeed for Slow {
         self.slack.listen();
     }
 
-    fn heard(&self) -> Vec<Heard> {
-        self.slack.heard()
+    fn caught(&self) -> Caught {
+        self.slack.caught()
     }
 
-    fn stop(&self) -> Vec<Heard> {
+    fn stop(&self) -> Caught {
         self.closes.fetch_add(1, Ordering::SeqCst);
         drop(self.in_use.lock().unwrap());
         self.slack.stop()
@@ -1231,6 +1232,30 @@ fn a_call_is_told_to_the_screens_and_ends_in_the_list() {
     assert_ne!(b.ask("disconnect-agenda", Value::Null).unwrap()["from"], "calendar");
     b.ask("page-for-key", json!({ "service": "slack" })).unwrap();
     assert!(b.told.lock().unwrap().iter().any(|what| what["shown"].is_string()));
+}
+
+#[test]
+fn what_stands_for_a_recording_is_a_camera_or_a_huddles_window() {
+    let cover = |media: &[TrackMedia]| {
+        let store = MemoryRecordingStore::default();
+        let mut one = Recording::begin(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), "Weekly".into(), T0);
+        one.state = RecordingState::Finished;
+        let size = Size { width: 1280, height: 720 };
+        let track = |media: &TrackMedia| Track {
+            media: *media,
+            bytes: 1,
+            ..Track::of_window(format!("{media:?}").to_lowercase(), size, 0)
+        };
+        one.tracks = media.iter().map(track).collect();
+        store.create(&one).unwrap();
+        let list = bench(store).ask("recordings", Value::Null).unwrap();
+        list[0]["cover"].as_str().map(|path| path.rsplit('/').next().unwrap().to_string())
+    };
+    use TrackMedia::{Camera, OwnCamera, Sound};
+    assert_eq!(cover(&[Sound]), None);
+    assert_eq!(cover(&[Sound, OwnCamera, Camera]).as_deref(), Some("camera.mp4"), "somebody else's, when there is one");
+    assert_eq!(cover(&[Sound, OwnCamera]).as_deref(), Some("owncamera.mp4"));
+    assert_eq!(cover(&[Sound, TrackMedia::Window]).as_deref(), Some("window.mp4"));
 }
 
 #[test]

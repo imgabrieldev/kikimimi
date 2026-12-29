@@ -52,9 +52,9 @@ pub fn faces(recording: &Recording, events: &[FeedEvent], transcript: &Transcrip
     faces
 }
 
-/// Whether a file has a shared screen and nobody's face.
+/// Whether a file has a shared screen and nobody's face. The film of a huddle's window has everybody's.
 pub fn shows_screen(track: &Track) -> bool {
-    is_screen(Size { width: track.width, height: track.height })
+    track.media != TrackMedia::Window && is_screen(Size { width: track.width, height: track.height })
 }
 
 /// What is known of one person, before it is put in order.

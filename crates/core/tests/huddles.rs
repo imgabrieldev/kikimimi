@@ -9,11 +9,12 @@ use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingSto
 use recorder_core::application::huddles::{look, HuddlePorts, HuddleRecorder};
 use recorder_core::application::live::Notice;
 use recorder_core::application::recover;
-use recorder_core::domain::feed::FeedEvent;
-use recorder_core::domain::huddle::{Heard, Side, Sighting, Tile, Window};
+use recorder_core::domain::feed::{FeedEvent, TrackMedia};
+use recorder_core::domain::huddle::{Caught, Heard, Shown, Side, Sighting, Tile, Window};
 use recorder_core::domain::recording::{Recording, RecordingId, RecordingState};
 use recorder_core::domain::settings::Settings;
 use recorder_core::domain::transcript::{Line, Transcript};
+use recorder_core::domain::video::Size;
 use recorder_core::ports::driven::catalog::Catalog;
 use recorder_core::ports::driven::huddle_feed::{Access, HuddleFeed, Need};
 use recorder_core::ports::driven::recording_store::RecordingStore;
@@ -68,10 +69,17 @@ fn nothing() -> Sighting {
     Sighting::default()
 }
 
+const SIZE: Size = Size { width: 1920, height: 1080 };
+
 impl Bench {
     /// `count` samples of a side, all of them as loud, from a moment on.
     fn say(&self, side: Side, at: i64, loud: i16, count: usize) {
         self.slack.say(Heard { side, at: T0 + at, rate: RATE, samples: vec![loud; count] });
+    }
+
+    /// A film of the huddle's window that began at a moment goes on until another one.
+    fn film(&self, film: usize, from: i64, to: i64, bytes: &[u8]) {
+        self.slack.film(Shown { film, from: T0 + from, to: T0 + to, size: SIZE, bytes: bytes.into() });
     }
 
     fn look(&self, at: i64, seen: &Sighting) -> Vec<Notice> {
@@ -134,6 +142,45 @@ fn it_is_recorded_from_its_first_second_until_it_was_seen_last() {
         assert_eq!((track.bytes, track.end), (128_000, 64 * SECOND));
     }
     assert_eq!(b.catalog.list().unwrap()[0].id, id);
+}
+
+#[test]
+fn the_huddles_window_is_a_track_beside_the_sound_and_another_one_after_it_was_away() {
+    let b = bench("Davi Melo");
+    b.stays(0, 10, &with_ana());
+    // Somebody turns the camera on in the middle.
+    b.film(0, 9500, 11_000, &[1, 2]);
+    b.stays(10, 13, &with_ana());
+    b.film(0, 9500, 13_000, &[3]);
+    b.slack.see_window(T0 + 12_000, false);
+    b.stays(13, 30, &with_ana());
+    b.slack.see_window(T0 + 29_000, true);
+    // The next one begins before the last of this one is there.
+    b.film(1, 29_000, 30_500, &[4, 5]);
+    b.film(0, 9500, 13_500, &[8]);
+    b.film(1, 29_000, 31_000, &[6]);
+    b.stays(30, 40, &with_ana());
+    // The last of it comes when nobody films any more.
+    b.film(1, 29_000, 39_500, &[7]);
+    b.slack.see_window(T0 + 38_000, false);
+    let id = b.only().id;
+    b.recorder.lock().unwrap().stop();
+
+    let recording = b.only();
+    let films: Vec<_> = recording.tracks.iter().filter(|track| track.media == TrackMedia::Window).collect();
+    let told: Vec<_> = films.iter().map(|track| (track.file_name(), track.offset, track.end, track.bytes)).collect();
+    assert_eq!(told, [("window.mp4".into(), 9500, 13_500, 4), ("window.2.mp4".into(), 29_000, 39_500, 4)]);
+    assert!(films.iter().all(|track| (track.width, track.height) == (1920, 1080) && track.mime == "video/mp4"));
+    let gone: Vec<_> = recording.window_gone.iter().map(|gone| (gone.from, gone.to)).collect();
+    assert_eq!(gone, [(12_000, 29_000), (38_000, recording.duration)]);
+    assert_eq!(b.store.media(&id, "window.mp4"), [1, 2, 3, 8]);
+    assert_eq!(b.store.media(&id, "window.2.mp4"), [4, 5, 6, 7]);
+    let begun = b.store.events(&id).unwrap().into_iter().filter_map(|event| match event {
+        FeedEvent::TrackStarted { t, track, media: TrackMedia::Window, width, .. } => Some((t - T0, track, width)),
+        _ => None,
+    });
+    assert_eq!(begun.collect::<Vec<_>>(), [(9500, "window".into(), 1920), (29_000, "window.2".into(), 1920)]);
+    assert_eq!(runs(&b.samples(&id, "others.pcm")), [(5, 39_000)], "and the sound goes on as without it");
 }
 
 #[test]
@@ -450,11 +497,11 @@ impl HuddleFeed for Meanwhile {
         self.slack.listen();
     }
 
-    fn heard(&self) -> Vec<Heard> {
-        self.slack.heard()
+    fn caught(&self) -> Caught {
+        self.slack.caught()
     }
 
-    fn stop(&self) -> Vec<Heard> {
+    fn stop(&self) -> Caught {
         self.slack.stop()
     }
 }

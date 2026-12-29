@@ -105,6 +105,8 @@ pub enum TrackMedia {
     OwnSound,
     Camera,
     OwnCamera,
+    /// The window of a huddle, with every camera and every shared screen that Slack shows in it.
+    Window,
 }
 
 impl FeedEvent {

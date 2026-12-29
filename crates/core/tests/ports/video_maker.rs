@@ -9,7 +9,7 @@ use recorder_core::domain::faces::Face;
 use recorder_core::domain::feed::TrackMedia;
 use recorder_core::domain::outbox::Trouble;
 use recorder_core::domain::recording::{Recording, Track};
-use recorder_core::domain::video::{plan, Plan, Stretch};
+use recorder_core::domain::video::{plan, Plan, Size, Stretch};
 use recorder_core::ports::driven::video_maker::{VideoError, VideoMaker, VideoOrder};
 use recorder_core::ports::driven::Content;
 
@@ -282,6 +282,29 @@ fn a_call_without_a_camera_has_everybodys_face() {
     assert!(round(1, ROUNDS[1]) && round(2, ROUNDS[2]), "and initials for one that cannot be read, or is not there");
     assert!(still.is(6, 181, ACCENT) && !Still::of(video, 7.5).is(6, 181, ACCENT));
     assert!(Still::of(video, 7.5).is(6, 181, TILE), "nothing of the border is left on a picture that stands still");
+}
+
+#[test]
+fn the_film_of_a_huddles_window_is_the_picture_until_the_window_is_gone() {
+    let bench = Bench::new();
+    let mut call = call();
+    call.tracks.truncate(1);
+    call.tracks.push(Track::of_window("window".into(), Size { width: 1920, height: 1080 }, 1000));
+    call.tracks[1].end = LENGTH;
+    // It is red, and blue from its fourth second on.
+    let film = "color=red:s=1920x1080:r=15:d=7,drawbox=c=blue:t=fill:enable='gte(t,4)'";
+    let file = bench.file("window.mp4");
+    ffmpeg(&["-f", "lavfi", "-i", film, "-c:v", "libx264", "-pix_fmt", "yuv420p", file.to_str().unwrap()]);
+    call.window_gone = vec![Stretch { from: 3000, to: 4500 }];
+    let video = &bench.with_faces(&call, &[face("Caio", &[(0, LENGTH)])]);
+    assert!((length(video) - 8.0).abs() < 0.1, "{}", length(video));
+    for (at, whose) in [(1.2, "Ana"), (2.8, "Ana"), (4.7, "Ana"), (5.2, "Bia"), (7.8, "Bia")] {
+        let corners = [(0.02, 0.02), (0.98, 0.02), (0.5, 0.5), (0.98, 0.98)].map(|(x, y)| colour(video, at, x, y));
+        assert_eq!(corners, [whose; 4], "without a border at {at}");
+    }
+    for at in [0.5, 3.2, 4.3] {
+        assert!(Still::of(video, at).is(640 - 60, 360, ROUNDS[2]), "his face is there at {at}");
+    }
 }
 
 #[test]

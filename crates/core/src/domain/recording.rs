@@ -8,6 +8,7 @@ use super::huddle::Side;
 use super::meeting::{MeetingCode, UNNAMED_HUDDLE};
 use super::portrait::Portrait;
 use super::speaker::is_self_label;
+use super::video::{Size, Stretch};
 use super::{EpochMs, OffsetMs};
 
 /// When a picture changes hands, the page can read the next one's name over it for a moment.
@@ -101,12 +102,18 @@ impl Track {
         Self { name, media, mime: format!("{SAMPLES}{rate}"), offset, width: 0, height: 0, bytes: 0, end: offset }
     }
 
+    /// A film of the huddle's window.
+    pub fn of_window(name: String, size: Size, offset: OffsetMs) -> Self {
+        let (width, height) = (size.width, size.height);
+        Self { name, media: TrackMedia::Window, mime: "video/mp4".into(), offset, width, height, bytes: 0, end: offset }
+    }
+
     /// Whose side it is, when it has only one.
     pub fn side(&self) -> Option<Side> {
         match self.media {
             TrackMedia::OthersSound => Some(Side::Others),
             TrackMedia::OwnSound => Some(Side::User),
-            TrackMedia::Sound | TrackMedia::Camera | TrackMedia::OwnCamera => None,
+            TrackMedia::Sound | TrackMedia::Camera | TrackMedia::OwnCamera | TrackMedia::Window => None,
         }
     }
 
@@ -173,6 +180,9 @@ pub struct Recording {
     /// than the user goes by in the app.
     #[serde(default)]
     pub account_name: String,
+    /// When the window of a huddle was out of sight. Its film can go on meanwhile, with nothing new in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub window_gone: Vec<Stretch>,
     /// The files were rewritten so that a player can jump in them at once.
     #[serde(default)]
     pub seekable: bool,
@@ -209,6 +219,7 @@ impl Recording {
             portraits: Vec::new(),
             cameras_off: Vec::new(),
             account_name: String::new(),
+            window_gone: Vec::new(),
             seekable: false,
             video_due: true,
             copy_due: true,
@@ -258,6 +269,15 @@ impl Recording {
     pub fn own_names<'a>(&'a self, own_name: &'a str) -> Vec<&'a str> {
         let known = [own_name, &self.account_name].into_iter();
         known.filter(|name| !name.is_empty() && !is_self_label(name)).collect()
+    }
+
+    /// The window of a huddle went out of sight, or is back.
+    pub fn sees_window(&mut self, at: OffsetMs, is_there: bool) {
+        match self.window_gone.last_mut().filter(|gone| gone.to == OffsetMs::MAX) {
+            Some(gone) if is_there => gone.to = at.max(gone.from),
+            None if !is_there => self.window_gone.push(Stretch { from: at, to: OffsetMs::MAX }),
+            _ => {}
+        }
     }
 
     /// Whether this name stood under somebody else's picture. A guest can type any, and that of Meet's for the user too.
@@ -376,6 +396,20 @@ mod tests {
         call.account_name = "Davi Melo".into();
         assert_eq!(call.own_names("Davi"), ["Davi", "Davi Melo"]);
         assert_eq!((call.own_names(""), call.own_names("Você")), (vec!["Davi Melo"], vec!["Davi Melo"]));
+    }
+
+    #[test]
+    fn a_window_is_out_of_sight_until_it_is_back() {
+        let mut huddle = Recording::begin(MeetingCode::huddle(), String::new(), 0);
+        for (at, is_there) in [(500, true), (1000, false), (2000, false), (4000, true), (5000, true), (6000, false)] {
+            huddle.sees_window(at, is_there);
+        }
+        let gone: Vec<_> = huddle.window_gone.iter().map(|gone| (gone.from, gone.to)).collect();
+        assert_eq!(gone, [(1000, 4000), (6000, OffsetMs::MAX)], "nobody knows yet for how long");
+        let kept = serde_json::to_string(&huddle).unwrap();
+        assert_eq!(serde_json::from_str::<Recording>(&kept).unwrap(), huddle);
+        huddle.sees_window(5500, true);
+        assert_eq!(huddle.window_gone[1].length(), 0);
     }
 
     #[test]

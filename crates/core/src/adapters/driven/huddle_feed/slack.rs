@@ -19,6 +19,13 @@ const OWN: &str = "self";
 const NAME: &str = "p-huddle_peer_tile__name_overlay";
 /// The class of what lies on a tile while its person speaks.
 const SPEAKS: &str = "p-huddle_peer_tile__overlay--active_speaker";
+/// What stands in the class of the video that somebody's screen is in. Its tile is nobody's.
+const SCREEN: &str = "screenshare";
+/// What the classes of everything that belongs to a huddle begin with.
+const HUDDLES: &str = "p-huddle";
+/// Slack's large window has more parts than this around the huddle: every channel and every message is some. A window of the
+/// huddle's own has a few buttons.
+const FEW: usize = 150;
 
 /// How long the tiles that were found are enough. Somebody else can have come since.
 const SWEEP_AGAIN: Duration = Duration::from_secs(3);
@@ -65,6 +72,18 @@ impl<E> Node<E> {
     fn is_tile(&self) -> bool {
         self.role == "AXCell" && (self.has(TILE) || self.id.starts_with(TILE_ID))
     }
+
+    fn is_of_a_huddle(&self) -> bool {
+        self.classes.iter().any(|class| class.starts_with(HUDDLES))
+    }
+}
+
+/// Where in Slack's windows the huddle stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stage<E> {
+    pub window: E,
+    /// The part of the window that is the huddle's, when there is much else in it.
+    pub part: Option<E>,
 }
 
 /// How much is asked of Slack in one look. It answers on the thread that draws its windows, and they stand still for
@@ -117,7 +136,7 @@ pub struct Eyes<E> {
 struct Known<E> {
     window: Window,
     /// `None` when there is nobody in any of them.
-    itself: Option<E>,
+    stage: Option<Stage<E>>,
     tiles: Vec<E>,
 }
 
@@ -153,7 +172,7 @@ impl<E: Element> Eyes<E> {
         let verdict = judged.filter(|_| clock() - now <= TOO_LONG).unwrap_or(Verdict::Unsure);
         match verdict {
             Verdict::Believed(known) => {
-                self.place = known.itself.clone().or(self.place.take());
+                self.place = known.stage.as_ref().map(|stage| stage.window.clone()).or(self.place.take());
                 self.known = Some(known);
             }
             Verdict::Twice => (self.known, self.place) = (None, None),
@@ -164,6 +183,11 @@ impl<E: Element> Eyes<E> {
             }
         }
         self.known.as_ref().map(|known| known.window.clone())
+    }
+
+    /// Where the last window stands that could be believed. `None` when there is nobody in it.
+    pub fn stage(&self) -> Result<Option<&Stage<E>>, Unanswered> {
+        self.known.as_ref().map(|known| known.stage.as_ref()).ok_or(Unanswered)
     }
 
     /// How the windows are built, when they were read and nobody was found in them. This is told once.
@@ -193,6 +217,10 @@ struct Pane<E> {
     title: String,
     tiles: Vec<E>,
     seats: Vec<Seat>,
+    /// The outermost part of the huddle's around the first tile.
+    huddle: Option<E>,
+    /// How many parts are in none of the huddle's.
+    others: usize,
     /// Whether there is something in its page. `None` as long as it has no page.
     page: Option<bool>,
     is_whole: bool,
@@ -205,6 +233,14 @@ struct Ahead<E> {
     part: E,
     depth: usize,
     inside: Spot,
+    /// The outermost part of the huddle's that it is in, or else the part it is in.
+    around: Option<Around<E>>,
+}
+
+#[derive(Clone)]
+struct Around<E> {
+    part: E,
+    is_huddle: bool,
 }
 
 /// Reads one part of each window in turn. A huddle's own window is small, and is read to its end even when Slack's
@@ -223,25 +259,40 @@ fn read<E: Element>(windows: impl Iterator<Item = E>, questions: &mut Questions)
 
 impl<E: Element> Pane<E> {
     fn new(itself: E) -> Self {
-        let ahead = VecDeque::from([Ahead { part: itself.clone(), depth: 0, inside: Spot::default() }]);
-        let (title, tiles, seats) = (String::new(), Vec::new(), Vec::new());
-        Self { itself, title, tiles, seats, page: None, is_whole: true, ahead, outline: Outline::default() }
+        let first = Ahead { part: itself.clone(), depth: 0, inside: Spot::default(), around: None };
+        Self {
+            itself,
+            title: String::new(),
+            tiles: Vec::new(),
+            seats: Vec::new(),
+            huddle: None,
+            others: 0,
+            page: None,
+            is_whole: true,
+            ahead: VecDeque::from([first]),
+            outline: Outline::default(),
+        }
     }
 
     fn read_on(&mut self, met: &mut HashSet<E>, questions: &mut Questions) {
-        let Some(Ahead { part, depth, inside }) = self.ahead.pop_front() else { return };
+        let Some(Ahead { part, depth, inside, around }) = self.ahead.pop_front() else { return };
         match questions.ask(|| part.read()) {
             Ok(Some(node)) if node.is_tile() => {
                 match Seat::read(&part, &node, questions) {
                     Ok(seat) => self.seats.push(seat),
                     Err(Unanswered) => self.is_whole = false,
                 }
+                self.huddle = self.huddle.take().or(around.map(|around| around.part));
                 self.tiles.push(part);
             }
             Ok(Some(node)) => {
                 let inside = self.outline.add(&node, inside);
+                let known = around.filter(|around| around.is_huddle);
+                let around = known.unwrap_or(Around { part, is_huddle: node.is_of_a_huddle() });
+                self.others += usize::from(!around.is_huddle);
                 let children = self.take(node, depth).into_iter().filter(|child| met.insert(child.clone()));
-                self.ahead.extend(children.map(|part| Ahead { part, depth: depth + 1, inside }));
+                let next = |part| Ahead { part, depth: depth + 1, inside, around: Some(around.clone()) };
+                self.ahead.extend(children.map(next));
             }
             Ok(None) => {}
             Err(Unanswered) => self.is_whole = false,
@@ -285,7 +336,8 @@ fn judge<E>(panes: Vec<Pane<E>>, is_settled: bool) -> Verdict<E> {
         return Verdict::Unsure;
     }
     let window = Window { title: huddle.title, tiles: tiles(huddle.seats) };
-    Verdict::Believed(Known { window, itself: Some(huddle.itself), tiles: huddle.tiles })
+    let stage = Stage { window: huddle.itself, part: huddle.huddle.filter(|_| huddle.others > FEW) };
+    Verdict::Believed(Known { window, stage: Some(stage), tiles: huddle.tiles })
 }
 
 /// Windows without a tile. Right after an app was asked to say what is in them it says that there is nothing, and the
@@ -298,13 +350,14 @@ fn nobody<E>(panes: Vec<Pane<E>>, is_settled: bool) -> Verdict<E> {
     }
     let mut windows = panes.into_iter().map(|pane| Window { title: pane.title, tiles: Vec::new() });
     let window = windows.find(|window| !window.subject().is_empty()).unwrap_or_default();
-    Verdict::Believed(Known { window, itself: None, tiles: Vec::new() })
+    Verdict::Believed(Known { window, stage: None, tiles: Vec::new() })
 }
 
 /// A tile and whose it is. That is an id of Slack's, and it goes no further than this.
 struct Seat {
     who: String,
     tile: Tile,
+    is_screen: bool,
 }
 
 impl Seat {
@@ -313,7 +366,8 @@ impl Seat {
         signs.read(cell, node, false, 0, questions)?;
         let (who, is_user) = whose(&node.id);
         let name = if signs.shown.is_empty() { signs.label } else { signs.shown };
-        Ok(Self { who: who.to_string(), tile: Tile { name, is_user, speaks: signs.speaks } })
+        let tile = Tile { name, is_user, speaks: signs.speaks };
+        Ok(Self { who: who.to_string(), tile, is_screen: signs.is_screen })
     }
 }
 
@@ -329,6 +383,7 @@ struct Signs {
     shown: String,
     label: String,
     speaks: bool,
+    is_screen: bool,
 }
 
 impl Signs {
@@ -342,6 +397,7 @@ impl Signs {
     ) -> Result<(), Unanswered> {
         let is_name = is_in_name || node.has(NAME);
         self.speaks |= node.has(SPEAKS);
+        self.is_screen |= node.classes.iter().any(|class| class.contains(SCREEN));
         if is_name && node.role == "AXStaticText" && self.shown.is_empty() {
             self.shown = questions.ask(|| part.words())?.trim().to_string();
         }
@@ -375,7 +431,7 @@ fn name_in(label: &str) -> Option<&str> {
 /// Somebody can be there from two devices, and is one person who speaks when either of them does.
 fn tiles(seats: Vec<Seat>) -> Vec<Tile> {
     let mut all: Vec<Seat> = Vec::new();
-    for seat in seats {
+    for seat in seats.into_iter().filter(|seat| !seat.is_screen) {
         let Some(known) = all.iter_mut().find(|known| !seat.who.is_empty() && known.who == seat.who) else {
             all.push(seat);
             continue;
@@ -635,6 +691,72 @@ mod tests {
         let [mira, teodor] = [MIRA, TEODOR].map(|[id, label]| slack.tile(id, label));
         slack.first_look(&[&slack.window("", [&message, &mira, &teodor])]);
         assert_eq!(slack.asked_for_words.get(), 0);
+    }
+
+    /// Where the huddle stands for who looks at this window and nothing else.
+    fn stage(slack: &Slack, window: &Fake) -> Option<Stage<Fake>> {
+        let mut eyes = Eyes::new();
+        slack.look(&mut eyes, &[window]);
+        eyes.stage().unwrap().cloned()
+    }
+
+    #[test]
+    fn a_window_of_its_own_is_the_huddles_and_in_slacks_large_one_only_a_part_is() {
+        let slack = Slack::new();
+        let teodor = || slack.tile(TEODOR[0], TEODOR[1]);
+        let own = slack.huddle([&teodor()]);
+        assert_eq!(stage(&slack, &own), Some(Stage { window: own, part: None }));
+        // Beside the lines there are the window, two parts of its frame, the page and the list.
+        for (lines, is_large) in [(145, false), (146, true)] {
+            let grid = slack.part("AXGroup", [&teodor()]).with_class("p-huddle_grid");
+            let bar = slack.part("AXGroup", [&slack.part("AXButton", [])]);
+            let huddle = slack.part("AXGroup", [&bar, &grid]).with_class("c-panel").with_class("p-huddle_window");
+            let window = slack.main_window(lines);
+            window.child(0).child(0).0.node.borrow_mut().children.push(huddle.clone());
+            let part = is_large.then_some(huddle);
+            assert_eq!(stage(&slack, &window), Some(Stage { window, part }), "{lines}");
+        }
+    }
+
+    #[test]
+    fn a_huddle_that_slack_calls_by_another_name_is_what_its_tiles_stand_in() {
+        let slack = Slack::new();
+        let row = slack.part("AXRow", [&slack.tile(MIRA[0], MIRA[1]), &slack.tile(TEODOR[0], TEODOR[1])]);
+        let window = slack.main_window(150);
+        window.child(0).child(0).0.node.borrow_mut().children.push(slack.part("AXGroup", [&row]));
+        assert_eq!(stage(&slack, &window), Some(Stage { window, part: Some(row) }));
+    }
+
+    #[test]
+    fn a_shared_screen_is_nobody() {
+        let slack = Slack::new();
+        let [mira, teodor] = [MIRA, TEODOR].map(|[id, label]| slack.tile(id, label));
+        let video = slack.part("AXGroup", []).with_class("p-calls_video").with_class("p-huddle_screenshare__video");
+        let screen = slack.part("AXCell", [&video]);
+        screen.0.node.borrow_mut().id = "huddle-grid-gridcell-9c2d4e61-3b7f-4f0a-8a55-1e0c7b9d2f04".into();
+        let window = slack.huddle([&screen, &mira, &teodor]);
+        let mut eyes = Eyes::new();
+        for look in ["a sweep", "a glance"] {
+            assert_eq!(shown(slack.look(&mut eyes, &[&window])), people(["*Mira Okonkwo", "Teodor Blanc"]), "{look}");
+        }
+    }
+
+    #[test]
+    fn a_huddle_stands_nowhere_when_nobody_is_in_it() {
+        let slack = Slack::new();
+        assert_eq!(stage(&slack, &slack.main_window(3)), None);
+        let (window, main) = (slack.huddle([&slack.tile(TEODOR[0], TEODOR[1])]), slack.main_window(3));
+        let mut eyes = Eyes::new();
+        assert_eq!(eyes.stage(), Err(Unanswered), "nobody has looked");
+        slack.look(&mut eyes, &[&window]);
+        // It is out of sight, and stands there all the same.
+        slack.wait(SWEEP_AGAIN);
+        eyes.look(&|| slack.now.get(), || None);
+        assert_eq!(eyes.stage().unwrap().map(|stage| &stage.window), Some(&window));
+        window.answers(Answer::IsGone);
+        slack.wait(SWEEP_AGAIN);
+        slack.look(&mut eyes, &[&main]);
+        assert_eq!(eyes.stage(), Ok(None));
     }
 
     #[test]

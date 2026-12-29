@@ -1,24 +1,44 @@
-// A huddle in which people say what is known, and whether the recording of it has the same. On a Mac the stand-in for Slack
-// takes it (slack/), and elsewhere the core is told what there would be to see and to hear.
+// A huddle in which people say and show what is known, and whether the recording of it has the same. On a Mac the
+// stand-in for Slack takes it (slack/), and elsewhere the core is told what there would be to see and to hear.
 //
-//   node huddle.mjs write <turns> <file>                         one line for each turn: who, a sound's file, its words
+//   node huddle.mjs write <turns> <file> [inside]                `turns` has a line for each: who, a sound's file, its
+//                                                                words. `inside`: it is a part of Slack's large window
 //   node huddle.mjs check <recordings> <file> <what Slack said>  waits for the recording and its words, and measures it
-//   node huddle.mjs play <recordings> <file> [<echo>]            plays it to the core, and measures that. `echo` is how much
-//                                                                of the others the microphone hears: 0 with headphones on
+//   node huddle.mjs film <recording> <file> <what Slack said>    measures nothing but its film, and waits for nothing
+//   node huddle.mjs play <recordings> <file> [<echo>]            plays it to the core, and measures that. `echo` is how
+//                                                                much of the others the microphone hears: 0 with
+//                                                                headphones on
 import { execFile, spawn } from "node:child_process";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { film } from "./film.mjs";
 
 const USER = "Davi";
 /** Who speaks after the user closed the huddle's window. Nobody can tell who that is. */
 const UNSEEN = "Others";
 const TITLE = "#deploy";
+/**
+ * What is to be seen, each so many seconds after the one before. The first of them comes while somebody speaks. A
+ * window of the huddle's own is covered by another app for a while, in which one more camera comes on, and then it is
+ * put away. Slack's large one is moved.
+ */
+const CAMERAS_COME = [[2, USER, "camera on"], [3, "Ana Lima", "camera on"]];
+const OWN = [
+  ...CAMERAS_COME, [2, "window", "covered"], [2, "Caio Reis", "camera on"], [4, "window", "free"],
+  [1.5, "Ana Lima", "screen on"], [5, "Ana Lima", "screen off"], [1, "window", "minimised"], [8, "window", "back"], [3, USER, "camera off"],
+];
+const INSIDE = [
+  ...CAMERAS_COME, [3, "window", "moves"], [0, "window", "stands"], [2, "Caio Reis", "camera on"],
+  [3, "Ana Lima", "screen on"], [6, "Ana Lima", "screen off"], [3, USER, "camera off"],
+];
 /** The first time the speech model has to come over the network, and a borrowed Mac is slow. */
 const PATIENCE_MS = 15 * 60_000;
 /** How many of the words have to be right, and how many may be there that nobody said. */
 const RIGHT = 0.8, TOO_MANY = 0.25;
+/** How far from the moments at which the window went and came nobody can tell who speaks, as they cannot in between. */
+const AWAY_MS = 1_000;
 /** How far from the moment somebody began their line may begin. */
 const IN_STEP_MS = 1_500;
 const RATE = 8000;
@@ -32,10 +52,13 @@ const read = async (...path) => JSON.parse(await readFile(join(...path), "utf8")
 const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const mean = (all) => all.reduce((sum, one) => sum + one, 0) / Math.max(1, all.length);
 
-async function write(turns, file) {
+async function write(turns, file, where) {
   const says = (await readFile(turns, "utf8")).trim().split("\n").map((line) => line.split("\t")).map(([who, sound, words]) => ({ who, sound, words }));
   const others = [...new Set(says.map(({ who }) => who).filter((who) => ![USER, UNSEEN].includes(who)))];
-  await writeFile(file, JSON.stringify({ title: `Huddle: ${TITLE} - Acme - Slack`, wait: 5, people: [USER, ...others], says }, null, 2));
+  const shows = (where ? INSIDE : OWN).map(([after, who, what]) => ({ after, who, what }));
+  // Slack's large window has the name of what is open in it beside the huddle, and nothing says whom that is with.
+  const [title, called] = where ? ["deploy (Channel) - Acme - Slack", ""] : [`Huddle: ${TITLE} - Acme - Slack`, TITLE];
+  await writeFile(file, JSON.stringify({ title, called, isInside: Boolean(where), wait: 5, people: [USER, ...others], says, shows }, null, 2));
 }
 
 const huddlesIn = async (recordings) => (await readdir(recordings).catch(() => [])).filter((name) => name.endsWith("-slack-huddle")).map((name) => join(recordings, name));
@@ -74,15 +97,47 @@ function alike(one, other) {
   return together / Math.sqrt(mean(one.map((x) => (x - a) ** 2)) * mean(other.map((x) => (x - b) ** 2)) || 1);
 }
 
+/** What Slack told, line by line: `<when> <who> begins` and `ends`, and what came and went. */
+async function toldBy(log, { started_at }) {
+  const text = await readFile(log, "utf8"), all = [...text.matchAll(/^(\d{13}) (.+?) (begins|ends|(?:camera|screen) o(?:n|ff)|[a-z]+)$/gm)];
+  const told = all.map(([, when, who, what]) => ({ at: when - started_at, who, what })), isSaid = ({ what }) => ["begins", "ends"].includes(what);
+  return { said: told.filter(isSaid), shown: told.filter((change) => !isSaid(change)), wrong: [...text.matchAll(/^WRONG (.*)$/gm)].map(([, what]) => `in Slack: ${what}`) };
+}
+
+/**
+ * Who a line is of. While the window is put away nobody can tell, and that is what has to stand there: it is taken for
+ * whoever spoke, so that a wrong name is still a wrong one.
+ */
+function whoseLine({ start, speaker }, says, { said, shown }) {
+  const [from, to] = ["minimised", "back"].map((what) => shown.find((change) => change.who === "window" && change.what === what)?.at ?? Infinity);
+  const isAway = speaker === UNSEEN && start > from - AWAY_MS && start < to + AWAY_MS;
+  const turn = says.findIndex((_, i) => start < (said[2 * i + 1]?.at ?? Infinity) + AWAY_MS / 2);
+  return isAway && turn >= 0 ? says[turn].who : speaker;
+}
+
+/** Whether the film has all that was to be seen. */
+async function filmed(folder, { people, shows }, { shown }, recording) {
+  const all = (changes) => changes.map(({ who, what }) => `${who} ${what}`).join(", "), planned = [{ who: "window", what: "open" }, ...shows, { who: "window", what: "closed" }];
+  const wrong = all(shown) === all(planned) ? [] : [`Slack showed ${all(shown)}`];
+  return [...wrong, ...(await film(folder, recording, people, shown).catch((error) => [`the film cannot be measured: ${error.message}`]))];
+}
+
+function judge(wrong) {
+  for (const what of wrong) console.log(`WRONG ${what}`);
+  process.exitCode = wrong.length ? 1 : 0;
+}
+
 /** `apart`: the user has headphones on, so that nobody else is in the microphone. */
-async function check(recordings, file, log, apart) {
+async function check(recordings, file, log, { apart = false, hasFilm = true } = {}) {
   const wrong = [], expect = (ok, what) => ok || wrong.push(what);
-  const { people, says } = await read(file);
+  const huddle = await read(file), { people, says, called } = huddle;
   const folder = await recorded(recordings);
-  const [recording, { lines }] = [await read(folder, "recording.json"), await read(folder, "transcript.json")];
+  const [recording, transcript] = [await read(folder, "recording.json"), await read(folder, "transcript.json")];
+  const told = await toldBy(log, recording), moments = told.said.map(({ at }) => at);
+  const lines = transcript.lines.map((line) => ({ ...line, speaker: whoseLine(line, says, told) }));
   for (const { start, speaker, text } of lines) console.log(`${(start / 1000).toFixed(1).padStart(6)} ${speaker}: ${text}`);
   expect((await huddlesIn(recordings)).length === 1, "there is more than one recording");
-  expect(recording.title === TITLE, `it is called "${recording.title}"`);
+  expect(recording.title === called, `it is called "${recording.title}"`);
   expect(recording.problems.length === 0, `it says ${recording.problems}`);
   for (const who of new Set([...people, ...says.map((turn) => turn.who), ...lines.map((line) => line.speaker)])) {
     const said = wordsOf(says.filter((turn) => turn.who === who).map((turn) => turn.words).join(" "));
@@ -92,8 +147,10 @@ async function check(recordings, file, log, apart) {
     expect(right >= RIGHT * said.length && heard.length - right <= TOO_MANY * said.length, `the words of ${who}`);
     for (const { text } of lines.filter((line) => line.speaker === who)) expect(2 * shared(said, wordsOf(text)) >= wordsOf(text).length, `"${text}" is not of ${who}`);
   }
-  // `<when> <who> begins` and `<when> <who> ends`, in turn.
-  const moments = [...(await readFile(log, "utf8")).matchAll(/^(\d{13}) .+ (?:begins|ends)$/gm)].map(([, when]) => when - recording.started_at);
+  wrong.push(...told.wrong);
+  const events = (await readFile(join(folder, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  const strangers = events.flatMap(({ seen }) => seen?.window?.tiles ?? []).filter(({ name }) => !people.includes(name));
+  expect(strangers.length === 0, `there is somebody in it who is called "${strangers[0]?.name}"`);
   expect(moments.length === 2 * says.length, `Slack told ${moments.length} moments`);
   const sides = await loudness(join(folder, "sound.mp4")), [voice] = await loudness(join(folder, "video.mp4")).catch(() => [[]]);
   for (const [i, { who, sound }] of says.entries()) {
@@ -113,8 +170,13 @@ async function check(recordings, file, log, apart) {
   expect(!(await readdir(folder)).some((name) => name.endsWith(".pcm")), "its two sides were left behind");
   const { stdout: seconds } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", join(folder, "video.mp4")]).catch(() => ({ stdout: "" }));
   expect(Math.abs(seconds * 1000 - recording.duration) < 1000, `its video has ${seconds.trim() || "no"} s`);
-  for (const what of wrong) console.log(`WRONG ${what}`);
-  process.exitCode = wrong.length ? 1 : 0;
+  if (hasFilm) wrong.push(...(await filmed(folder, huddle, told, recording)));
+  judge(wrong);
+}
+
+async function checkFilm(folder, file, log) {
+  const recording = await read(folder, "recording.json"), told = await toldBy(log, recording);
+  judge([...told.wrong, ...(await filmed(folder, await read(file), told, recording))]);
 }
 
 const PLAYED_RATE = 48_000, LOOK_MS = 250, PAUSE_MS = 700, ECHO_MS = 80;
@@ -148,7 +210,7 @@ async function play(recordings, file, echo = "0") {
     if (notice?.kind === "words" && notice.words.is === "failed") console.log(line);
   }));
   const given = "given";
-  tell({ slack: { slack: true, sound: given, microphone: given, names: given } });
+  tell({ slack: { slack: true, sound: given, microphone: given, names: given, picture: given } });
   tell({ question: { number: 1, what: "settings" } });
   await listens;
   const start = Date.now(), closed = turns.find(({ who }) => who === UNSEEN)?.from ?? Infinity;
@@ -165,11 +227,12 @@ async function play(recordings, file, echo = "0") {
   const over = setInterval(() => tell({ look: { microphone: false, playing: false, window: null } }), 1000);
   const log = `${file}.moments`;
   await writeFile(log, turns.flatMap(({ who, from, to }) => [`${Math.round(start + from)} ${who} begins`, `${Math.round(start + to)} ${who} ends`]).join("\n"));
-  await check(recordings, file, log, Number(echo) === 0).finally(() => {
+  // There is no window here, so nobody films one.
+  await check(recordings, file, log, { apart: Number(echo) === 0, hasFilm: false }).finally(() => {
     clearInterval(over);
     core.stdin.end();
   });
 }
 
 const [command, ...rest] = process.argv.slice(2);
-await { write, check, play }[command](...rest);
+await { write, check, play, film: checkFilm }[command](...rest);

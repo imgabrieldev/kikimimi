@@ -17,8 +17,8 @@ const face = (name, more = {}) => ({ name, is_user: false, here: [[0, MINUTE]], 
 const ME = face("Davi Melo", { is_user: true });
 const box = document.getElementById("mosaic");
 let player;
-const open = ({ tracks = [], tiles = [], cameras_off = [], ...known }) => {
-  const recording = { duration: MINUTE, code: "abc-defg-hij", tracks: [SOUND, ...tracks], tiles, cameras_off };
+const open = ({ tracks = [], tiles = [], cameras_off = [], window_gone, ...known }) => {
+  const recording = { duration: MINUTE, code: "abc-defg-hij", tracks: [SOUND, ...tracks], tiles, cameras_off, window_gone };
   player.open(recording, recording.tracks.map(({ name }) => name), known);
 };
 beforeEach(() => {
@@ -162,6 +162,20 @@ it("keeps the user's screen apart from their camera", () => {
   const tracks = [track("camera-00", "own_camera"), track("camera-01", "own_camera", 10_000)];
   open({ tracks, faces: [ME], screens: ["camera-01"] });
   assert.deepEqual([seen(5), seen(20)], [["Você"], ["Você", "Você"]]);
+});
+
+it("has nothing but the film of a huddle's window, for as long as that was in sight", () => {
+  const window_gone = [{ from: 20_000, to: 30_000 }, { from: 50_000, to: Number.MAX_SAFE_INTEGER }];
+  const tracks = [track("window", "window", 2000, 35_000), track("window.2", "window", 40_000)];
+  open({ tracks, window_gone, faces: [ME, face("Ana Lima", { speaks: [[0, MINUTE]] })] });
+  const film = [""], faces = ["(Você)", "(Ana Lima)!"], isSolo = () => box.classList.contains("solo");
+  assert.deepEqual([1, 10, 25, 32, 37, 45, 55].map(seen), [faces, film, faces, film, faces, film, faces]);
+  seen(10);
+  cellOf("").click();
+  assert.deepEqual([cellOf("").title, seen(), isSolo(), seen(25)], ["", film, false, faces], "it is nobody who could be larger");
+  cellOf("Ana Lima").click();
+  const larger = ["(Ana Lima)!", "(Você)"];
+  assert.deepEqual([seen(), isSolo(), seen(32), isSolo(), seen(37)], [larger, true, film, false, larger]);
 });
 
 it("shows the face of who turned the camera off, when its file goes on", () => {

@@ -19,7 +19,7 @@ const answers = {
   window: { wide: true, pad: 0, seq: 1, tab: "library" },
   settings: { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null },
   agenda: { state: "not_connected" },
-  huddles: { can: true, slack: true, sound: "unknown", microphone: "unknown", names: "unknown", words: { is: "missing", megabytes: 672 } },
+  huddles: { can: true, slack: true, sound: "unknown", microphone: "unknown", names: "unknown", picture: "unknown", words: { is: "missing", megabytes: 672 } },
   recordings: [{ id: ID, title: "Weekly", code: "abc-defg-hij", started_at: Date.now(), duration: 26_000, people: ["Ana Lima"], first_words: "Hello.", bytes: 30, cover: null, video: { is: "none" }, words: { is: "none" } }],
   recording: { recording, transcript: { lines: [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }] }, files: ["a", "b", "c"], faces: [], screens: [], deliveries: [] },
   sending: { can_make: true, channels: [DAILY], meetings: [] },

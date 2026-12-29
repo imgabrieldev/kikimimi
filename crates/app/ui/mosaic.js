@@ -1,7 +1,8 @@
 // Plays the files of one call as one recording: the sound is the clock, and each camera is put in step
 // with it. A tile's speed is never changed to catch up, because that makes it worse: a tile that is off is
 // placed again and then left alone for a moment. Whoever has no camera on is there as a face, in the place their camera
-// has when it is on.
+// has when it is on. A huddle has no files of its cameras, but a film of its window: everybody is in that already, so
+// nothing stands beside it for as long as the window was in sight.
 
 import { isHuddle } from './huddles.js';
 import { t } from './language.js';
@@ -98,9 +99,10 @@ function drawn({ name, picture }) {
  * at a time. Whose it is lies under the camera, so it is seen where the camera has no picture yet.
  */
 class Cell {
-  constructor(key, own = false) {
+  constructor(key, { own = false, isWindow = false } = {}) {
     this.key = key;
     this.own = own;
+    this.isWindow = isWindow;
     this.files = [];
     this.person = null;
     this.box = el('div', 'cell');
@@ -124,7 +126,7 @@ class Cell {
 }
 
 export class Mosaic extends EventTarget {
-  #box; #ownName; #sounds = []; #cells = []; #names = []; #ownNames = []; #people = []; #main = null;
+  #box; #ownName; #sounds = []; #cells = []; #names = []; #ownNames = []; #gone = []; #people = []; #main = null;
   #at = 0; #since = 0; #playing = false; #rate = 1; #muted = false; #timer = 0; #shape = '';
 
   constructor(box, ownName) {
@@ -142,12 +144,13 @@ export class Mosaic extends EventTarget {
     this.duration = recording.duration / 1000;
     this.#names = recording.tiles;
     this.#ownNames = own_names;
+    this.#gone = (recording.window_gone ?? []).map(({ from, to }) => [from, to]);
     recording.tracks.forEach((track, i) => {
       if (track.media === 'sound') { this.#sounds.push(new File(track, srcs[i], 'audio')); return; }
-      const isScreen = screens.includes(track.name);
+      const isScreen = screens.includes(track.name), isWindow = track.media === 'window';
       const own = track.media === 'own_camera', key = own ? (isScreen ? 'own screen' : 'own') : track.name.split('.')[0];
       let cell = this.#cells.find((c) => c.key === key);
-      if (!cell) { cell = this.#place(new Cell(key, own)); this.#cells.push(cell); }
+      if (!cell) { cell = this.#place(new Cell(key, { own, isWindow })); this.#cells.push(cell); }
       const off = (recording.cameras_off ?? []).filter((one) => one.track === track.name);
       const file = new File(track, srcs[i], 'video', off);
       file.node.muted = true;
@@ -191,13 +194,14 @@ export class Mosaic extends EventTarget {
   }
 
   #place(cell) {
+    this.#box.append(cell.box);
+    if (cell.isWindow) return cell;
     cell.box.title = t('Click on a person to see them larger');
     cell.box.addEventListener('click', () => {
       const isLarge = this.#main !== null && cell.box.classList.contains('main');
       this.#main = isLarge ? null : { key: cell.key, who: cell.who };
       this.#sync();
     });
-    this.#box.append(cell.box);
     return cell;
   }
 
@@ -297,14 +301,18 @@ export class Mosaic extends EventTarget {
     return { person, name: isMine ? this.#ownName : label };
   }
 
-  /** The tiles of a moment, everybody at their own place: their camera, or else their face. */
+  /**
+   * The tiles of a moment: the film of a huddle's window alone, or everybody at their own place, by their camera or else
+   * their face.
+   */
   #due(ms) {
-    const on = this.#cells.filter((cell) => cell.on);
+    const on = this.#cells.filter((cell) => cell.on), film = on.find((cell) => cell.isWindow);
+    if (film && !isIn(this.#gone, ms)) return [film];
     const theirs = this.#people.flatMap((person) => {
       const cameras = on.filter((cell) => cell.person === person);
       return cameras.length || !isIn(person.here, ms) ? cameras : [person.cell];
     });
-    return [...theirs, ...on.filter((cell) => !cell.person)];
+    return [...theirs, ...on.filter((cell) => !cell.person && !cell.isWindow)];
   }
 
   /** Shows who is there now. The others leave the grid, so it never has holes. */

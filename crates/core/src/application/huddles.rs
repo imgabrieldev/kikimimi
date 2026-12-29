@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::finish::Unfinished;
 use super::live::{started, Notice};
 use crate::domain::feed::FeedEvent;
-use crate::domain::huddle::{Heard, Side, Sighting, Tile, OTHERS_UNHEARD};
+use crate::domain::huddle::{Caught, Heard, Shown, Side, Sighting, Tile, OTHERS_UNHEARD};
 use crate::domain::huddle_watch::{HuddleSignal, HuddleWatch};
 use crate::domain::meeting::MeetingCode;
 use crate::domain::recording::{Recording, Track};
@@ -25,7 +25,7 @@ use crate::ports::driven::StorageError;
 /// How long to wait before the next look. In a huddle somebody else speaks every few seconds, and one begins seldom.
 const LOOK_AGAIN: Duration = Duration::from_millis(250);
 const LOOK_FOR_ONE: Duration = Duration::from_secs(1);
-/// How often what was heard is written down.
+/// How often what came is written down.
 const WRITE_EVERY_MS: i64 = 1_000;
 /// In a shorter one it is no wonder that somebody said nothing.
 const LONG_ENOUGH_MS: OffsetMs = 30_000;
@@ -58,6 +58,8 @@ struct Live {
     seen: Option<Sighting>,
     somebody_seen: bool,
     lines: BTreeMap<Side, Line>,
+    /// The file of each film of its window.
+    films: BTreeMap<usize, String>,
     written_at: EpochMs,
 }
 
@@ -167,8 +169,8 @@ impl HuddleRecorder {
         if let Some(live) = self.live.as_mut() {
             self.settings.own_name = own_name(&self.settings.own_name, &seen, &mut notices);
             let is_due = now - live.written_at >= WRITE_EVERY_MS;
-            let heard = if is_due { self.ports.feed.heard() } else { Vec::new() };
-            let written = live.write(self.ports.store.as_ref(), now, seen, heard, &mut notices);
+            let caught = if is_due { self.ports.feed.caught() } else { Caught::default() };
+            let written = live.write(self.ports.store.as_ref(), now, seen, &caught, &mut notices);
             self.settle(written, &mut notices);
         }
         notices.extend(self.finish_what_waits());
@@ -189,8 +191,15 @@ impl HuddleRecorder {
             return;
         }
         self.ports.feed.listen();
-        let lines = BTreeMap::new();
-        self.live = Some(Live { recording, is_sure: false, seen: None, somebody_seen: false, lines, written_at: at });
+        self.live = Some(Live {
+            recording,
+            is_sure: false,
+            seen: None,
+            somebody_seen: false,
+            lines: BTreeMap::new(),
+            films: BTreeMap::new(),
+            written_at: at,
+        });
     }
 
     /// It was no huddle.
@@ -219,12 +228,8 @@ impl HuddleRecorder {
         }
         let Some(mut live) = self.live.take() else { return };
         let ports = (self.ports.store.as_ref(), self.ports.catalog.as_ref());
-        for heard in self.ports.feed.stop() {
-            // On a full disk these are the ones that find no room.
-            if live.write_sound(ports.0, &heard).is_err() {
-                break;
-            }
-        }
+        // On a full disk these are the ones that find no room.
+        let _ = live.write_down(ports.0, &self.ports.feed.stop());
         live.recording.duration = (at - live.recording.started_at).max(0);
         live.recording.tracks.retain(|track| track.bytes > 0);
         live.note_what_is_missing();
@@ -259,7 +264,7 @@ impl Live {
         store: &dyn RecordingStore,
         now: EpochMs,
         seen: Sighting,
-        heard: Vec<Heard>,
+        caught: &Caught,
         notices: &mut Vec<Notice>,
     ) -> Result<(), StorageError> {
         if self.recording.title.is_empty() && !subject(&seen).is_empty() {
@@ -274,10 +279,37 @@ impl Live {
             store.append_event(&self.recording.id, &FeedEvent::Huddle { t: now, seen: seen.clone() })?;
             self.seen = Some(seen);
         }
-        if !heard.is_empty() {
+        if *caught != Caught::default() {
             self.written_at = now;
         }
-        heard.iter().try_for_each(|heard| self.write_sound(store, heard))
+        self.write_down(store, caught)
+    }
+
+    fn write_down(&mut self, store: &dyn RecordingStore, caught: &Caught) -> Result<(), StorageError> {
+        caught.heard.iter().try_for_each(|heard| self.write_sound(store, heard))?;
+        caught.shown.iter().try_for_each(|shown| self.write_picture(store, shown))?;
+        if caught.sights.is_empty() {
+            return Ok(());
+        }
+        for (at, is_there) in &caught.sights {
+            self.recording.sees_window((at - self.recording.started_at).max(0), *is_there);
+        }
+        store.save(&self.recording)
+    }
+
+    fn write_picture(&mut self, store: &dyn RecordingStore, shown: &Shown) -> Result<(), StorageError> {
+        // The end of one can come after the next one began.
+        let name = match (self.films.get(&shown.film), self.films.len()) {
+            (Some(name), _) => name.clone(),
+            (None, before) => {
+                let name = if before == 0 { "window".to_string() } else { format!("window.{}", before + 1) };
+                let offset = (shown.from - self.recording.started_at).max(0);
+                self.films.insert(shown.film, name.clone());
+                self.begin_track(store, shown.from, Track::of_window(name.clone(), shown.size, offset))?;
+                name
+            }
+        };
+        self.append(store, &name, shown.to, &shown.bytes)
     }
 
     fn write_sound(&mut self, store: &dyn RecordingStore, heard: &Heard) -> Result<(), StorageError> {
@@ -292,16 +324,41 @@ impl Live {
                 (0, 0)
             }
         };
-        let Some((name, _)) = self.lines.get(&heard.side).and_then(|line| line.file.as_ref()) else { return Ok(()) };
+        let name = self.lines.get(&heard.side).and_then(|line| Some(line.file.as_ref()?.0.clone()));
+        let Some(name) = name else { return Ok(()) };
         let mut bytes = vec![0; silence * 2];
         bytes.extend(heard.samples[without..].iter().flat_map(|sample| sample.to_le_bytes()));
-        let ends_at = heard.at + count as i64 * 1000 / i64::from(heard.rate.max(1));
+        self.append(store, &name, heard.at + count as i64 * 1000 / i64::from(heard.rate.max(1)), &bytes)
+    }
+
+    /// Puts what comes next at the end of a track.
+    fn append(
+        &mut self,
+        store: &dyn RecordingStore,
+        name: &str,
+        ends_at: EpochMs,
+        bytes: &[u8],
+    ) -> Result<(), StorageError> {
         let (id, started_at) = (self.recording.id.clone(), self.recording.started_at);
-        let Some(track) = self.recording.tracks.iter_mut().find(|track| track.name == *name) else { return Ok(()) };
-        store.append_piece(&id, track, ends_at, &bytes)?;
+        let Some(track) = self.recording.track_mut(name) else { return Ok(()) };
+        store.append_piece(&id, track, ends_at, bytes)?;
         track.bytes += bytes.len() as u64;
         track.end = track.end.max(ends_at - started_at);
         Ok(())
+    }
+
+    fn begin_track(&mut self, store: &dyn RecordingStore, at: EpochMs, track: Track) -> Result<(), StorageError> {
+        let event = FeedEvent::TrackStarted {
+            t: at,
+            track: track.name.clone(),
+            media: track.media,
+            mime: track.mime.clone(),
+            width: track.width,
+            height: track.height,
+        };
+        self.recording.tracks.push(track);
+        store.append_event(&self.recording.id, &event)?;
+        store.save(&self.recording)
     }
 
     /// Another file for a side: its first one, or one from where it could not go on in the last.
@@ -317,18 +374,7 @@ impl Live {
         tape.place(heard.at, heard.rate, heard.samples.len());
         line.file = Some((name.clone(), tape));
         let offset = (heard.at - self.recording.started_at).max(0);
-        let track = Track::of_side(heard.side, name, heard.rate, offset);
-        let event = FeedEvent::TrackStarted {
-            t: heard.at,
-            track: track.name.clone(),
-            media: track.media,
-            mime: track.mime.clone(),
-            width: 0,
-            height: 0,
-        };
-        self.recording.tracks.push(track);
-        store.append_event(&self.recording.id, &event)?;
-        store.save(&self.recording)
+        self.begin_track(store, heard.at, Track::of_side(heard.side, name, heard.rate, offset))
     }
 
     fn note_what_is_missing(&mut self) {

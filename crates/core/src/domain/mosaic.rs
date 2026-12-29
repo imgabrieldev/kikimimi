@@ -1,6 +1,6 @@
 //! What is in the picture of a recording's one video, moment by moment. Everybody who is there has a tile, as in the
 //! player: their camera, or their face where they have none on. A shared screen is one more camera to the recorder, and
-//! here it gets the room.
+//! here it gets the room. The film of a huddle's window has everybody in it already, and nothing stands beside that.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -141,6 +141,10 @@ struct Sitter<'a> {
 }
 
 impl Sitter<'_> {
+    fn is_window(&self) -> bool {
+        self.seen.as_ref().is_some_and(|seen| seen.file.media == TrackMedia::Window)
+    }
+
     fn is_screen(&self) -> bool {
         self.seen.as_ref().is_some_and(|seen| is_screen(seen.size))
     }
@@ -184,7 +188,7 @@ pub fn shots(
 /// When the picture changes, and when each change has settled.
 fn changes(recording: &Recording, looks: &BTreeMap<String, Look>, faces: &[Face]) -> Vec<(OffsetMs, OffsetMs)> {
     let both_ends = |stretch: Stretch| [stretch.from, stretch.to];
-    let cameras = recording.tracks.iter().flat_map(|track| seen_of(track, looks)).flat_map(both_ends);
+    let cameras = recording.tracks.iter().flat_map(|track| seen_of(recording, track, looks)).flat_map(both_ends);
     let names = recording.tiles.iter().map(|name| recording.named_from(name));
     let people = faces.iter().flat_map(|face| face.here.iter().copied()).flat_map(both_ends);
     let mut moments: Vec<_> = cameras.chain(names).map(|at| (at, false)).chain(people.map(|at| (at, true))).collect();
@@ -213,10 +217,24 @@ fn changes(recording: &Recording, looks: &BTreeMap<String, Look>, faces: &[Face]
 }
 
 /// When a track has something to see, in the call's time.
-fn seen_of<'a>(track: &'a Track, looks: &'a BTreeMap<String, Look>) -> impl Iterator<Item = Stretch> + 'a {
+fn seen_of<'a>(
+    recording: &'a Recording,
+    track: &'a Track,
+    looks: &'a BTreeMap<String, Look>,
+) -> impl Iterator<Item = Stretch> + 'a {
     let look = looks.get(&track.name).filter(|_| track.media != TrackMedia::Sound);
     let in_the_call = move |seen: &Stretch| Stretch { from: track.offset + seen.from, to: track.offset + seen.to };
-    look.into_iter().flat_map(|look| &look.seen).map(in_the_call)
+    // The film of a window goes on while the window is out of sight, with the picture that was the last one.
+    let gone = if track.media == TrackMedia::Window { &recording.window_gone[..] } else { &[] };
+    look.into_iter().flat_map(|look| &look.seen).map(in_the_call).flat_map(|seen| without(seen, gone))
+}
+
+/// What the others leave of a stretch. They are in order and apart from each other.
+fn without(whole: Stretch, others: &[Stretch]) -> Vec<Stretch> {
+    let ends = others.iter().map(|other| other.from).chain([whole.to]);
+    let begins = [whole.from].into_iter().chain(others.iter().map(|other| other.to));
+    let left = begins.zip(ends).map(|(from, to)| Stretch { from: from.max(whole.from), to: to.min(whole.to) });
+    left.filter(|left| left.from < left.to).collect()
 }
 
 /// Who is in sight at a moment. A tile is one picture, however many files it has.
@@ -228,7 +246,7 @@ fn seen_at<'a>(
 ) -> Vec<Seen<'a>> {
     let mut seen: Vec<Seen> = Vec::new();
     for file in &recording.tracks {
-        if !seen_of(file, looks).any(|seen| (seen.from..seen.to).contains(&at)) {
+        if !seen_of(recording, file, looks).any(|seen| (seen.from..seen.to).contains(&at)) {
             continue;
         }
         let own = file.media == TrackMedia::OwnCamera;
@@ -269,6 +287,10 @@ fn sitters<'a>(seen: Vec<Seen<'a>>, faces: &[Face], own_names: &[&str], at: Offs
         Sitter { who, name: seen.name.clone(), seen: Some(seen) }
     };
     let mut sitters: Vec<Sitter> = seen.into_iter().map(of_a_picture).collect();
+    if sitters.iter().any(Sitter::is_window) {
+        sitters.retain(Sitter::is_window);
+        return sitters;
+    }
     for (who, face) in faces.iter().enumerate().filter(|(_, face)| is_among(at, &face.here)) {
         if !sitters.iter().any(|sitter| sitter.who == Some(who)) {
             sitters.push(Sitter { who: Some(who), name: face.name.clone(), seen: None });
@@ -584,6 +606,46 @@ mod tests {
         call.1.remove("camera-00");
         assert_eq!(call.story(), ["0-10000 camera-01"]);
         assert_eq!(Call::of(10_000).story(), ["0-10000 "], "and a call without cameras is one shot of nothing");
+    }
+
+    #[test]
+    fn a_huddles_window_has_all_of_the_room_while_it_is_in_sight() {
+        let mut call = Call::of(100_000)
+            .person("Ana", 0, 100_000, 5000)
+            .person("Davi", 0, 100_000, 5000)
+            .file("window", TrackMedia::Window, SCREEN, 2000, 60_000)
+            .file("window.2", TrackMedia::Window, SCREEN, 80_000, 100_000);
+        call.0.window_gone = [(20_000, 30_000), (55_000, 80_500)].map(|(from, to)| Stretch { from, to }).to_vec();
+        assert_eq!(
+            call.story(),
+            [
+                "0-2000 Ana,Davi",
+                "2000-20000 window",
+                "20000-30000 Ana,Davi",
+                "30000-55000 window",
+                "55000-80500 Ana,Davi",
+                "80500-100000 window.2"
+            ]
+        );
+        let shots = call.shots();
+        let window = &shots[3].tiles[0];
+        assert_eq!((window.who, window.name.as_str(), at(window)), (None, "", 28_000), "nobody speaks in it");
+        assert_eq!(window.place, Place { x: 0, y: 0, width: 1280, height: 720 });
+        let story = call.file("camera-00", TrackMedia::Camera, CAMERA, 0, 9000).story();
+        assert_eq!(story[1], "2000-20000 window", "it has every camera in it already");
+    }
+
+    #[test]
+    fn what_is_left_of_a_stretch_is_whatever_no_other_one_has() {
+        let left = |others: &[(OffsetMs, OffsetMs)]| {
+            let others: Vec<_> = others.iter().map(|(from, to)| Stretch { from: *from, to: *to }).collect();
+            without(Stretch { from: 10, to: 20 }, &others).iter().map(|left| (left.from, left.to)).collect::<Vec<_>>()
+        };
+        assert_eq!(left(&[]), [(10, 20)]);
+        assert_eq!(left(&[(12, 14), (16, 17)]), [(10, 12), (14, 16), (17, 20)]);
+        assert_eq!(left(&[(0, 5), (8, 11), (19, 30), (40, 50)]), [(11, 19)]);
+        assert_eq!(left(&[(10, 12), (18, 20)]), [(12, 18)]);
+        assert_eq!(left(&[(0, 30)]), []);
     }
 
     #[test]

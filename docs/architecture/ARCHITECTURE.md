@@ -42,7 +42,7 @@ of a recording (D11).
 | `Downloads` | the folder where people look for what they took out of a program | folder, memory |
 | `Messenger` | opens channels with a key, and posts to one | Discord, Slack, memory |
 | `OutboxStore` | the channels, which meeting goes to which, how each sending went | file, memory |
-| `HuddleFeed` | Slack's app from the outside: what it does, who is in its window, and both sides of the sound | macOS, memory |
+| `HuddleFeed` | Slack's app from the outside: what it does, who is in its window, both sides of the sound, and a film of the window | macOS, memory |
 | `Transcriber` | writes down every word of a sound, and fetches what it needs for that | Parakeet, memory |
 | `Clock` | now, and how far the user's own time is from UTC | system, by hand |
 
@@ -315,7 +315,7 @@ of theirs was heard says so.
 
 A huddle goes to a channel by hand alone. Nothing in Slack's window tells the team's huddle from a private talk.
 
-**Rules out** the pictures of a huddle, one in a browser, one on a macOS older than 14.2, and answering one here.
+**Rules out** a huddle in a browser, one on a macOS older than 14.2, and answering one here.
 
 ### D21: what was said in a huddle is written down on this computer
 
@@ -402,6 +402,44 @@ copied and deleted with them, and are in no list. When one cannot be had there a
 
 **Rules out** faces for whoever Meet has no tile for and who never speaks, as in a call too large for one page.
 
+### D26: the pictures of a huddle are a film of its window
+
+Slack gives nobody the cameras or the shared screen of a huddle. What it draws in the huddle's window is all there is,
+so the app films that window for as long as the huddle goes on. A camera or a screen that comes on in the middle is in
+it from its first picture. The film has Slack's own arrangement, with whoever Slack puts in front, and no file for
+each camera as a call in Meet has.
+
+macOS gives the pictures of a window in two ways. A window that is filmed by itself gives nothing on macOS 26 while
+others cover it, and on macOS 15 Slack stops drawing in it. Filmed through the screen that it stands on, with everything
+else left out, it is drawn whole, and Slack goes on drawing in it. That was measured on three Macs, and it is what the app does. A window that is minimized, hidden or on
+another desktop is on no screen. It is filmed by itself for as long as that gives anything.
+
+A huddle can also be a part of Slack's large window. Then only that part is filmed, and nothing of the messages beside
+it. Slack says where the part is a moment after it has drawn it there. So each picture waits until somebody has looked
+again and found the huddle still in its place, and one from in between is thrown away.
+
+The film does not end when the window is out of sight, or whoever goes from one window to another all day would have a
+hundred files. It goes on with its last picture, and the recording says from when to when there was nothing to see
+(`window_gone`). After a minute of that the file ends, and another one begins when the window is back. While the window
+is in sight its film is all that the player and the one video show, since everybody is in it. For as long as it was
+out of sight they show the faces (D25).
+
+Slack draws nothing in a window that nobody can see, and macOS goes on saying what was drawn last: whoever spoke at that
+moment would speak for good. So nobody is taken to speak there until something in it changes. The words of that time
+stand under "Others", or under the name of the only other person there.
+
+`ffmpeg` encodes it as it comes: 1920 by 1080 however large the window is, and fifteen pictures a second. Each picture
+stands for the same part of a second, so the film cannot go apart from the sound. On a busy Mac `ffmpeg` takes seconds
+to begin, so its pictures wait for it, and the camera waits for nobody. Each piece holds by itself, so a crash costs
+two seconds at most. On a Mac it is the computer's own encoder that does it, which leaves the processor alone.
+
+macOS wants a leave of its own for this, shows a sign while the app films, asks again about once a month, and gives the
+leave to an app only when that is opened again. Without it a huddle is recorded as before, with its sound and its words.
+The app never asks for it by itself: during a huddle macOS's answer would be to close the app.
+
+**Rules out** a file for each camera, a film of the whole screen, moving the user's windows, and starting Slack in a way
+that keeps it drawing.
+
 ## Divergences from the house style
 
 | what | house style says | here | why |
@@ -451,10 +489,12 @@ The app is in daily use, on real calls. What was measured was measured in the si
       Two tiles with that name do not tell: nobody has seen yet what Meet writes on the user's own shared screen.
 - [ ] The adapters for Discord and Slack are tested against servers that answer as their documentation says, and not
       against the services themselves.
-- [ ] **The cameras and the shared screens of a huddle are not recorded.** It has its sound and its words.
-- [ ] Real huddles were recorded with one other person, and not yet with more. At every push the app records one of three
-      on a Mac that GitHub lends, in a stand-in for Slack where a computer's voice reads what each one says
-      (`scripts/mac-huddle.sh`).
+- [ ] **The cameras and the shared screens of a huddle are one film of its window**, and none of them has a file of its
+      own. While that window is minimized, hidden or on another desktop, macOS gives no pictures of it, and nothing says
+      who speaks.
+- [ ] Real huddles were recorded with one other person, and not yet with more. At every push the app records one of
+  three on a Mac that GitHub lends, in a stand-in for Slack where a computer's voice reads what each one says
+  (`scripts/mac-huddle.sh`).
 - [ ] **On macOS 26 a second or two of the others can be missing**, each time that the sound system stumbles and the tap
       falls silent. Without headphones the microphone hears those words, and then they stand under the user's name. On
       borrowed Macs, which are virtual, it happens about once a minute. How often it does on a real one is not known.
@@ -472,10 +512,10 @@ The app is in daily use, on real calls. What was measured was measured in the si
       speaks, a third of those words stands as the user's.
 - [ ] What the user plays in Slack during a huddle, a voice message or a clip, is on the others' side of the sound. Its
       words stand as said by them, and leave with what is sent.
-- [ ] Two huddles with less than five seconds between them are one recording, and with less than 15 where nobody was in
-      sight before. So are two with less than a minute, when Slack keeps the microphone meanwhile and its window cannot be
-      read or has the user alone in it. One whose window was closed for some time before the user left it goes on until
-      Slack plays nothing any more, and a video that Slack plays right after it is part of it.
+- [ ] Two huddles with less than five seconds between them are one recording, and with less than 15 where nobody was
+  in sight before. So are two with less than a minute, when Slack keeps the microphone meanwhile and its window cannot
+  be read or has the user alone in it. One whose window was closed for some time before the user left it goes on until
+  Slack plays nothing any more, and a video that Slack plays right after it is part of it.
 - [ ] The two looks and the two languages are tested in Chromium. On a Mac, where the window has to pass the choice on
       to its pages, both looks were seen, and only in English.
 - [ ] Whether macOS asks before the app writes in Downloads was not seen. The app has the words for the question, and

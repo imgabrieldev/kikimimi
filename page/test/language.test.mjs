@@ -64,7 +64,7 @@ const answers = {
   }),
   sending: { can_make: false, channels: [channel], meetings: [{ code: "abc-defg-hij", title: "Weekly", rhythm: { every: "day" }, minute: 690, days: 4, last: now, channel: channel.id, transcript: true, last_sent: null }] },
   drives: ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
-  huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "refused", words: { is: "failed", why: { kind: "disk_full" }, megabytes: 672 } },
+  huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "refused", picture: "refused", words: { is: "failed", why: { kind: "disk_full" }, megabytes: 672 } },
 };
 
 it("is all in English when it is opened in English", async () => {
