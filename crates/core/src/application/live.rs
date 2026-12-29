@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use super::finish::finish;
+use super::finish::Unfinished;
 use crate::domain::feed::{is_track_name, FeedEvent};
 use crate::domain::meeting::{title_from_page, MeetingCode};
 use crate::domain::presence::{CallPresence, CallSignal, Reading};
@@ -46,7 +46,9 @@ pub enum Notice {
     Saved {
         id: RecordingId,
     },
+    /// Without an `id` there is nothing of it: it could not even begin, or nobody knew of it yet.
     Failed {
+        id: Option<RecordingId>,
         what: String,
     },
     /// Captions could not be turned on: this recording will have no transcript.
@@ -80,6 +82,7 @@ pub struct LiveRecorder {
     live: Option<Live>,
     /// The user stopped the recording of this call: it does not start again by itself.
     stopped_by_user: bool,
+    unfinished: Unfinished,
 }
 
 impl LiveRecorder {
@@ -92,6 +95,7 @@ impl LiveRecorder {
             agenda: Vec::new(),
             live: None,
             stopped_by_user: false,
+            unfinished: Unfinished::default(),
         }
     }
 
@@ -145,6 +149,8 @@ impl LiveRecorder {
                 }
                 return notices;
             }
+            // A page tells of its own call, and of nothing else.
+            FeedEvent::Huddle { .. } | FeedEvent::Speech { .. } => return notices,
             FeedEvent::CaptionsState { on: false, .. } if self.live.is_some() => notices.push(Notice::NoCaptions),
             FeedEvent::CaptionLanguage { set: false, .. } if self.live.is_some() => notices.push(Notice::OtherLanguage),
             _ => {}
@@ -182,6 +188,8 @@ impl LiveRecorder {
                 Some(_) => {}
             }
         }
+        let ports = (self.ports.store.as_ref(), self.ports.catalog.as_ref());
+        notices.extend(self.unfinished.again(ports, now, &self.settings.own_name));
         notices
     }
 
@@ -222,6 +230,13 @@ impl LiveRecorder {
         notices
     }
 
+    /// The user left the call, and its page is gone for good. The same call is another one when they come back to it.
+    pub fn hung_up(&mut self) -> Vec<Notice> {
+        let notices = self.page_lost();
+        self.presence = CallPresence::default();
+        notices
+    }
+
     fn follow(&mut self, signals: Vec<CallSignal>, notices: &mut Vec<Notice>) {
         for signal in signals {
             match signal {
@@ -249,7 +264,7 @@ impl LiveRecorder {
         let title = scheduled.unwrap_or_else(|| title_from_page(&self.page_title, &code));
         let recording = Recording::begin(code, title, at);
         if let Err(error) = self.ports.store.create(&recording) {
-            notices.push(Notice::Failed { what: error.to_string() });
+            notices.push(Notice::Failed { id: None, what: error.to_string() });
             return;
         }
         notices.push(started(&recording));
@@ -275,7 +290,8 @@ impl LiveRecorder {
     /// After something was written: a full disk ends the recording, and the last track to end closes it.
     fn settle(&mut self, written: Result<(), StorageError>, notices: &mut Vec<Notice>) {
         if let Err(error) = written {
-            notices.push(Notice::Failed { what: error.to_string() });
+            let id = self.live.as_ref().map(|live| live.recording.id.clone());
+            notices.push(Notice::Failed { id, what: error.to_string() });
             if let Some(live) = self.live.as_mut() {
                 live.recording.note_problem(&format!("Recording stopped: {error}."));
             }
@@ -296,17 +312,14 @@ impl LiveRecorder {
         let ended_at = live.closing.map_or_else(|| self.ports.clock.now(), |(_, ended_at)| ended_at);
         live.recording.duration = (ended_at - live.recording.started_at).max(0);
         live.recording.tracks.retain(|track| track.bytes > 0);
-        let id = live.recording.id.clone();
-        let (store, catalog) = (self.ports.store.as_ref(), self.ports.catalog.as_ref());
-        notices.push(match finish(store, catalog, &mut live.recording, &self.settings.own_name) {
-            Ok(()) => Notice::Saved { id },
-            Err(error) => Notice::Failed { what: error.to_string() },
-        });
+        let ports = (self.ports.store.as_ref(), self.ports.catalog.as_ref());
+        self.unfinished.finish(ports, live.recording, &self.settings.own_name, notices);
     }
 }
 
-fn started(recording: &Recording) -> Notice {
-    Notice::Recording { id: recording.id.clone(), since: recording.started_at, title: recording.name().to_string() }
+/// What the screens are told of a recording under way.
+pub(super) fn started(recording: &Recording) -> Notice {
+    Notice::Recording { id: recording.id.clone(), since: recording.started_at, title: recording.title.clone() }
 }
 
 impl Live {

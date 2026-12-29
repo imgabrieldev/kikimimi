@@ -5,6 +5,7 @@
 //! row wins, and every word remembers when it was first seen.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,7 @@ use super::caption::CaptionChange;
 use super::speaker::{is_self_label, read_speaker, Speaker};
 use super::{EpochMs, OffsetMs};
 
-/// A silence inside a row that starts a new line even without punctuation.
+/// A silence that starts a new line even without punctuation.
 const PAUSE_MS: i64 = 4_000;
 /// A line without punctuation is cut here, so that it can still be found and jumped to.
 const MAX_WORDS_PER_LINE: usize = 60;
@@ -81,13 +82,18 @@ struct Word {
     at: EpochMs,
 }
 
+/// What a word is compared by.
+pub(super) fn key(word: &str) -> String {
+    let key: String = word.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    if key.is_empty() {
+        word.to_string()
+    } else {
+        key
+    }
+}
+
 fn words_of(text: &str, at: EpochMs) -> Vec<Word> {
-    text.split_whitespace()
-        .map(|word| {
-            let key: String = word.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
-            Word { text: word.to_string(), key: if key.is_empty() { word.to_string() } else { key }, at }
-        })
-        .collect()
+    text.split_whitespace().map(|word| Word { text: word.to_string(), key: key(word), at }).collect()
 }
 
 fn shared_prefix(a: &[Word], b: &[Word]) -> usize {
@@ -174,7 +180,8 @@ impl Fold {
                 Speaker { name, .. } => name,
             };
             let words: Vec<&Word> = stretch.settled.iter().chain(&stretch.words).collect();
-            for sentence in sentences(&words) {
+            let said: Vec<_> = words.iter().map(|word| (word.text.as_str(), word.at)).collect();
+            for sentence in sentences(&said).into_iter().map(|sentence| &words[sentence]) {
                 lines.push(Line {
                     start: (sentence[0].at - started_at).max(0),
                     end: (sentence[sentence.len() - 1].at - started_at).max(0),
@@ -240,24 +247,26 @@ fn lost_beginning(old: &[Word], new: &[Word], prefix: usize) -> Option<usize> {
 /// Titles Meet writes with a full stop that does not end a sentence.
 const TITLES: &[&str] = &["sr", "sra", "srta", "dr", "dra", "prof", "profa", "mr", "mrs", "ms", "st", "vs"];
 
-fn ends_sentence(word: &Word, next: Option<&&Word>) -> bool {
-    let bare = word.text.trim_end_matches(['"', '\'', '”', '’', '»', ')', ']']);
+pub(super) fn ends_sentence(word: &str, next: Option<&str>) -> bool {
+    let bare = word.trim_end_matches(['"', '\'', '”', '’', '»', ')', ']']);
     if bare.ends_with(['?', '!', '…']) {
         return true;
     }
     bare.ends_with('.')
-        && !TITLES.contains(&word.key.as_str())
-        && next.is_none_or(|next| !next.text.starts_with(char::is_lowercase))
+        && !TITLES.contains(&key(word).as_str())
+        && next.is_none_or(|next| !next.starts_with(char::is_lowercase))
 }
 
-fn sentences<'a, 'b>(words: &'b [&'a Word]) -> Vec<&'b [&'a Word]> {
+/// Which of the words each sentence has, out of what one person said and when each word of it began.
+pub(super) fn sentences(words: &[(&str, i64)]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut start = 0;
-    for i in 0..words.len() {
+    for (i, (word, at)) in words.iter().enumerate() {
         let next = words.get(i + 1);
-        let pause = next.is_some_and(|next| next.at - words[i].at >= PAUSE_MS);
-        if next.is_none() || pause || ends_sentence(words[i], next) || i + 1 - start >= MAX_WORDS_PER_LINE {
-            found.push(&words[start..=i]);
+        let pause = next.is_some_and(|(_, next)| next - at >= PAUSE_MS);
+        let ends = ends_sentence(word, next.map(|(next, _)| *next));
+        if next.is_none() || pause || ends || i + 1 - start >= MAX_WORDS_PER_LINE {
+            found.push(start..i + 1);
             start = i + 1;
         }
     }

@@ -206,9 +206,10 @@ impl Sending {
 
     fn due(&self, is_coming: &dyn Fn(&RecordingId) -> bool) -> Option<(RecordingId, Channel, Delivery)> {
         let outbox = self.outbox();
-        // The files of one that has just ended are being rewritten, and it waits for that.
         let rewritten = |id: &RecordingId| self.ports.store.load(id).map_or(true, |recording| recording.seekable);
-        let ready = |id: &RecordingId| rewritten(id) && !is_coming(id);
+        // The files of one that has just ended are being rewritten, and it waits for that. Without the tool that does it
+        // there is nothing to wait for, and the sending says what is missing.
+        let ready = |id: &RecordingId| if rewritten(id) { !is_coming(id) } else { !self.ports.maker.can_make() };
         // One whose channel is not here any more keeps nobody waiting.
         let known = |(id, delivery): (&RecordingId, &Delivery)| {
             Some((id.clone(), outbox.channel(&delivery.channel)?.clone(), delivery.clone()))

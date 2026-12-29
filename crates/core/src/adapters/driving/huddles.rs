@@ -1,142 +1,84 @@
-//! The desk's part for Slack's huddles, which another program records: it brings in each one that is over.
+//! The desk's part for Slack's huddles: Slack is looked at for as long as the app is open, and the settings say what is
+//! missing for that.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::application::huddles::{bring_in, waiting, HuddlePorts};
-use crate::domain::huddle::HuddleKey;
-use crate::domain::language::Language;
-use crate::domain::outbox::Trouble;
-use crate::domain::recording::RecordingId;
-use crate::domain::EpochMs;
-use crate::ports::driven::catalog::Catalog;
-use crate::ports::driven::clock::Clock;
-use crate::ports::driven::huddle_log::HuddleLog;
-use crate::ports::driven::huddle_recorder::{HuddleRecorder, SoundError};
-use crate::ports::driven::recording_store::RecordingStore;
-
-const AGAIN_AFTER_MS: i64 = 60 * 60 * 1000;
-
-pub struct HuddlesPorts {
-    pub recorder: Arc<dyn HuddleRecorder>,
-    pub log: Arc<dyn HuddleLog>,
-    pub store: Arc<dyn RecordingStore>,
-    pub catalog: Arc<dyn Catalog>,
-    pub clock: Arc<dyn Clock>,
-    pub tell: Arc<dyn Fn(Value) + Send + Sync>,
-}
-
-struct Failure {
-    why: Trouble,
-    at: EpochMs,
-}
-
-impl Failure {
-    /// Whether it is worth another try by itself. Somebody makes room, or installs `ffmpeg`, without a word to the app.
-    fn may_be_over(&self, now: EpochMs) -> bool {
-        matches!(self.why, Trouble::DiskFull | Trouble::NoTool) && now - self.at >= AGAIN_AFTER_MS
-    }
-}
+use crate::application::huddles::{look, HuddlePorts, HuddleRecorder};
+use crate::application::live::Notice;
+use crate::domain::settings::Settings;
+use crate::ports::driven::huddle_feed::{HuddleFeed, Need};
 
 pub struct Huddles {
-    ports: HuddlesPorts,
-    /// What did not come in. It costs minutes to find out again, so mostly it waits until the user asks or opens the
-    /// app again.
-    failed: Mutex<BTreeMap<HuddleKey, Failure>>,
-    /// What the screens were told last.
-    told: Mutex<Value>,
-    in_a_call: AtomicBool,
+    feed: Arc<dyn HuddleFeed>,
+    recorder: Mutex<HuddleRecorder>,
 }
 
 impl Huddles {
-    pub fn new(ports: HuddlesPorts) -> Self {
-        Self { ports, failed: Mutex::default(), told: Mutex::default(), in_a_call: AtomicBool::new(false) }
+    pub fn new(ports: HuddlePorts, settings: Settings) -> Self {
+        Self { feed: ports.feed.clone(), recorder: Mutex::new(HuddleRecorder::new(ports, settings)) }
     }
 
-    fn failed(&self) -> MutexGuard<'_, BTreeMap<HuddleKey, Failure>> {
-        self.failed.lock().expect("the lock of what did not come in")
+    fn recorder(&self) -> MutexGuard<'_, HuddleRecorder> {
+        self.recorder.lock().expect("the huddle recorder's lock")
     }
 
-    /// Whether there is a call now. Its recording has the disk and the computer to itself.
-    pub fn call_is_on(&self, on: bool) {
-        self.in_a_call.store(on, Ordering::Relaxed);
+    /// Whether this computer can hear one at all.
+    pub fn can_hear(&self) -> bool {
+        self.feed.access().is_some()
     }
 
-    /// Brings in the next huddle that is over. `None` when there is none, or a call is on.
-    pub fn turn(&self, own_name: &str, language: Language) -> Option<RecordingId> {
-        let go_on = || !self.in_a_call.load(Ordering::Relaxed);
-        let HuddlesPorts { recorder, log, store, catalog, clock, .. } = &self.ports;
-        let ports = HuddlePorts {
-            recorder: recorder.as_ref(),
-            log: log.as_ref(),
-            store: store.as_ref(),
-            catalog: catalog.as_ref(),
-        };
-        let mut brought = None;
-        let waiting = waiting(&ports);
-        if let Ok(waiting) = &waiting {
-            self.forget_what_is_gone(waiting);
-        }
-        // What cannot be listed now, as while hex moves its folder, is there at the next look.
-        for key in waiting.unwrap_or_default() {
-            if !go_on() || self.failed().get(&key).is_some_and(|failure| !failure.may_be_over(clock.now())) {
-                continue;
-            }
-            match bring_in(&ports, &key, own_name, language, &go_on) {
-                Ok(id) => {
-                    self.failed().remove(&key);
-                    brought = Some(id);
-                    break;
-                }
-                Err(SoundError::Failed(why)) => {
-                    self.failed().insert(key, Failure { why, at: clock.now() });
-                }
-                Err(SoundError::Stopped) => break,
-            }
-        }
-        self.tell_news();
-        brought
+    /// Whether Slack's own app is on this computer.
+    pub fn has_slack(&self) -> bool {
+        self.feed.access().is_some_and(|access| access.slack)
     }
 
-    /// One that its recorder threw away has nothing left to bring in. One that it left in the middle does not wait
-    /// while it is at work, and is still there.
-    fn forget_what_is_gone(&self, waiting: &[HuddleKey]) {
-        if self.failed().is_empty() {
-            return;
-        }
-        let left = self.ports.recorder.readiness().left;
-        self.failed().retain(|key, _| waiting.contains(key) || left.contains(key));
+    /// Looks once. It is told what became of the recording.
+    pub fn look(&self) -> Vec<Notice> {
+        look(&self.recorder)
     }
 
-    /// Lets the screens know when something changed that they show.
-    fn tell_news(&self) {
-        let state = self.state();
-        let before = std::mem::replace(&mut *self.told.lock().expect("the lock of what was told"), state.clone());
-        if before != state {
-            (self.ports.tell)(json!({ "kind": "huddles" }));
-        }
+    /// How long until the next look.
+    pub fn rest(&self) -> Duration {
+        self.recorder().rest()
     }
 
-    /// Whether every huddle is recorded, and what the user can do about it when not.
+    /// Whether the user is in one now, recorded or not. Whatever can wait does so until it is over.
+    pub fn is_on(&self) -> bool {
+        self.recorder().is_on()
+    }
+
+    pub fn current(&self) -> Option<Notice> {
+        self.recorder().current()
+    }
+
+    pub fn start(&self) {
+        self.recorder().start();
+    }
+
+    pub fn stop(&self) -> Vec<Notice> {
+        self.recorder().stop()
+    }
+
+    pub fn set_settings(&self, settings: Settings) -> Vec<Notice> {
+        self.recorder().set_settings(settings)
+    }
+
+    /// What the user allows, and whether huddles can be heard here at all.
     pub fn state(&self) -> Value {
-        let readiness = self.ports.recorder.readiness();
-        let failed = self.failed();
-        let mut state = json!(readiness);
-        if let Ok(brought) = self.ports.log.load() {
-            let is_out = |key: &&HuddleKey| !brought.contains(key) && !failed.contains_key(key);
-            state["stuck"] = json!(readiness.stuck + readiness.left.iter().filter(is_out).count());
-        }
-        state["failed"] = json!(failed.len());
-        state["why"] = json!(failed.values().last().map(|failure| &failure.why));
+        let access = self.feed.access();
+        let mut state = json!(access.unwrap_or_default());
+        state["can"] = json!(access.is_some());
         state
     }
 
-    /// Tries again what did not come in. When it fails in the same way, that is news to whoever asked.
-    pub fn try_again(&self) {
-        self.failed().clear();
-        *self.told.lock().expect("the lock of what was told") = Value::Null;
+    /// Asks the user for one of the things that are missing.
+    pub fn ask_for(&self, data: &Value) -> Result<Value, String> {
+        let need = Need::deserialize(&data["need"]).map_err(|error| error.to_string())?;
+        self.feed.ask_for(need);
+        Ok(Value::Null)
     }
 }

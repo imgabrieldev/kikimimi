@@ -1,8 +1,12 @@
-//! Reads the transcript again out of what the page told, to see what a change in the rules does to a
-//! call that already happened.
+//! Makes the transcript again out of a recording's log, to see what a change in the rules does to a call or a huddle that
+//! already happened.
 
 use crate::domain::feed::FeedEvent;
-use crate::domain::transcript::Transcript;
+use crate::domain::huddle;
+use crate::domain::language::Language;
+use crate::domain::meeting::MeetingCode;
+use crate::domain::recording::Recording;
+use crate::domain::transcript::{Line, Transcript};
 
 pub const USAGE: &str = "recorder replay <events.jsonl> [your name]\nrecorder record <folder>";
 
@@ -18,17 +22,21 @@ pub fn run(args: &[String]) -> Result<String, String> {
 }
 
 fn replay(events: &str, own_name: &str) -> Result<String, String> {
-    let mut changes = Vec::new();
-    let mut start = None;
-    for (number, line) in events.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
-        let event: FeedEvent = serde_json::from_str(line).map_err(|e| format!("line {}: {e}", number + 1))?;
-        start.get_or_insert(event.t());
-        if let FeedEvent::Captions(change) = event {
-            changes.push(change);
-        }
-    }
-    let transcript = Transcript::from_changes(&changes, start.unwrap_or(0), own_name, &|_| false);
-    let line =
-        |l: &crate::domain::transcript::Line| format!("{:>7.1} {}: {}\n", l.start as f64 / 1000.0, l.speaker, l.text);
+    let lines = events.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
+    let read = |(at, line): (usize, &str)| serde_json::from_str(line).map_err(|e| format!("line {}: {e}", at + 1));
+    let events: Vec<FeedEvent> = lines.map(read).collect::<Result<_, String>>()?;
+    let [start, end] = [events.first(), events.last()].map(|event| event.map_or(0, FeedEvent::t));
+    let transcript = if events.iter().any(|event| matches!(event, FeedEvent::Speech { .. })) {
+        let recording =
+            Recording { duration: end - start, ..Recording::begin(MeetingCode::huddle(), String::new(), start) };
+        huddle::transcript(&recording, &events, own_name, Language::English)
+    } else {
+        let captions = events.iter().filter_map(|event| match event {
+            FeedEvent::Captions(change) => Some(change),
+            _ => None,
+        });
+        Transcript::from_changes(captions, start, own_name, &|_| false)
+    };
+    let line = |line: &Line| format!("{:>7.1} {}: {}\n", line.start as f64 / 1000.0, line.speaker, line.text);
     Ok(transcript.lines.iter().map(line).collect())
 }

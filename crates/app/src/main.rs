@@ -17,8 +17,7 @@ use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
 use recorder_core::adapters::driven::downloads::FolderDownloads;
-use recorder_core::adapters::driven::huddle_log::FileHuddleLog;
-use recorder_core::adapters::driven::huddle_recorder::hex::Hex;
+use recorder_core::adapters::driven::huddle_feed::memory::MemoryHuddles;
 use recorder_core::adapters::driven::media_finisher::command::CommandFinisher;
 use recorder_core::adapters::driven::messenger::discord::Discord;
 use recorder_core::adapters::driven::messenger::slack::Slack;
@@ -26,6 +25,7 @@ use recorder_core::adapters::driven::outbox_store::FileOutbox;
 use recorder_core::adapters::driven::recording_store::folder::FolderRecordingStore;
 use recorder_core::adapters::driven::schedule::google::{Endpoints, GoogleSchedule};
 use recorder_core::adapters::driven::settings_store::FileSettings;
+use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
 use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::language::{spoken, Language};
@@ -60,11 +60,8 @@ fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path) -> Result<Ar
         outbox: Arc::new(FileOutbox(data.join("sending.json"))),
         maker: Arc::new(FfmpegVideoMaker::new(&recordings, data.join("sending"))),
         downloads: Arc::new(FolderDownloads::new(app.path().download_dir().map_err(|e| e.to_string())?)),
-        huddles: Arc::new(Hex::open(
-            app.path().data_dir().map_err(|e| e.to_string())?.join("hex"),
-            data.join("huddles"),
-        )),
-        huddle_log: Arc::new(FileHuddleLog(data.join("huddles.json"))),
+        huddles: Arc::new(MemoryHuddles::default()),
+        transcriber: Arc::new(MemoryTranscriber::default()),
         language: Language::first_of(read.iter().map(String::as_str)),
         spoken: spoken(read.iter().map(String::as_str)),
         discord: Arc::new(Discord::default()),

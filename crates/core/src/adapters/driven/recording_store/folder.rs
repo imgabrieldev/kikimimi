@@ -6,6 +6,7 @@
 //!   events.jsonl      everything the page told, in order. The transcript is made from this.
 //!   pieces.jsonl      when each piece of media arrived
 //!   sound.mp4, camera-00.mp4, ...
+//!   others.pcm, own.pcm    the sides of a huddle, until they are one sound
 //!   transcript.json, transcript.md
 //!   video.mp4         the whole call as one video, made out of the rest
 //! ```
@@ -13,13 +14,14 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::driven::storage_error;
 use crate::domain::feed::FeedEvent;
-use crate::domain::fragments::whole_length;
+use crate::domain::fragments::whole;
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
@@ -35,6 +37,8 @@ pub(crate) const VIDEO: &str = "video.mp4";
 
 pub struct FolderRecordingStore {
     root: PathBuf,
+    /// Held by whoever replaces a file: each of them is written under one name until it is whole.
+    replacing: Mutex<()>,
 }
 
 impl FolderRecordingStore {
@@ -42,7 +46,11 @@ impl FolderRecordingStore {
         let root = root.into();
         fs::create_dir_all(&root).map_err(storage_error)?;
         only_for_the_owner(&root)?;
-        Ok(Self { root })
+        Ok(Self { root, replacing: Mutex::default() })
+    }
+
+    fn replacing(&self) -> MutexGuard<'_, ()> {
+        self.replacing.lock().expect("the store's lock")
     }
 
     pub fn folder(&self, id: &RecordingId) -> PathBuf {
@@ -68,7 +76,17 @@ impl FolderRecordingStore {
     fn append_line(&self, id: &RecordingId, file: &str, value: &impl Serialize) -> Result<(), StorageError> {
         let mut line = serde_json::to_vec(value).map_err(broken)?;
         line.push(b'\n');
-        self.append(id, file, &line)
+        let path = self.existing(id)?.join(file);
+        let mut file = OpenOptions::new().create(true).read(true).append(true).open(path).map_err(storage_error)?;
+        // A line that a crash or a full disk cut stays by itself, and does not take this one with it.
+        let mut last = *b"\n";
+        if file.seek(SeekFrom::End(-1)).is_ok() {
+            file.read_exact(&mut last).map_err(storage_error)?;
+        }
+        if last != *b"\n" {
+            line.insert(0, b'\n');
+        }
+        file.write_all(&line).map_err(storage_error)
     }
 
     /// The lines of a file, in order. One that cannot be read is one a crash cut, or of another version: the rest counts.
@@ -133,6 +151,7 @@ struct PieceNote {
 
 impl RecordingStore for FolderRecordingStore {
     fn create(&self, recording: &Recording) -> Result<(), StorageError> {
+        let _alone = self.replacing();
         if self.existing(&recording.id).is_ok() {
             return Err(StorageError::AlreadyExists);
         }
@@ -142,8 +161,17 @@ impl RecordingStore for FolderRecordingStore {
     }
 
     fn save(&self, recording: &Recording) -> Result<(), StorageError> {
+        let _alone = self.replacing();
         self.existing(&recording.id)?;
         self.write(recording)
+    }
+
+    fn change(&self, id: &RecordingId, act: &dyn Fn(&mut Recording)) -> Result<Recording, StorageError> {
+        let _alone = self.replacing();
+        let mut recording = self.load(id)?;
+        act(&mut recording);
+        self.write(&recording)?;
+        Ok(recording)
     }
 
     fn load(&self, id: &RecordingId) -> Result<Recording, StorageError> {
@@ -182,10 +210,7 @@ impl RecordingStore for FolderRecordingStore {
         let path = self.existing(id)?.join(track.file_name());
         let mut file = OpenOptions::new().read(true).write(true).open(path).map_err(storage_error)?;
         let length = file.metadata().map_err(storage_error)?.len();
-        if track.extension() != "mp4" {
-            return Ok(length);
-        }
-        let whole = whole_length(length, |at| {
+        let whole = whole(track, length, |at| {
             let mut head = Vec::new();
             let read = file.seek(SeekFrom::Start(at)).and_then(|_| (&mut file).take(16).read_to_end(&mut head));
             read.map(|_| head).unwrap_or_default()
@@ -196,17 +221,29 @@ impl RecordingStore for FolderRecordingStore {
         Ok(whole)
     }
 
-    fn save_transcript(&self, id: &RecordingId, transcript: &Transcript, markdown: &str) -> Result<(), StorageError> {
-        let folder = self.existing(id)?;
-        replace(&folder.join(TRANSCRIPT), &serde_json::to_vec_pretty(transcript).map_err(broken)?)?;
-        replace(&folder.join(TRANSCRIPT_TEXT), markdown.as_bytes())
+    fn drop_track(&self, id: &RecordingId, track: &Track) -> Result<(), StorageError> {
+        match fs::remove_file(self.existing(id)?.join(track.file_name())) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(storage_error(error)),
+            _ => Ok(()),
+        }
+    }
+
+    fn save_transcript(&self, id: &RecordingId, transcript: &Transcript) -> Result<(), StorageError> {
+        let _alone = self.replacing();
+        replace(&self.existing(id)?.join(TRANSCRIPT), &serde_json::to_vec_pretty(transcript).map_err(broken)?)
     }
 
     fn transcript(&self, id: &RecordingId) -> Result<Transcript, StorageError> {
         read_json(&self.existing(id)?.join(TRANSCRIPT))
     }
 
+    fn save_text(&self, id: &RecordingId, markdown: &str) -> Result<(), StorageError> {
+        let _alone = self.replacing();
+        replace(&self.existing(id)?.join(TRANSCRIPT_TEXT), markdown.as_bytes())
+    }
+
     fn save_video(&self, id: &RecordingId, video: Content) -> Result<(), StorageError> {
+        let _alone = self.replacing();
         let place = self.existing(id)?.join(VIDEO);
         match video {
             Content::OnDisk(path) => fs::rename(path, place).map_err(storage_error),
@@ -220,6 +257,7 @@ impl RecordingStore for FolderRecordingStore {
     }
 
     fn delete(&self, id: &RecordingId) -> Result<(), StorageError> {
+        let _alone = self.replacing();
         fs::remove_dir_all(self.existing(id)?).map_err(storage_error)
     }
 }

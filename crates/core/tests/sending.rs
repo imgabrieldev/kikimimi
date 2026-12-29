@@ -13,7 +13,7 @@ use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::sending::{Sending, SendingPorts};
 use recorder_core::application::send::{send, Errand, News, SendPorts};
 use recorder_core::domain::feed::FeedEvent;
-use recorder_core::domain::huddle::{Huddle, Said, Voice};
+use recorder_core::domain::huddle::{Sighting, Tile, Window};
 use recorder_core::domain::language::Language::{English, Portuguese};
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::{Channel, ChannelId, Progress, Secret, Service, Trouble};
@@ -127,7 +127,7 @@ impl Bench {
         let line = Line { start: 0, end: 900, speaker: "Bia".into(), is_self: false, text: "Bom dia.".into() };
         let transcript = Transcript { lines: vec![line] };
         self.store.create(call).unwrap();
-        self.store.save_transcript(&call.id, &transcript, "").unwrap();
+        self.store.save_transcript(&call.id, &transcript).unwrap();
         self.catalog.index(call, &transcript).unwrap();
     }
 
@@ -695,7 +695,7 @@ fn a_user_whose_name_nobody_knew_is_not_you_in_the_channel() {
             |speaker: &str, is_self| Line { start: 0, end: 900, speaker: speaker.into(), is_self, text: "Oi.".into() };
         let transcript = Transcript { lines: vec![line("Você", true), line("Bia", false)] };
         b.store.create(&call).unwrap();
-        b.store.save_transcript(&call.id, &transcript, "").unwrap();
+        b.store.save_transcript(&call.id, &transcript).unwrap();
         b.catalog.index(&call, &transcript).unwrap();
         b.sending.enlist(&call.id);
         b.sending.turn(own_name, Portuguese, &|_| false);
@@ -710,22 +710,26 @@ fn a_user_whose_name_nobody_knew_is_not_you_in_the_channel() {
 #[test]
 fn what_the_user_said_while_muted_in_a_huddle_stays_here() {
     let b = bench(20 * MIB).chosen(false);
-    let said = |start: i64, by: Voice, text: &str| Said { start, end: start + 2000, by, text: text.into() };
-    let huddle = Huddle {
-        started_at: T0,
-        length: 15 * MINUTE,
-        said: vec![
-            said(0, Voice::Other(Some("Bia".into())), "Bom dia."),
-            said(10_000, Voice::User, "O deploy saiu."),
-            said(60_000, Voice::User, "Fecha a porta?"),
-        ],
-        user_shown: vec![10_500, 11_000, 11_500, 12_000],
-        ..Huddle::default()
-    };
-    let (mut call, transcript) = huddle.recorded("Davi", Portuguese);
-    (call.state, call.seekable) = (RecordingState::Finished, true);
+    let mut call = Recording::begin(MeetingCode::huddle(), String::new(), T0);
+    (call.state, call.duration, call.seekable) = (RecordingState::Finished, 15 * MINUTE, true);
     b.store.create(&call).unwrap();
-    b.store.save_transcript(&call.id, &transcript, "").unwrap();
+    for (at, speaks) in [(0, false), (10_500, true), (13_500, false)] {
+        let tile = |name: &str, is_user, speaks| Tile { name: name.into(), is_user, speaks };
+        let window =
+            Some(Window { title: String::new(), tiles: vec![tile("Davi", true, speaks), tile("Bia", false, false)] });
+        let seen = Sighting { microphone: true, playing: true, window };
+        b.store.append_event(&call.id, &FeedEvent::Huddle { t: T0 + at, seen }).unwrap();
+    }
+    let line = |start: i64, speaker: &str, text: &str| {
+        let is_self = speaker == "Davi";
+        Line { start, end: start + 2000, speaker: speaker.into(), is_self, text: text.into() }
+    };
+    let lines = vec![
+        line(0, "Bia", "Bom dia."),
+        line(10_000, "Davi", "O deploy saiu."),
+        line(60_000, "Davi", "Fecha a porta?"),
+    ];
+    b.store.save_transcript(&call.id, &Transcript { lines }).unwrap();
     b.ask("send", json!({ "id": call.id, "channel": DAILY, "transcript": true }));
     // It is looked at before what was made goes away.
     b.discord.fail_next(Trouble::Offline);

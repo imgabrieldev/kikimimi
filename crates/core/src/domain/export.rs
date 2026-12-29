@@ -1,7 +1,10 @@
 //! The transcript as text a person reads.
 
+use super::language::Language;
+use super::message::{details, headline, Part};
 use super::recording::Recording;
 use super::transcript::Transcript;
+use super::video::Stretch;
 use super::OffsetMs;
 
 pub fn timecode(at: OffsetMs) -> String {
@@ -22,8 +25,15 @@ pub fn kept(recording: &Recording, transcript: &Transcript) -> String {
     text
 }
 
+/// As it leaves the computer. The one that is kept begins with the recording's own name, which has the meeting's code in
+/// it.
+pub fn told(recording: &Recording, transcript: &Transcript, local_offset: i64, language: Language) -> String {
+    let whole = Part { number: 1, of: 1, stretch: Stretch { from: 0, to: recording.duration } };
+    markdown(headline(recording), &details(recording, transcript, local_offset, whole, language), transcript)
+}
+
 /// Markdown with one paragraph for each stretch of the same person. `about` says which call it was.
-pub fn markdown(title: &str, about: &str, transcript: &Transcript) -> String {
+fn markdown(title: &str, about: &str, transcript: &Transcript) -> String {
     let mut out = format!("# {title}\n\n{about}\n");
     let mut speaker = None;
     for line in &transcript.lines {
@@ -66,5 +76,8 @@ mod tests {
         );
         let nothing = kept(&recording, &Transcript::default());
         assert!(nothing.ends_with(" · 01:01:01\n\nNo captions were read in this call.\n"), "{nothing}");
+        recording.code = MeetingCode::huddle();
+        let nothing = kept(&recording, &Transcript::default());
+        assert!(nothing.ends_with("\n\nNothing that was said in this huddle is written down here.\n"), "{nothing}");
     }
 }

@@ -4,13 +4,14 @@ mod account_store;
 mod backup;
 mod catalog;
 mod downloads;
-mod huddle_log;
-mod huddle_recorder;
+mod huddle_feed;
+mod media_finisher;
 mod messenger;
 mod outbox_store;
 mod recording_store;
 mod schedule;
 mod settings_store;
+mod transcriber;
 mod video_maker;
 
 use recorder_core::domain::caption::CaptionChange;

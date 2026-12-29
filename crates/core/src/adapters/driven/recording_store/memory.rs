@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use crate::domain::feed::FeedEvent;
-use crate::domain::fragments::whole_length;
+use crate::domain::fragments::whole;
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
@@ -36,9 +36,21 @@ impl Default for MemoryRecordingStore {
 }
 
 impl MemoryRecordingStore {
-    /// A disk with this many bytes free for media.
+    /// A disk with this many bytes free for media. What is noted finds its place as long as there is any.
     pub fn with_room_for(bytes: u64) -> Self {
         Self { kept: Mutex::default(), room: Mutex::new(bytes) }
+    }
+
+    /// As when something else takes what is left of the disk, or gives some of it back.
+    pub fn set_room(&self, bytes: u64) {
+        *self.room.lock().expect("the store's lock") = bytes;
+    }
+
+    fn note<T>(&self, id: &RecordingId, act: impl FnOnce(&mut Kept) -> T) -> Result<T, StorageError> {
+        if *self.room.lock().expect("the store's lock") == 0 {
+            return Err(StorageError::Full);
+        }
+        self.with(id, act)
     }
 
     pub fn media(&self, id: &RecordingId, file: &str) -> Vec<u8> {
@@ -66,7 +78,14 @@ impl RecordingStore for MemoryRecordingStore {
     }
 
     fn save(&self, recording: &Recording) -> Result<(), StorageError> {
-        self.with(&recording.id, |kept| kept.recording = recording.clone())
+        self.note(&recording.id, |kept| kept.recording = recording.clone())
+    }
+
+    fn change(&self, id: &RecordingId, act: &dyn Fn(&mut Recording)) -> Result<Recording, StorageError> {
+        self.note(id, |kept| {
+            act(&mut kept.recording);
+            kept.recording.clone()
+        })
     }
 
     fn load(&self, id: &RecordingId) -> Result<Recording, StorageError> {
@@ -78,7 +97,7 @@ impl RecordingStore for MemoryRecordingStore {
     }
 
     fn append_event(&self, id: &RecordingId, event: &FeedEvent) -> Result<(), StorageError> {
-        self.with(id, |kept| kept.events.push(event.clone()))
+        self.note(id, |kept| kept.events.push(event.clone()))
     }
 
     fn events(&self, id: &RecordingId) -> Result<Vec<FeedEvent>, StorageError> {
@@ -101,21 +120,27 @@ impl RecordingStore for MemoryRecordingStore {
     fn mend(&self, id: &RecordingId, track: &Track) -> Result<u64, StorageError> {
         self.with(id, |kept| {
             let media = kept.media.get_mut(&track.file_name()).ok_or(StorageError::Missing)?;
-            if track.extension() == "mp4" {
-                let whole =
-                    whole_length(media.len() as u64, |at| media[at as usize..].iter().take(16).copied().collect());
-                media.truncate(whole as usize);
-            }
-            Ok(media.len() as u64)
+            let head = |at: u64| media[at as usize..].iter().take(16).copied().collect();
+            let whole = whole(track, media.len() as u64, head);
+            media.truncate(whole as usize);
+            Ok(whole)
         })?
     }
 
-    fn save_transcript(&self, id: &RecordingId, transcript: &Transcript, _markdown: &str) -> Result<(), StorageError> {
-        self.with(id, |kept| kept.transcript = Some(transcript.clone()))
+    fn drop_track(&self, id: &RecordingId, track: &Track) -> Result<(), StorageError> {
+        self.with(id, |kept| kept.media.remove(&track.file_name())).map(|_| ())
+    }
+
+    fn save_transcript(&self, id: &RecordingId, transcript: &Transcript) -> Result<(), StorageError> {
+        self.note(id, |kept| kept.transcript = Some(transcript.clone()))
     }
 
     fn transcript(&self, id: &RecordingId) -> Result<Transcript, StorageError> {
         self.with(id, |kept| kept.transcript.clone())?.ok_or(StorageError::Missing)
+    }
+
+    fn save_text(&self, id: &RecordingId, _markdown: &str) -> Result<(), StorageError> {
+        self.note(id, |_| ())
     }
 
     fn save_video(&self, id: &RecordingId, video: Content) -> Result<(), StorageError> {

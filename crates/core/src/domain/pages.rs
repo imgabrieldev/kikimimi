@@ -376,6 +376,14 @@ impl Pages {
         }
     }
 
+    /// The user leaves the call for good, and nobody listens to its page any more. A call that waits for a sign-in does
+    /// not open either: nobody would see it.
+    pub fn hang_up(&mut self) -> Vec<Act> {
+        (self.pending, self.calling) = (None, None);
+        let Some(stage) = self.stage.take() else { return Vec::new() };
+        vec![Act::Show(None), self.close(stage.id)]
+    }
+
     /// Somebody signed in to this account, which may have taken the place of another number. The call that waited for it
     /// opens.
     pub fn signed_in(&mut self, id: AccountId, before: Option<AccountId>, now: EpochMs) -> Vec<Act> {
@@ -731,6 +739,27 @@ mod tests {
         pages.open(WORK, Place::NewCall, 5 * S);
         assert_eq!(pages.signed_in(ANA, None, 9 * S), [Act::EndSignIn(ANA)]);
         assert_eq!(pages.stage(), Some((WORK, true)));
+    }
+
+    #[test]
+    fn whoever_hangs_up_leaves_no_page_and_nobody_listens_to_what_it_still_says() {
+        let mut pages = read_both();
+        open(&mut pages, ANA, call(), 0);
+        pages.stands(ANA, Some(&code()), true, S);
+        assert_eq!(pages.hang_up(), [Act::Show(None), Act::Close(ANA)]);
+        assert_eq!((pages.stage(), pages.calling()), (None, None));
+        assert_eq!(pages.stands(ANA, Some(&code()), true, 2 * S), []);
+        assert_eq!((pages.stage(), pages.hang_up()), (None, vec![]));
+    }
+
+    #[test]
+    fn a_call_that_waits_for_a_sign_in_does_not_open_after_hanging_up() {
+        let mut pages = read_both();
+        pages.open(ANA, call(), 0);
+        pages.landed(Page::Own(ANA), Landed::Outside, 0);
+        pages.tick(&BOTH, false, 2 * S);
+        assert_eq!(pages.hang_up(), []);
+        assert_eq!(pages.signed_in(ANA, None, 9 * S), [Act::EndSignIn(ANA)]);
     }
 
     #[test]

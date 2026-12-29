@@ -9,10 +9,13 @@ use recorder_core::adapters::driven::downloads::MemoryDownloads;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::videos::{Videos, VideosPorts};
+use recorder_core::domain::feed::FeedEvent;
+use recorder_core::domain::huddle::{Sighting, Tile, Window};
 use recorder_core::domain::language::Language::Portuguese;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::Trouble;
 use recorder_core::domain::recording::{Recording, RecordingState};
+use recorder_core::domain::transcript::{Line, Transcript};
 use recorder_core::domain::video::Stretch;
 use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::Content;
@@ -80,7 +83,7 @@ impl Bench {
     }
 
     fn turn(&self) -> bool {
-        self.videos.turn("Davi", Portuguese)
+        self.videos.turn("Davi", Portuguese, &|_| false)
     }
 
     fn of(&self, call: &Recording) -> Value {
@@ -194,6 +197,40 @@ fn no_huddle_that_comes_in_later_goes_before_one_that_somebody_asked_for() {
 }
 
 #[test]
+fn the_video_of_a_huddle_waits_for_words_that_are_coming() {
+    let b = bench(MemoryVideoMaker::default());
+    let (call, huddle) = (b.ended(0), b.came_in(60));
+    b.videos.hurry(&huddle.id);
+    let turn = |are_coming: bool| b.videos.turn("Davi", Portuguese, &|id| are_coming && *id == huddle.id);
+    assert!(turn(true));
+    assert_eq!([&call, &huddle].map(|one| b.of(one)["is"].clone()), ["ready", "waiting"]);
+    assert!(!turn(true) && turn(false));
+    assert_eq!(b.of(&huddle)["is"], "ready");
+}
+
+#[test]
+fn the_user_is_silent_in_it_while_nobody_heard_them() {
+    let b = bench(MemoryVideoMaker::default());
+    let (call, huddle) = (b.ended(0), b.came_in(60));
+    let unmuted = FeedEvent::Microphone { t: call.started_at + 5 * MINUTE, muted: Some(false) };
+    b.store.append_event(&call.id, &unmuted).unwrap();
+    for (at, speaks) in [(0, false), (10_500, true), (13_500, false)] {
+        let tile = |name: &str, is_user, speaks| Tile { name: name.into(), is_user, speaks };
+        let window =
+            Some(Window { title: String::new(), tiles: vec![tile("Davi", true, speaks), tile("Ana", false, false)] });
+        let seen = Sighting { microphone: true, playing: true, window };
+        b.store.append_event(&huddle.id, &FeedEvent::Huddle { t: huddle.started_at + at, seen }).unwrap();
+    }
+    let own = |start, end| Line { start, end, speaker: "Davi".into(), is_self: true, text: "x".into() };
+    let transcript = Transcript { lines: vec![own(10_000, 12_300), own(60_000, 62_000)] };
+    b.store.save_transcript(&huddle.id, &transcript).unwrap();
+    assert!(b.turn() && b.turn());
+    let voice = |id| b.maker.made.lock().unwrap()[id].own_voice.clone();
+    assert_eq!(voice(&call.id), [Stretch { from: 5 * MINUTE - 800, to: 15 * MINUTE }]);
+    assert_eq!(voice(&huddle.id), [Stretch { from: 9500, to: 12_300 }], "to the end of what was heard");
+}
+
+#[test]
 fn its_files_are_rewritten_first() {
     let b = bench(MemoryVideoMaker::default());
     let mut call = b.ended(0);
@@ -263,7 +300,7 @@ fn a_call_comes_first_and_the_video_goes_on_after_it() {
     let videos = b.videos.clone();
     b.meanwhile(move || assert!(videos.call_is_on(true)));
     let videos = b.videos.clone();
-    let turn = spawn(move || videos.turn("Davi", Portuguese));
+    let turn = spawn(move || videos.turn("Davi", Portuguese, &|_| false));
     let held = json!({ "is": "after_the_call", "share": 50 });
     while b.of(&call) != held {
         assert!(!turn.is_finished(), "it does not wait");
@@ -283,7 +320,7 @@ fn a_video_that_waits_for_a_call_stops_when_its_recording_is_deleted() {
     let videos = b.videos.clone();
     b.meanwhile(move || assert!(videos.call_is_on(true)));
     let videos = b.videos.clone();
-    let turn = spawn(move || videos.turn("Davi", Portuguese));
+    let turn = spawn(move || videos.turn("Davi", Portuguese, &|_| false));
     while b.of(&call)["is"] != "after_the_call" {
         assert!(!turn.is_finished(), "it does not wait");
         sleep(Duration::from_millis(5));

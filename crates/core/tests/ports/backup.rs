@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::time::{Duration, SystemTime};
 
 use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::backup::memory::MemoryBackup;
@@ -42,6 +43,36 @@ fn folder() {
     let copy = drive.join("Meeting Recorder").join(one.id.as_str());
     assert_eq!(fs::read(copy.join("sound.mp4")).unwrap(), b"sound");
     assert!(!copy.join("video.mp4").exists(), "it can be made again out of the rest");
+}
+
+#[test]
+fn a_copy_that_is_there_gets_what_is_new_and_nothing_else_is_written() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = recording("aaa-aaaa-aaa", 0);
+    let own = from.path().join(one.id.as_str());
+    let copy = to.path().join("Meeting Recorder").join(one.id.as_str());
+    let now = SystemTime::now();
+    let written = |file: std::path::PathBuf, text: &str, seconds_ago: u64| {
+        fs::write(&file, text).unwrap();
+        File::options().write(true).open(file).unwrap().set_modified(now - Duration::from_secs(seconds_ago)).unwrap();
+    };
+    fs::create_dir(&own).unwrap();
+    for name in ["sound.mp4", "transcript.md", "recording.json"] {
+        written(own.join(name), "one", 90);
+    }
+    let backup = FolderBackup::new(from.path(), to.path());
+    backup.copy(&one.id).unwrap();
+    // Other words in it, so that it shows whether they are written over.
+    written(copy.join("sound.mp4"), "two", 60);
+    written(copy.join("transcript.md"), "two", 60);
+    written(copy.join("recording.json"), "two", 60);
+    written(own.join("transcript.md"), "longer", 90);
+    written(own.join("recording.json"), "new", 30);
+    written(own.join("events.jsonl"), "more", 90);
+    backup.copy(&one.id).unwrap();
+    let kept = |name: &str| fs::read_to_string(copy.join(name)).unwrap();
+    let names = ["sound.mp4", "transcript.md", "recording.json", "events.jsonl"];
+    assert_eq!(names.map(kept), ["two", "longer", "new", "more"]);
 }
 
 #[test]

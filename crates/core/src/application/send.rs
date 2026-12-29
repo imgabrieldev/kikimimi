@@ -1,7 +1,7 @@
 //! A recording on its way to a channel: its video, made for the size the channel takes, and a message for each file of it.
 
 use super::transcript_of;
-use crate::domain::export::markdown;
+use crate::domain::export::told;
 use crate::domain::language::Language;
 use crate::domain::message::{details, file_name, headline, moment, which, who_recorded, Part};
 use crate::domain::outbox::{Channel, Progress, Trouble};
@@ -55,7 +55,8 @@ pub fn send(ports: &SendPorts, errand: &Errand, tell: Tell) -> Result<(), Messen
     let transcript = transcript_of(ports.store, errand.id).map_err(unread)?;
     let events = ports.store.events(errand.id).map_err(unread)?;
     let own_voice = own_voice(&recording, &events, &transcript);
-    let transcript = heard_by_all(&recording, transcript).told_by(who_recorded(errand.own_name, errand.language));
+    let transcript = heard_by_all(&recording, &events, transcript);
+    let transcript = transcript.told_by(who_recorded(errand.own_name, errand.language));
     let offset = ports.clock.local_offset(recording.started_at);
     let when = moment(&recording, offset, errand.language);
     let mut progress = errand.progress;
@@ -145,16 +146,11 @@ fn files_of(
     transcript: Option<&Transcript>,
 ) -> Vec<Attachment> {
     let name = file_name(recording, local_offset);
-    // The one on the disk begins with the recording's own name, which has the meeting's code in it.
-    let words = |transcript: &Transcript| {
-        let whole = Part { number: 1, of: 1, ..part };
-        markdown(headline(recording), &details(recording, transcript, local_offset, whole, language), transcript)
-    };
     let video = Attachment { name: format!("{name}{}.mp4", which(part, language)), kind: "video/mp4", content: video };
     let text = transcript.map(|transcript| Attachment {
         name: format!("{name}.md"),
         kind: "text/markdown",
-        content: Content::Here(words(transcript).into_bytes()),
+        content: Content::Here(told(recording, transcript, local_offset, language).into_bytes()),
     });
     std::iter::once(video).chain(text).collect()
 }

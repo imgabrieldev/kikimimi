@@ -21,12 +21,10 @@ pub struct FilmPorts<'a> {
 
 /// Notes that the user wants the video of a recording, so that it is made even when the app is closed before that.
 pub fn order(store: &dyn RecordingStore, id: &RecordingId) -> Result<(), StorageError> {
-    let mut recording = store.load(id)?;
-    if recording.state == RecordingState::Open {
+    if store.load(id)?.state == RecordingState::Open {
         return Err(StorageError::Broken("it is still being recorded".into()));
     }
-    recording.video_due = true;
-    store.save(&recording)
+    store.change(id, &|recording| recording.video_due = true).map(|_| ())
 }
 
 /// Makes it, unless it is there. `own_name` is what the user's own picture is called. `go_on` hears how much is done, in
@@ -41,10 +39,7 @@ pub fn film(
     let made = if ports.store.video(id).is_ok() { Ok(()) } else { make(ports, id, own_name, language, go_on) };
     // A full disk gets room, and a tool that is missing is installed. The rest would go wrong again each time.
     if matches!(made, Ok(()) | Err(VideoError::Failed(Trouble::Other { .. }))) {
-        // Read again, since it took minutes: the user may have given the meeting another name.
-        let mut recording = ports.store.load(id).map_err(unread)?;
-        recording.video_due = false;
-        ports.store.save(&recording).map_err(unread)?;
+        ports.store.change(id, &|recording| recording.video_due = false).map_err(unread)?;
     }
     made
 }

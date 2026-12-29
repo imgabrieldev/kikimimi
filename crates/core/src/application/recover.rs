@@ -20,10 +20,7 @@ pub fn recover_interrupted(
         if recording.state != RecordingState::Open {
             continue;
         }
-        if recording.code.is_huddle() {
-            // It was being brought in, and is brought in again from where it was recorded.
-            let _ = store.delete(&id);
-        } else if mend(store, catalog, recording, own_name).is_ok() {
+        if mend(store, catalog, recording, own_name).is_ok() {
             recovered.push(id);
         }
     }

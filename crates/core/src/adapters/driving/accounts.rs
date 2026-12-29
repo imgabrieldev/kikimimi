@@ -199,6 +199,11 @@ impl Reception {
         });
     }
 
+    /// The user leaves the call for good.
+    pub fn hang_up(&self) {
+        self.change(|book, _| book.pages.hang_up());
+    }
+
     /// Once a second. `busy` is a call that is on, or a recording that still gets its last pieces.
     pub fn tick(&self, busy: bool) {
         self.change(|book, now| {

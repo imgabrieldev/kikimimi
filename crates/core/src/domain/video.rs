@@ -23,6 +23,20 @@ impl Stretch {
     }
 }
 
+/// These in the order in which they begin, and one for those that have no more than `gap` between them.
+pub fn joined(stretches: impl IntoIterator<Item = Stretch>, gap: OffsetMs) -> Vec<Stretch> {
+    let mut all: Vec<Stretch> = stretches.into_iter().collect();
+    all.sort_by_key(|stretch| stretch.from);
+    let mut joined: Vec<Stretch> = Vec::new();
+    for next in all {
+        match joined.last_mut() {
+            Some(last) if next.from - last.to <= gap => last.to = last.to.max(next.to),
+            _ => joined.push(next),
+        }
+    }
+    joined
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub frame: Size,
@@ -79,6 +93,17 @@ mod tests {
     /// A whole call.
     fn plan(length: OffsetMs, limit: u64) -> Plan {
         super::plan(Stretch { from: 0, to: length }, limit)
+    }
+
+    #[test]
+    fn stretches_that_are_near_are_one() {
+        let joined = |gap| {
+            let all = [(5000, 6000), (0, 3000), (1000, 2000), (3400, 4000)].map(|(from, to)| Stretch { from, to });
+            joined(all, gap).into_iter().map(|one| (one.from, one.to)).collect::<Vec<_>>()
+        };
+        assert_eq!(joined(0), [(0, 3000), (3400, 4000), (5000, 6000)]);
+        assert_eq!(joined(400), [(0, 4000), (5000, 6000)]);
+        assert_eq!(joined(1000), [(0, 6000)]);
     }
 
     /// The most bytes the plan lets its longest file have.

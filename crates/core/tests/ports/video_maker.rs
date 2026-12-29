@@ -158,16 +158,7 @@ fn colour(video: &Path, seconds: f64, x: f64, y: f64) -> &'static str {
 
 /// How loud a tone is from one second of a video to another.
 fn loudness(video: &Path, tone: f64, from: f64, to: f64) -> f64 {
-    loudness_of(&["-ac", "1"], video, tone, from, to)
-}
-
-/// The same in one side of a sound, 0 or 1.
-pub fn loudness_in(side: usize, sound: &Path, tone: f64, from: f64, to: f64) -> f64 {
-    loudness_of(&["-af", &format!("pan=mono|c0=c{side}")], sound, tone, from, to)
-}
-
-fn loudness_of(mono: &[&str], file: &Path, tone: f64, from: f64, to: f64) -> f64 {
-    let raw = ffmpeg(&[&["-i", file.to_str().unwrap()], mono, &["-ar", "8000", "-f", "f32le", "-"]].concat());
+    let raw = ffmpeg(&["-i", video.to_str().unwrap(), "-ac", "1", "-ar", "8000", "-f", "f32le", "-"]);
     let samples: Vec<f32> = raw.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
     let samples = &samples[(from * 8000.0) as usize..(to * 8000.0) as usize];
     let wave = |i: usize| std::f64::consts::TAU * tone * i as f64 / 8000.0;
@@ -175,7 +166,7 @@ fn loudness_of(mono: &[&str], file: &Path, tone: f64, from: f64, to: f64) -> f64
     2.0 * sum(f64::cos).hypot(sum(f64::sin)) / samples.len() as f64
 }
 
-pub fn length(video: &Path) -> f64 {
+fn length(video: &Path) -> f64 {
     let args = ["-v", "error", "-of", "csv=p=0", "-show_entries", "format=duration"];
     let said = Command::new("ffprobe").args(args).arg(video).output().unwrap();
     String::from_utf8(said.stdout).unwrap().trim().parse().unwrap()

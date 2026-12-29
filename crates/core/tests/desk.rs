@@ -1,6 +1,7 @@
 //! The questions of the app's screens, over the in-memory adapters.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,31 +11,33 @@ use recorder_core::adapters::driven::backup::memory::MemoryBackup;
 use recorder_core::adapters::driven::catalog::memory::MemoryCatalog;
 use recorder_core::adapters::driven::clock::ManualClock;
 use recorder_core::adapters::driven::downloads::MemoryDownloads;
-use recorder_core::adapters::driven::huddle_log::MemoryHuddleLog;
-use recorder_core::adapters::driven::huddle_recorder::memory::MemoryHuddles;
-use recorder_core::adapters::driven::media_finisher::LeaveAsRecorded;
+use recorder_core::adapters::driven::huddle_feed::memory::MemoryHuddles;
+use recorder_core::adapters::driven::media_finisher::memory::MemoryFinisher;
 use recorder_core::adapters::driven::meeting_feed::MemoryFeed;
 use recorder_core::adapters::driven::messenger::memory::MemoryMessenger;
 use recorder_core::adapters::driven::outbox_store::MemoryOutbox;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
 use recorder_core::adapters::driven::schedule::memory::MemorySchedule;
 use recorder_core::adapters::driven::settings_store::MemorySettings;
+use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::account::AccountId;
 use recorder_core::domain::feed::TrackMedia;
-use recorder_core::domain::huddle::{Huddle, Said, Voice};
+use recorder_core::domain::huddle::{Heard, Side, Sighting, Tile, Window};
 use recorder_core::domain::language::Language;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::{Channel, ChannelId, Outbox, Secret, Service, Trouble};
 use recorder_core::domain::pages::Page;
 use recorder_core::domain::recording::{Recording, RecordingId, RecordingState, Track};
 use recorder_core::domain::schedule::ScheduledMeeting;
-use recorder_core::ports::driven::huddle_recorder::Readiness;
+use recorder_core::domain::speech::{Speech, Word};
+use recorder_core::ports::driven::huddle_feed::{Access, HuddleFeed, Leave, Need};
 use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
 use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::settings_store::SettingsStore;
+use recorder_core::ports::driven::transcriber::{Transcriber, TranscriberError};
 use recorder_core::ports::driven::StorageError;
 use serde_json::{json, Value};
 
@@ -48,73 +51,85 @@ struct Bench {
     discord: Arc<MemoryMessenger>,
     maker: Arc<MemoryVideoMaker>,
     huddles: Arc<MemoryHuddles>,
-    /// The addresses that were opened outside the app.
-    shown: Arc<Mutex<Vec<String>>>,
+}
+
+/// What a desk finds when it opens.
+#[derive(Default)]
+struct Found {
+    store: Arc<MemoryRecordingStore>,
+    catalog: MemoryCatalog,
+    outbox: MemoryOutbox,
+    /// Otherwise the one that is in memory too.
+    finisher: Option<Arc<dyn MediaFinisher>>,
+    huddles: MemoryHuddles,
+    /// In place of that one.
+    slack: Option<Arc<dyn HuddleFeed>>,
+    maker: MemoryVideoMaker,
+    transcriber: Option<Arc<dyn Transcriber>>,
 }
 
 fn bench(store: MemoryRecordingStore) -> Bench {
-    opened(store, MemoryOutbox::default(), Arc::new(LeaveAsRecorded), MemoryHuddles::default())
+    Found { store: Arc::new(store), ..Found::default() }.open()
 }
 
-fn opened(
-    store: MemoryRecordingStore,
-    outbox: MemoryOutbox,
-    finisher: Arc<dyn MediaFinisher>,
-    huddles: MemoryHuddles,
-) -> Bench {
-    opened_with(store, outbox, finisher, huddles, MemoryVideoMaker::default())
+impl Found {
+    fn open(self) -> Bench {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let (telling, settings) = (told.clone(), Arc::new(MemorySettings::default()));
+        let clock = Arc::new(ManualClock::at(T0));
+        let discord = Arc::new(MemoryMessenger::with("a webhook", vec![daily()]));
+        let (maker, huddles) = (Arc::new(self.maker), Arc::new(self.huddles));
+        let finisher = self.finisher.unwrap_or_else(|| Arc::new(MemoryFinisher(self.store.clone())));
+        let meeting = ScheduledMeeting {
+            title: "Weekly".into(),
+            start: T0,
+            end: T0 + 1,
+            code: MeetingCode::parse("aaa-aaaa-aaa"),
+            people: vec![],
+            card: None,
+        };
+        let desk = Desk::open(DeskPorts {
+            store: self.store,
+            catalog: Arc::new(self.catalog),
+            feed: Arc::new(MemoryFeed::default()),
+            clock: clock.clone(),
+            finisher,
+            schedule: Arc::new(MemorySchedule::with(vec![meeting])),
+            accounts: Arc::new(MemoryAccounts::default()),
+            pages: Arc::new(MemoryPages::default()),
+            settings: settings.clone(),
+            outbox: Arc::new(self.outbox),
+            maker: maker.clone(),
+            downloads: Arc::new(MemoryDownloads::default()),
+            huddles: self.slack.unwrap_or_else(|| huddles.clone()),
+            transcriber: self.transcriber.unwrap_or_else(|| Arc::new(MemoryTranscriber::hearing(good_morning()))),
+            language: Language::Portuguese,
+            spoken: "es-MX",
+            discord: discord.clone(),
+            slack: Arc::new(MemoryMessenger::default()),
+            backup_into: Box::new(|_| Box::new(MemoryBackup::default())),
+            show: Box::new(|_| {}),
+            tell: Arc::new(move |what| telling.lock().unwrap().push(what)),
+            recordings: "/recordings".into(),
+        });
+        let desk = desk.unwrap();
+        // The first account's page has come.
+        desk.page_lost(AccountId::FIRST);
+        Bench { desk, told, settings, clock, discord, maker, huddles }
+    }
 }
 
-fn opened_with(
-    store: MemoryRecordingStore,
-    outbox: MemoryOutbox,
-    finisher: Arc<dyn MediaFinisher>,
-    huddles: MemoryHuddles,
-    maker: MemoryVideoMaker,
-) -> Bench {
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let (telling, settings) = (told.clone(), Arc::new(MemorySettings::default()));
-    let shown = Arc::new(Mutex::new(Vec::new()));
-    let showing = shown.clone();
-    let clock = Arc::new(ManualClock::at(T0));
-    let discord = Arc::new(MemoryMessenger::with("a webhook", vec![daily()]));
-    let (maker, huddles) = (Arc::new(maker), Arc::new(huddles));
-    let meeting = ScheduledMeeting {
-        title: "Weekly".into(),
-        start: T0,
-        end: T0 + 1,
-        code: MeetingCode::parse("aaa-aaaa-aaa"),
-        people: vec![],
-        card: None,
-    };
-    let desk = Desk::open(DeskPorts {
-        store: Arc::new(store),
-        catalog: Arc::new(MemoryCatalog::default()),
-        feed: Arc::new(MemoryFeed::default()),
-        clock: clock.clone(),
-        finisher,
-        schedule: Arc::new(MemorySchedule::with(vec![meeting])),
-        accounts: Arc::new(MemoryAccounts::default()),
-        pages: Arc::new(MemoryPages::default()),
-        settings: settings.clone(),
-        outbox: Arc::new(outbox),
-        maker: maker.clone(),
-        downloads: Arc::new(MemoryDownloads::default()),
-        huddles: huddles.clone(),
-        huddle_log: Arc::new(MemoryHuddleLog::default()),
-        language: Language::Portuguese,
-        spoken: "es-MX",
-        discord: discord.clone(),
-        slack: Arc::new(MemoryMessenger::default()),
-        backup_into: Box::new(|_| Box::new(MemoryBackup::default())),
-        show: Box::new(move |address| showing.lock().unwrap().push(address.to_string())),
-        tell: Arc::new(move |what| telling.lock().unwrap().push(what)),
-        recordings: "/recordings".into(),
-    });
-    let desk = desk.unwrap();
-    // The first account's page has come.
-    desk.page_lost(AccountId::FIRST);
-    Bench { desk, told, settings, clock, discord, maker, huddles, shown }
+/// What is heard in every huddle here.
+fn good_morning() -> Speech {
+    let word = |start, text: &str| Word { start, end: start + 300, text: text.into() };
+    Speech { others: vec![word(1000, "Bom"), word(1300, "dia.")], user: vec![] }
+}
+
+/// Slack in a huddle with Bia, who speaks.
+fn with_bia() -> Sighting {
+    let tile = |name: &str, is_user| Tile { name: name.into(), is_user, speaks: !is_user };
+    let window = Window { title: "Huddle: #deploy - Acme".into(), tiles: vec![tile("Davi", true), tile("Bia", false)] };
+    Sighting { microphone: true, playing: true, window: Some(window) }
 }
 
 fn daily() -> Channel {
@@ -140,12 +155,20 @@ fn left_undone(store: &MemoryRecordingStore, left: &mut Outbox, hours: i64) -> V
     json!(call.id)
 }
 
-/// What another program recorded in the daily's hour, some days later, and what it goes by here.
-fn heard_on(day: i64) -> (Huddle, String) {
-    let bia = Said { start: 0, end: 900, by: Voice::Other(Some("Bia".into())), text: "Bom dia.".into() };
-    let started_at = T0 + day * 24 * 3_600_000;
-    let huddle = Huddle { started_at, length: 15 * 60_000, said: vec![bia], ..Huddle::default() };
-    (huddle, format!("202612{}T143000Z-slack-huddle", 23 + day))
+#[test]
+fn a_full_disk_does_not_keep_the_app_from_opening() {
+    let (store, catalog) = (MemoryRecordingStore::default(), MemoryCatalog::default());
+    let mut left = Recording::begin(MeetingCode::huddle(), String::new(), T0);
+    left.state = RecordingState::Finished;
+    store.create(&left).unwrap();
+    catalog.set_full(true);
+    let b = Found { store: Arc::new(store), catalog, ..Found::default() }.open();
+    assert_eq!(b.ask("recordings", Value::Null).unwrap(), json!([]));
+}
+
+/// A recording's name without its hour.
+fn of_what(id: &str) -> String {
+    id[17..].to_string()
 }
 
 fn until(what: &str, is: impl Fn() -> bool) {
@@ -181,6 +204,17 @@ impl Bench {
         self.piece(0);
     }
 
+    /// Which one is being recorded, as the screens show it.
+    fn now(&self) -> Option<String> {
+        self.ask("state", Value::Null).unwrap()["now"]["id"].as_str().map(of_what)
+    }
+
+    /// The recordings that are over, the last one first.
+    fn kept(&self) -> Vec<String> {
+        let list = self.ask("recordings", Value::Null).unwrap();
+        list.as_array().unwrap().iter().map(|one| of_what(one["id"].as_str().unwrap())).collect()
+    }
+
     /// A camera of Bia's in a call of the daily, from a moment on.
     fn joins(&self, at: i64) {
         self.clock.set(at);
@@ -193,12 +227,24 @@ impl Bench {
         self.piece(0);
     }
 
-    /// Another program has finished recording a huddle.
-    fn huddle_ended(&self, day: i64) -> String {
-        let (huddle, id) = heard_on(day);
-        self.huddles.finish(&id, huddle);
-        self.ask("bring-huddles", Value::Null).unwrap();
-        id
+    /// Slack is like this from one moment to another. It is looked at often enough, and both sides say something.
+    fn slack_stays(&self, from: i64, to: i64, seen: &Sighting) {
+        self.huddles.show(seen.clone());
+        for at in (from..=to).step_by(15_000) {
+            self.clock.set(at);
+            for side in [Side::Others, Side::User] {
+                self.huddles.say(Heard { side, at: at - 15_000, rate: 100, samples: vec![5; 1500] });
+            }
+            self.desk.look_at_slack();
+        }
+    }
+
+    /// A huddle with Bia in the daily's hour, some days later. It takes a quarter of an hour. Answers with its name.
+    fn huddle(&self, day: i64) -> String {
+        let (from, to) = (T0 + day * 24 * 3_600_000, T0 + day * 24 * 3_600_000 + 15 * 60_000);
+        self.slack_stays(from, to, &with_bia());
+        self.slack_stays(to + 15_000, to + 15_000, &Sighting::default());
+        format!("202612{}T143000Z-slack-huddle", 23 + day)
     }
 
     /// The page goes away, and what was recorded has been looked at by whoever sends.
@@ -226,9 +272,14 @@ impl Bench {
         panic!("the screens were not told: {kind}");
     }
 
-    fn heard_times(&self, kind: &str, times: usize) {
+    fn heard_times(&self, kind: &str, times: usize) -> Vec<Value> {
         let start = Instant::now();
-        while self.told.lock().unwrap().iter().filter(|told| told["kind"] == kind).count() < times {
+        loop {
+            let told =
+                self.told.lock().unwrap().iter().filter(|told| told["kind"] == kind).cloned().collect::<Vec<_>>();
+            if told.len() >= times {
+                return told;
+            }
             assert!(start.elapsed() < Duration::from_secs(5), "the screens were not told {times} times: {kind}");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -323,17 +374,17 @@ fn a_huddle_is_among_the_recordings_by_itself_and_goes_nowhere_by_itself() {
     b.ask("open-channels", json!({ "service": "discord", "key": "a webhook" })).unwrap();
     b.ask("add-channel", json!({ "id": "daily" })).unwrap();
     let ids = [0, 1, 2, 5].map(|day| {
-        let id = b.huddle_ended(day);
-        b.heard("huddle", |told| told["id"] == id);
+        let id = b.huddle(day);
+        b.heard("saved", |told| told["id"] == id);
         b.heard("video", |told| told["id"] == id && told["video"]["is"] == "ready");
-        b.heard("completed", |told| told["id"] == id);
+        b.heard("words", |told| told["id"] == id && told["words"]["is"] == "writing");
+        b.heard("words", |told| told["id"] == id && told["words"]["is"] == "none");
         id
     });
-    let at = |kind: &str| b.told.lock().unwrap().iter().position(|told| told["kind"] == kind && told["id"] == ids[0]);
-    assert!(at("huddle") < at("video") && at("video") < at("completed"), "its video does not wait for its copy");
     let list = b.ask("recordings", Value::Null).unwrap();
-    let shown = |of: &Value| [of["id"].clone(), of["code"].clone(), of["title"].clone(), of["video"]["is"].clone()];
-    assert_eq!(shown(&list[3]), [json!(ids[0]), json!("slack-huddle"), json!(""), json!("ready")]);
+    let shown = |of: &Value| ["id", "code", "title", "people"].map(|what| of[what].clone());
+    assert_eq!(shown(&list[3]), [json!(ids[0]), json!("slack-huddle"), json!("#deploy"), json!(["Bia"])]);
+    assert_eq!([&list[3]["video"]["is"], &list[3]["words"]["is"]], ["ready", "none"]);
     let sending = b.ask("sending", Value::Null).unwrap();
     assert_eq!(sending["meetings"], json!([]), "at the same hour every day, and still no meeting that repeats");
     let choose = b.ask("choose-channel", json!({ "code": "slack-huddle", "channel": "daily", "transcript": true }));
@@ -343,68 +394,451 @@ fn a_huddle_is_among_the_recordings_by_itself_and_goes_nowhere_by_itself() {
     b.ask("send", json!({ "id": ids[0], "channel": "daily", "transcript": true })).unwrap();
     b.heard("deliveries", |told| told["id"] == ids[0] && told["deliveries"][0]["state"]["is"] == "sent");
     let posted = b.discord.posted.lock().unwrap();
-    assert_eq!((posted.len(), posted[0].headline.as_str()), (1, "Slack huddle"));
-    assert_eq!(posted[0].files[0].0, "slack-huddle-2026-12-23.mp4");
+    assert_eq!((posted.len(), posted[0].headline.as_str()), (1, "#deploy"));
+    assert_eq!(posted[0].files[0].0, "deploy-2026-12-23.mp4");
 }
 
 #[test]
-fn a_huddle_waits_for_the_call_that_is_on() {
+fn a_huddle_is_on_the_screens_while_it_goes_on_and_in_the_list_after_it() {
+    let b = bench(MemoryRecordingStore::default());
+    b.ask("save-settings", json!({ "own_name": "", "record_automatically": true, "backup_folder": "/drive" })).unwrap();
+    b.slack_stays(T0, T0 + 60_000, &with_bia());
+    let state = b.ask("state", Value::Null).unwrap();
+    assert_eq!([&state["now"]["kind"], &state["now"]["title"]], ["recording", "#deploy"]);
+    assert_eq!([&state["in_call"], &state["goes_to"]], [&json!(false), &Value::Null]);
+    assert_eq!(b.settings.load().unwrap().unwrap().own_name, "Davi", "as Slack calls them");
+    let id = state["now"]["id"].clone();
+    let during = b.ask("recording", json!({ "id": id })).unwrap();
+    assert_eq!([&during["files"], &during["recording"]["tracks"]], [&json!([]), &json!([])], "one side is no sound");
+    b.slack_stays(T0 + 75_000, T0 + 75_000, &Sighting::default());
+    assert_eq!(b.now(), None);
+    // Once as soon as its sound is there, and once with its words.
+    assert!(b.heard_times("completed", 2).iter().all(|told| told["backup"] == "done"));
+    let opened = b.ask("recording", json!({ "id": id })).unwrap();
+    assert_eq!(opened["files"], json!([format!("/recordings/{}/sound.mp4", id.as_str().unwrap())]));
+    assert_eq!([&opened["transcript"]["lines"][0]["speaker"], &opened["words"]["is"]], ["Bia", "none"]);
+    b.ask("write-down", json!({ "id": id })).unwrap();
+    b.heard_times("completed", 3);
+    assert!(b.ask("write-down", json!({ "id": "20261223T143000Z-aaa-aaaa-aaa" })).is_err());
+}
+
+#[test]
+fn what_can_wait_does_so_during_a_huddle() {
+    let (store, mut left) = (MemoryRecordingStore::default(), Outbox::default());
+    left.add(daily());
+    let call = left_undone(&store, &mut left, 1);
+    // Nothing is made before the huddle begins, because the tool is missing.
+    let b = Found { store: Arc::new(store), maker: MemoryVideoMaker::missing(), ..Found::default() }.open();
+    b.completed();
+    // It is looked for, and nobody can be seen in it: it is not sure yet that it is one.
+    b.slack_stays(T0, T0, &Sighting { window: None, ..with_bia() });
+    b.maker.install();
+    b.ask("fetch-again", Value::Null).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let video = || b.ask("recording", json!({ "id": call })).unwrap()["video"]["is"].clone();
+    assert_eq!(video(), "after_the_call");
+    b.slack_stays(T0 + 15_000, T0 + 15_000, &Sighting::default());
+    b.heard("video", |told| told["id"] == call && told["video"]["is"] == "ready");
+}
+
+#[test]
+fn what_can_wait_does_so_also_in_a_huddle_that_the_user_keeps_for_themselves() {
+    let b = bench(MemoryRecordingStore::default());
+    b.slack_stays(T0, T0 + 60_000, &with_bia());
+    b.desk.record(false);
+    b.slack_stays(T0 + 75_000, T0 + 75_000, &with_bia());
+    b.completed();
+    std::thread::sleep(Duration::from_millis(100));
+    let id = b.ask("recordings", Value::Null).unwrap()[0]["id"].clone();
+    let opened = b.ask("recording", json!({ "id": id })).unwrap();
+    assert_eq!([&opened["video"]["is"], &opened["words"]["is"]], ["after_the_call"; 2]);
+    b.slack_stays(T0 + 90_000, T0 + 90_000, &Sighting::default());
+    b.heard("words", |told| told["id"] == id && told["words"]["is"] == "none");
+}
+
+#[test]
+fn what_the_user_asks_for_during_a_huddle_is_done_after_it() {
+    let store = MemoryRecordingStore::default();
+    let ended = |code: MeetingCode, hours: i64| {
+        let mut recording = Recording::begin(code, String::new(), T0 - hours * 3_600_000);
+        (recording.state, recording.duration, recording.seekable) = (RecordingState::Finished, 15 * 60_000, true);
+        (recording.video_due, recording.words_due) = (false, false);
+        store.create(&recording).unwrap();
+        json!(recording.id)
+    };
+    let (call, huddle) = (ended(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), 3), ended(MeetingCode::huddle(), 2));
+    let b = bench(store);
+    b.ask("open-channels", json!({ "service": "discord", "key": "a webhook" })).unwrap();
+    b.ask("add-channel", json!({ "id": "daily" })).unwrap();
+    b.slack_stays(T0, T0, &with_bia());
+    b.ask("send", json!({ "id": call, "channel": "daily", "transcript": false })).unwrap();
+    b.ask("write-down", json!({ "id": huddle })).unwrap();
+    let doing = json!({ "after_the_call": 0 });
+    b.heard("deliveries", |told| told["id"] == call && told["deliveries"][0]["doing"] == doing);
+    let words = json!({ "is": "after_the_call", "share": 0 });
+    b.heard("words", |told| told["id"] == huddle && told["words"] == words);
+    b.slack_stays(T0 + 15_000, T0 + 15_000, &Sighting::default());
+    b.heard("deliveries", |told| told["id"] == call && told["deliveries"][0]["state"]["is"] == "sent");
+    b.heard("words", |told| told["id"] == huddle && told["words"]["is"] == "none");
+}
+
+#[test]
+fn what_the_user_records_is_a_huddle_before_that_is_sure_by_itself() {
+    let b = bench(MemoryRecordingStore::default());
+    b.ask("save-settings", json!({ "own_name": "", "record_automatically": true, "backup_folder": "" })).unwrap();
+    let blind = Sighting { window: None, ..with_bia() };
+    let has_nothing_to_record = || b.told.lock().unwrap().iter().any(|told| told["kind"] == "no_call");
+    b.slack_stays(T0, T0, &blind);
+    assert_eq!(b.now(), None);
+    b.desk.record(true);
+    b.slack_stays(T0 + 15_000, T0 + 15_000, &blind);
+    assert_eq!(b.now().as_deref(), Some("slack-huddle"));
+    // The menu bar offers it also while there is one.
+    b.desk.record(true);
+    assert!(!has_nothing_to_record());
+    b.slack_stays(T0 + 30_000, T0 + 30_000, &Sighting::default());
+    b.desk.record(true);
+    assert!(has_nothing_to_record());
+}
+
+#[test]
+fn who_stops_before_a_huddle_is_shown_has_it_for_themselves_too() {
+    let b = bench(MemoryRecordingStore::default());
+    let blind = Sighting { window: None, ..with_bia() };
+    b.slack_stays(T0, T0, &blind);
+    b.desk.record(false);
+    b.slack_stays(T0 + 15_000, T0 + 60_000, &blind);
+    assert_eq!(b.now(), None);
+    assert!(b.kept().is_empty());
+}
+
+#[test]
+fn a_call_stays_on_the_screens_when_a_huddle_begins_beside_it() {
     let b = bench(MemoryRecordingStore::default());
     b.joins(T0);
-    let id = b.huddle_ended(1);
-    std::thread::sleep(Duration::from_millis(100));
-    let came = || b.told.lock().unwrap().iter().any(|told| told["kind"] == "huddle");
-    assert!(!came());
-    // They stop the recording, and stay in the call.
+    b.slack_stays(T0, T0 + 30_000, &with_bia());
+    assert_eq!(b.now().as_deref(), Some("aaa-aaaa-aaa"));
+    // What the button stops is what is shown.
     b.desk.record(false);
-    b.ask("bring-huddles", Value::Null).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(!came(), "the call goes on");
-    b.desk.page_lost(AccountId::FIRST);
-    b.heard("huddle", |told| told["id"] == id);
+    b.clock.set(T0 + 40_000);
+    b.desk.tick();
+    assert_eq!(b.now().as_deref(), Some("slack-huddle"));
+    b.desk.record(false);
+    assert_eq!(b.now(), None);
+    b.desk.record(true);
+    b.desk.tick();
+    assert_eq!(b.now().as_deref(), Some("aaa-aaaa-aaa"), "whoever is in a call means the call");
 }
 
 #[test]
-fn huddles_stay_out_while_the_user_wants_none() {
+fn a_name_that_a_call_told_is_not_changed_by_a_huddle() {
+    let b = bench(MemoryRecordingStore::default());
+    b.call();
+    let known = || b.settings.load().unwrap().unwrap().own_name;
+    assert_eq!(known(), "Ana");
+    // Slack calls them Davi.
+    b.slack_stays(T0, T0 + 30_000, &with_bia());
+    assert_eq!(known(), "Ana");
+}
+
+#[test]
+fn who_stopped_a_huddle_can_have_the_rest_of_it() {
+    let b = bench(MemoryRecordingStore::default());
+    b.slack_stays(T0, T0 + 60_000, &with_bia());
+    b.desk.record(false);
+    b.slack_stays(T0 + 75_000, T0 + 90_000, &with_bia());
+    assert_eq!(b.now(), None, "the rest is theirs");
+    b.desk.record(true);
+    b.slack_stays(T0 + 105_000, T0 + 105_000, &with_bia());
+    assert_eq!(b.now().as_deref(), Some("slack-huddle"));
+    assert_eq!(b.kept(), ["slack-huddle"]);
+}
+
+/// Longer than anybody waits in these tests.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+#[test]
+fn a_window_that_closes_ends_the_call_and_leaves_the_huddle_on() {
+    let b = bench(MemoryRecordingStore::default());
+    b.joins(T0);
+    b.slack_stays(T0, T0 + 30_000, &with_bia());
+    let desk = b.desk.clone();
+    let leaving = std::thread::spawn(move || desk.leave_call(PATIENCE));
+    // Its page is asked for what it still has, and says meanwhile that the user is in the call.
+    b.heard("saving", |_| true);
+    b.piece(1);
+    b.says(json!({ "kind": "presence", "t": T0 + 30_000, "code": "aaa-aaaa-aaa", "title": "Meet", "in_call": true }));
+    assert!(!leaving.is_finished(), "and its page stays until then");
+    assert_eq!(b.kept(), [""; 0]);
+    b.says(json!({ "kind": "track_ended", "t": T0 + 30_000, "track": "camera-00" }));
+    leaving.join().unwrap();
+    assert_eq!(b.kept(), ["aaa-aaaa-aaa"]);
+    let state = b.ask("state", Value::Null).unwrap();
+    assert_eq!([&state["in_call"], &b.ask("accounts", Value::Null).unwrap()["call"]], [&json!(false), &Value::Null]);
+    assert_eq!(b.now().as_deref(), Some("slack-huddle"));
+    // What the page said last arrives after it is gone.
+    b.says(json!({ "kind": "presence", "t": T0 + 31_000, "code": "aaa-aaaa-aaa", "title": "Meet", "in_call": true }));
+    assert_eq!(b.now().as_deref(), Some("slack-huddle"));
+}
+
+#[test]
+fn an_app_that_closes_keeps_what_there_is_of_a_huddle_and_of_a_call_whose_page_does_not_answer() {
+    let b = bench(MemoryRecordingStore::default());
+    b.joins(T0);
+    b.slack_stays(T0 + 15_000, T0 + 30_000, &with_bia());
+    let start = Instant::now();
+    b.desk.close(Duration::from_millis(150));
+    assert!(start.elapsed() >= Duration::from_millis(150));
+    assert_eq!(b.now(), None);
+    assert_eq!(b.kept(), ["slack-huddle", "aaa-aaaa-aaa"]);
+    let start = Instant::now();
+    b.desk.close(PATIENCE);
+    assert!(start.elapsed() < PATIENCE, "nobody waits for nothing");
+}
+
+#[test]
+fn it_goes_on_without_its_window_where_a_huddle_may_come() {
+    let waits = |access: Option<Access>, wants: bool| {
+        let huddles = MemoryHuddles::default();
+        if let Some(access) = access {
+            huddles.allow(access);
+        }
+        let b = Found { huddles, ..Found::default() }.open();
+        let mut settings = b.ask("settings", Value::Null).unwrap();
+        settings["huddles"] = json!(wants);
+        b.ask("save-settings", settings).unwrap();
+        b.desk.waits_for_huddles()
+    };
+    let (slack, none) = (Access { slack: true, ..Access::default() }, Access::default());
+    assert!(waits(Some(slack), true));
+    assert_eq!([waits(Some(slack), false), waits(Some(none), true), waits(None, true)], [false; 3]);
+}
+
+#[test]
+fn there_are_no_huddles_while_the_user_wants_none() {
     let b = bench(MemoryRecordingStore::default());
     let mut settings = b.ask("settings", Value::Null).unwrap();
     assert_eq!(settings["huddles"], true);
+    b.slack_stays(T0, T0 + 60_000, &with_bia());
     settings["huddles"] = json!(false);
     b.ask("save-settings", settings.clone()).unwrap();
-    let id = b.huddle_ended(0);
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(b.ask("recordings", Value::Null).unwrap(), json!([]));
+    b.heard("saved", |_| true);
+    b.slack_stays(T0 + 75_000, T0 + 90_000, &with_bia());
+    assert_eq!(b.now(), None);
     settings["huddles"] = json!(true);
     b.ask("save-settings", settings).unwrap();
-    b.heard("huddle", |told| told["id"] == id);
+    b.slack_stays(T0 + 105_000, T0 + 105_000, &with_bia());
+    assert_eq!(b.now().as_deref(), Some("slack-huddle"));
+}
+
+/// Slack's app is there, and the user allows some of what is needed.
+fn allowed(sound: Leave) -> MemoryHuddles {
+    let huddles = MemoryHuddles::default();
+    huddles.allow(Access { slack: true, sound, microphone: Leave::Given, names: Leave::Unknown });
+    huddles
 }
 
 #[test]
-fn a_huddle_that_was_cut_while_it_came_in_comes_in_again() {
-    let store = MemoryRecordingStore::default();
-    store.create(&Recording::begin(MeetingCode::huddle(), String::new(), T0)).unwrap();
-    let b = bench(store);
-    assert_eq!(b.ask("recordings", Value::Null).unwrap(), json!([]), "half of one is none");
-    let id = b.huddle_ended(0);
-    b.heard("huddle", |told| told["id"] == id);
-    assert_eq!(b.ask("recordings", Value::Null).unwrap()[0]["people"], json!(["Bia"]));
+fn a_huddle_is_looked_for_as_long_as_the_app_is_open() {
+    let huddles = allowed(Leave::Given);
+    huddles.show(with_bia());
+    let b = Found { huddles, ..Found::default() }.open();
+    b.heard("recording", |told| told["title"] == "#deploy");
+    b.huddles.show(Sighting::default());
+    b.clock.set(T0 + 15_000);
+    b.heard("saved", |_| true);
 }
 
 #[test]
-fn the_screens_learn_how_far_huddles_are_and_where_their_recorder_is() {
+fn the_screens_learn_what_huddles_still_need() {
     let b = bench(MemoryRecordingStore::default());
-    b.huddles.set(Readiness { there: true, open: true, records: true, stuck: 2, ..Readiness::default() });
-    b.huddles.fail_next(Trouble::NoTool);
-    b.huddle_ended(0);
-    until("it fails", || b.ask("huddles", Value::Null).unwrap()["failed"] == 1);
-    b.heard("huddles", |_| true);
-    let state = b.ask("huddles", Value::Null).unwrap();
-    assert_eq!([&state["records"], &state["ends"], &state["stuck"]], [&json!(true), &json!(false), &json!(2)]);
-    assert_eq!([&state["failed"], &state["why"]["kind"]], [&json!(1), &json!("no_tool")]);
-    b.ask("get-hex", Value::Null).unwrap();
-    assert_eq!(*b.shown.lock().unwrap(), ["https://github.com/anomalyco/hex/releases/latest"]);
-    b.ask("bring-huddles", Value::Null).unwrap();
-    b.heard("huddle", |_| true);
+    assert_eq!(b.ask("huddles", Value::Null).unwrap()["can"], false, "not on every computer");
+    let (transcriber, huddles) = (Arc::new(MemoryTranscriber::default()), MemoryHuddles::default());
+    transcriber.lack(672_000_000);
+    huddles.allow(Access { slack: false, sound: Leave::Refused, ..Access::default() });
+    let b = Found { huddles, transcriber: Some(transcriber.clone()), ..Found::default() }.open();
+    let expected = json!({
+        "can": true, "slack": false, "sound": "refused", "microphone": "unknown", "names": "unknown",
+        "words": { "is": "missing", "megabytes": 672 },
+    });
+    assert_eq!(b.ask("huddles", Value::Null).unwrap(), expected);
+    for need in ["sound", "names", "microphone"] {
+        b.ask("allow-huddles", json!({ "need": need })).unwrap();
+    }
+    assert!(b.ask("allow-huddles", json!({ "need": "screen" })).is_err());
+    assert_eq!(b.huddles.asked_for(), [Need::Sound, Need::Names, Need::Microphone]);
+}
+
+#[test]
+fn what_huddles_need_is_fetched_for_who_has_slack_and_wants_them() {
+    let fetched = |slack: bool, wants: bool| {
+        let transcriber = Arc::new(MemoryTranscriber::default());
+        transcriber.lack(1);
+        transcriber.fail_next(Trouble::Offline);
+        let huddles = MemoryHuddles::default();
+        huddles.allow(Access { slack, ..Access::default() });
+        let b = Found { huddles, transcriber: Some(transcriber.clone()), ..Found::default() }.open();
+        let state = || b.ask("huddles", Value::Null).unwrap()["words"]["is"].clone();
+        if slack {
+            until("it fails once", || state() == "failed");
+        }
+        let mut settings = b.ask("settings", Value::Null).unwrap();
+        settings["huddles"] = json!(wants);
+        b.ask("save-settings", settings).unwrap();
+        b.ask("fetch-again", Value::Null).unwrap();
+        let start = Instant::now();
+        while state() != "ready" && start.elapsed() < Duration::from_millis(300) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        transcriber.missing() == 0
+    };
+    assert_eq!([fetched(true, true), fetched(true, false), fetched(false, true)], [true, false, false]);
+}
+
+#[test]
+fn what_a_huddle_waits_for_is_fetched_also_for_who_wants_no_more_of_them() {
+    let transcriber = Arc::new(MemoryTranscriber::hearing(good_morning()));
+    transcriber.lack(1);
+    let b = Found { transcriber: Some(transcriber.clone()), ..Found::default() }.open();
+    assert!(!b.desk.waits_for_huddles());
+    let id = b.huddle(0);
+    until("it is fetched", || transcriber.missing() == 0);
+    b.ask("fetch-again", Value::Null).unwrap();
+    b.heard("words", |told| told["id"] == id && told["words"]["is"] == "none");
+}
+
+#[test]
+fn nothing_is_fetched_for_a_huddle_that_was_deleted() {
+    let transcriber = Arc::new(MemoryTranscriber::hearing(good_morning()));
+    transcriber.lack(1);
+    transcriber.fail_next(Trouble::Offline);
+    let b = Found { transcriber: Some(transcriber.clone()), ..Found::default() }.open();
+    let id = b.huddle(0);
+    until("it fails once", || b.ask("huddles", Value::Null).unwrap()["words"]["is"] == "failed");
+    b.ask("delete", json!({ "id": id })).unwrap();
+    b.ask("fetch-again", Value::Null).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(transcriber.missing(), 1);
+}
+
+/// Fetches for as long as it may, and is never done.
+#[derive(Default)]
+struct Endless(AtomicUsize);
+
+impl Transcriber for Endless {
+    fn missing(&self) -> u64 {
+        1
+    }
+
+    fn fetch(&self, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+        while go_on(1) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(TranscriberError::Stopped)
+    }
+
+    fn words(&self, _: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+        unreachable!("it never has what it needs")
+    }
+}
+
+#[test]
+fn the_fetching_stops_for_who_wants_no_huddles_any_more() {
+    let endless = Arc::new(Endless::default());
+    let fetched = || endless.0.load(Ordering::Relaxed);
+    let b = Found { huddles: allowed(Leave::Given), transcriber: Some(endless.clone()), ..Found::default() }.open();
+    until("it began", || fetched() > 3);
+    let mut settings = b.ask("settings", Value::Null).unwrap();
+    settings["huddles"] = json!(false);
+    b.ask("save-settings", settings).unwrap();
+    until("it stops", || b.ask("huddles", Value::Null).unwrap()["words"]["is"] == "missing");
+    let before = fetched();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(fetched(), before);
+}
+
+/// Slack, whose devices are closed no sooner than they may be.
+#[derive(Default)]
+struct Slow {
+    slack: MemoryHuddles,
+    in_use: Mutex<()>,
+    closes: AtomicUsize,
+}
+
+impl HuddleFeed for Slow {
+    fn access(&self) -> Option<Access> {
+        self.slack.access()
+    }
+
+    fn ask_for(&self, need: Need) {
+        self.slack.ask_for(need);
+    }
+
+    fn look(&self) -> Sighting {
+        self.slack.look()
+    }
+
+    fn listen(&self) {
+        self.slack.listen();
+    }
+
+    fn heard(&self) -> Vec<Heard> {
+        self.slack.heard()
+    }
+
+    fn stop(&self) -> Vec<Heard> {
+        self.closes.fetch_add(1, Ordering::SeqCst);
+        drop(self.in_use.lock().unwrap());
+        self.slack.stop()
+    }
+}
+
+#[test]
+fn a_call_that_begins_does_not_wait_for_the_devices_of_a_huddle() {
+    let slow = Arc::new(Slow::default());
+    slow.slack.show(with_bia());
+    let b = Found { slack: Some(slow.clone()), ..Found::default() }.open();
+    b.desk.look_at_slack();
+    let in_use = slow.in_use.lock().unwrap();
+    let on_its_own = |act: fn(&Desk)| {
+        let desk = b.desk.clone();
+        std::thread::spawn(move || act(&desk))
+    };
+    let stopping = on_its_own(|desk| desk.record(false));
+    until("they are being closed", || slow.closes.load(Ordering::SeqCst) > 0);
+    // A screen asks how it is, and at that moment the user joins a call.
+    let asking = on_its_own(|desk| {
+        desk.ask("state", &Value::Null);
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let (desk, (joined, has_joined)) = (b.desk.clone(), channel());
+    let presence = json!({ "kind": "presence", "t": T0, "code": "aaa-aaaa-aaa", "title": "Meet", "in_call": true });
+    let joining = std::thread::spawn(move || {
+        desk.event(Page::Own(AccountId::FIRST), serde_json::from_value(presence).unwrap());
+        joined.send(()).unwrap();
+    });
+    let in_time = has_joined.recv_timeout(Duration::from_secs(5));
+    drop(in_use);
+    for thread in [stopping, asking, joining] {
+        thread.join().unwrap();
+    }
+    assert!(in_time.is_ok());
+}
+
+#[test]
+fn a_huddle_that_the_app_was_closed_in_is_finished_when_it_opens() {
+    let store = Arc::new(MemoryRecordingStore::default());
+    let mut left = Recording::begin(MeetingCode::huddle(), "#deploy".into(), T0);
+    left.tracks.push(Track::of_side(Side::Others, "others".into(), 100, 0));
+    store.create(&left).unwrap();
+    store.append_piece(&left.id, &left.tracks[0], T0 + 60_000, &[5; 12_001]).unwrap();
+    let b = Found { store: store.clone(), ..Found::default() }.open();
+    b.heard("words", |told| told["words"]["is"] == "writing");
+    b.heard("words", |told| told["words"]["is"] == "none");
+    let recording = store.load(&left.id).unwrap();
+    assert_eq!((recording.duration, recording.tracks[0].file_name()), (60_000, "sound.mp4".to_string()));
+    assert_eq!(store.transcript(&left.id).unwrap().lines[0].speaker, "Outros");
 }
 
 #[test]
@@ -413,7 +847,7 @@ fn what_was_left_undone_is_made_from_the_last_call_on_and_each_is_sent_as_it_is(
     left.add(daily());
     let calls = [1, 2, 3].map(|hours| left_undone(&store, &mut left, hours));
     outbox.save(&left).unwrap();
-    let b = opened(store, outbox, Arc::new(LeaveAsRecorded), MemoryHuddles::default());
+    let b = Found { store: Arc::new(store), outbox, ..Found::default() }.open();
     for id in &calls {
         b.heard("deliveries", |told| told["id"] == *id && told["deliveries"][0]["state"]["is"] == "sent");
     }
@@ -430,55 +864,53 @@ fn what_was_left_undone_is_made_from_the_last_call_on_and_each_is_sent_as_it_is(
 }
 
 #[test]
-fn no_call_waits_for_the_huddles() {
-    let (store, outbox, mut left) = (MemoryRecordingStore::default(), MemoryOutbox::default(), Outbox::default());
-    left.add(daily());
-    let [older, newer] = [1, 2].map(|hours| left_undone(&store, &mut left, hours));
-    outbox.save(&left).unwrap();
-    let huddles = MemoryHuddles::default();
-    let [first, second] = [1, 2].map(|day| {
-        let (huddle, id) = heard_on(day);
-        huddles.finish(&id, huddle);
-        json!(id)
-    });
-    let b = opened(store, outbox, Arc::new(LeaveAsRecorded), huddles);
-    b.heard("video", |told| told["id"] == second && told["video"]["is"] == "ready");
-    let told = b.told.lock().unwrap();
-    let made: Vec<_> = told.iter().filter(|told| told["video"]["share"] == 50).map(|told| &told["id"]).collect();
-    assert_eq!(made, [&newer, &older, &first, &second], "the calls, and then the huddles as they came in");
-    let sent = told.iter().position(|told| told["id"] == newer && told["deliveries"][0]["state"]["is"] == "sent");
-    let came = told.iter().position(|told| told["kind"] == "huddle");
-    assert!(sent.unwrap() < came.unwrap(), "somebody waits for the call");
-}
-
-#[test]
 fn a_huddle_that_is_sent_has_its_video_before_the_calls() {
     let store = MemoryRecordingStore::default();
     let ended = |code: MeetingCode, hours: i64| {
         let mut call = Recording::begin(code, String::new(), T0 + hours * 3_600_000);
         (call.state, call.duration, call.seekable) = (RecordingState::Finished, 15 * 60_000, true);
+        // The huddle has its words already, or its video would wait for them.
+        call.words_due = false;
         store.create(&call).unwrap();
         json!(call.id)
     };
     let huddle = ended(MeetingCode::huddle(), 0);
     let [older, newer] = [1, 2].map(|hours| ended(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), hours));
-    let (nothing, none) = (MemoryOutbox::default(), MemoryHuddles::default());
     // Nothing is made before the huddle is sent, because the tool is missing.
-    let b = opened_with(store, nothing, Arc::new(LeaveAsRecorded), none, MemoryVideoMaker::missing());
+    let b = Found { store: Arc::new(store), maker: MemoryVideoMaker::missing(), ..Found::default() }.open();
     b.ask("open-channels", json!({ "service": "discord", "key": "a webhook" })).unwrap();
     b.ask("add-channel", json!({ "id": "daily" })).unwrap();
     let send = |id: &Value, to: &str| b.ask("send", json!({ "id": id, "channel": to, "transcript": false }));
     assert!(send(&huddle, "daily").is_ok() && send(&newer, "nowhere").is_err());
     b.maker.install();
-    b.ask("bring-huddles", Value::Null).unwrap();
+    b.ask("fetch-again", Value::Null).unwrap();
     b.heard("video", |told| told["id"] == older && told["video"]["is"] == "ready");
     let told = b.told.lock().unwrap();
     let made: Vec<_> = told.iter().filter(|told| told["video"]["share"] == 50).map(|told| &told["id"]).collect();
     assert_eq!(made, [&huddle, &newer, &older]);
 }
 
+/// Has nothing to write down, and counts how often it is asked whether it could.
+#[derive(Default)]
+struct Asked(AtomicUsize);
+
+impl Transcriber for Asked {
+    fn missing(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    fn fetch(&self, _: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+        Ok(())
+    }
+
+    fn words(&self, _: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+        Ok(Speech::default())
+    }
+}
+
 #[test]
-fn many_recordings_that_are_done_are_one_look_at_the_huddles() {
+fn many_recordings_that_are_done_are_one_round_of_the_work() {
     let store = MemoryRecordingStore::default();
     for hours in 0..30 {
         let code = MeetingCode::parse("aaa-aaaa-aaa").unwrap();
@@ -486,18 +918,19 @@ fn many_recordings_that_are_done_are_one_look_at_the_huddles() {
         (call.state, call.seekable, call.video_due) = (RecordingState::Finished, true, false);
         store.create(&call).unwrap();
     }
-    let b = bench(store);
+    let asked = Arc::new(Asked::default());
+    let b = Found { store: Arc::new(store), transcriber: Some(asked.clone()), ..Found::default() }.open();
     b.heard_times("completed", 30);
     // Whoever makes the videos has to wait, while all of them are gone over once more.
     let in_hand = b.maker.made.lock().unwrap();
     b.desk.complete_all();
     b.heard_times("completed", 60);
-    let before = b.huddles.looks.load(Ordering::Relaxed);
-    let looks = || b.huddles.looks.load(Ordering::Relaxed) - before;
+    let before = asked.0.load(Ordering::Relaxed);
+    let rounds = || asked.0.load(Ordering::Relaxed) - before;
     drop(in_hand);
-    until("somebody looks", || looks() > 0);
+    until("there is one", || rounds() > 0);
     std::thread::sleep(Duration::from_millis(100));
-    assert!(looks() < 5, "{}", looks());
+    assert!(rounds() < 5, "{}", rounds());
 }
 
 /// Has the files of a recording in hand until it is let go.
@@ -507,6 +940,11 @@ impl MediaFinisher for Busy {
     fn finish(&self, _: &RecordingId, _: &Track) -> Result<(), StorageError> {
         drop(self.0.lock().unwrap());
         Ok(())
+    }
+
+    fn join(&self, recording: &Recording) -> Result<Track, StorageError> {
+        drop(self.0.lock().unwrap());
+        Ok(recording.tracks[0].clone())
     }
 }
 
@@ -526,12 +964,80 @@ fn the_files_of_an_older_recording_keep_no_video_waiting() {
     let (older, newer) = (call(0, false), call(1, true));
     let files = Arc::new(Mutex::new(()));
     let in_hand = files.lock().unwrap();
-    let b = opened(store, MemoryOutbox::default(), Arc::new(Busy(files.clone())), MemoryHuddles::default());
+    let finisher: Option<Arc<dyn MediaFinisher>> = Some(Arc::new(Busy(files.clone())));
+    let b = Found { store: Arc::new(store), finisher, ..Found::default() }.open();
     let ready = |id: &Value| b.heard("video", |told| told["id"] == *id && told["video"]["is"] == "ready");
     ready(&newer);
     assert!(!b.told.lock().unwrap().iter().any(|told| told["kind"] == "completed"));
     drop(in_hand);
     ready(&older);
+}
+
+/// A computer without the tool that puts two sides together.
+struct NoTool;
+
+impl MediaFinisher for NoTool {
+    fn finish(&self, _: &RecordingId, _: &Track) -> Result<(), StorageError> {
+        Err(StorageError::Broken("there is no ffmpeg".into()))
+    }
+
+    fn join(&self, _: &Recording) -> Result<Track, StorageError> {
+        Err(StorageError::Broken("there is no ffmpeg".into()))
+    }
+}
+
+#[test]
+fn a_huddle_that_is_sent_waits_for_its_sound_only_where_something_can_make_it() {
+    let sent = |finisher: Arc<dyn MediaFinisher>, maker: MemoryVideoMaker| {
+        let (outbox, mut channels) = (MemoryOutbox::default(), Outbox::default());
+        channels.add(daily());
+        outbox.save(&channels).unwrap();
+        let b = Found { finisher: Some(finisher), maker, outbox, ..Found::default() }.open();
+        let id = b.huddle(0);
+        b.ask("send", json!({ "id": id, "channel": "daily", "transcript": true })).unwrap();
+        let start = Instant::now();
+        loop {
+            let state = b.ask("recording", json!({ "id": id })).unwrap()["deliveries"][0]["state"].clone();
+            if state["is"] != "waiting" || start.elapsed() > Duration::from_millis(300) {
+                return state;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert_eq!(
+        sent(Arc::new(NoTool), MemoryVideoMaker::missing()),
+        json!({ "is": "failed", "why": { "kind": "no_tool" } })
+    );
+    let files = Arc::new(Mutex::new(()));
+    let in_hand = files.lock().unwrap();
+    assert_eq!(sent(Arc::new(Busy(files.clone())), MemoryVideoMaker::default())["is"], "waiting");
+    drop(in_hand);
+}
+
+#[test]
+fn a_huddle_waits_for_its_words_from_the_moment_it_is_over() {
+    let files = Arc::new(Mutex::new(()));
+    let in_hand = files.lock().unwrap();
+    let b = Found { finisher: Some(Arc::new(Busy(files.clone()))), ..Found::default() }.open();
+    let id = b.huddle(0);
+    // Its two sides are not one sound yet.
+    b.heard("words", |told| told["id"] == id && told["words"]["is"] == "waiting");
+    drop(in_hand);
+}
+
+#[test]
+fn nobody_hears_of_the_copy_of_a_huddle_that_was_deleted_while_its_sound_was_made() {
+    let files = Arc::new(Mutex::new(()));
+    let in_hand = files.lock().unwrap();
+    let b = Found { finisher: Some(Arc::new(Busy(files.clone()))), ..Found::default() }.open();
+    let id = b.huddle(0);
+    b.ask("delete", json!({ "id": id })).unwrap();
+    drop(in_hand);
+    // The next one is looked at after it.
+    b.joins(T0 + 24 * 3_600_000);
+    b.page_lost(T0 + 24 * 3_600_000 + 60_000);
+    let told = b.told.lock().unwrap();
+    assert!(!told.iter().any(|told| told["kind"] == "completed" && told["id"] == id));
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use recorder_core::adapters::driving::desk::Desk;
 use recorder_core::domain::settings::Look;
@@ -257,14 +257,7 @@ pub fn quit(app: &AppHandle) {
     }
     let app = app.clone();
     thread::spawn(move || {
-        let desk = app.state::<Arc<Desk>>();
-        if desk.is_recording() {
-            desk.record(false);
-            let until = Instant::now() + LAST_PIECES;
-            while desk.is_recording() && Instant::now() < until {
-                thread::sleep(Duration::from_millis(100));
-            }
-        }
+        app.state::<Arc<Desk>>().close(LAST_PIECES);
         app.exit(0);
     });
 }

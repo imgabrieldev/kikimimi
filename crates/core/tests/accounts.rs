@@ -9,15 +9,15 @@ use recorder_core::adapters::driven::backup::memory::MemoryBackup;
 use recorder_core::adapters::driven::catalog::memory::MemoryCatalog;
 use recorder_core::adapters::driven::clock::ManualClock;
 use recorder_core::adapters::driven::downloads::MemoryDownloads;
-use recorder_core::adapters::driven::huddle_log::MemoryHuddleLog;
-use recorder_core::adapters::driven::huddle_recorder::memory::MemoryHuddles;
-use recorder_core::adapters::driven::media_finisher::LeaveAsRecorded;
+use recorder_core::adapters::driven::huddle_feed::memory::MemoryHuddles;
+use recorder_core::adapters::driven::media_finisher::memory::MemoryFinisher;
 use recorder_core::adapters::driven::meeting_feed::MemoryFeed;
 use recorder_core::adapters::driven::messenger::memory::MemoryMessenger;
 use recorder_core::adapters::driven::outbox_store::MemoryOutbox;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
 use recorder_core::adapters::driven::schedule::memory::MemorySchedule;
 use recorder_core::adapters::driven::settings_store::MemorySettings;
+use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::account::{AccountId, Accounts, Service};
@@ -47,14 +47,15 @@ fn bench(accounts: Option<Accounts>) -> Bench {
         store.save(&accounts).unwrap();
     }
     let (pages, clock) = (Arc::new(MemoryPages::default()), Arc::new(ManualClock::at(T0)));
+    let recordings = Arc::new(MemoryRecordingStore::default());
     let told = Arc::new(Mutex::new(Vec::new()));
     let telling = told.clone();
     let desk = Desk::open(DeskPorts {
-        store: Arc::new(MemoryRecordingStore::default()),
+        store: recordings.clone(),
         catalog: Arc::new(MemoryCatalog::default()),
         feed: Arc::new(MemoryFeed::default()),
         clock: clock.clone(),
-        finisher: Arc::new(LeaveAsRecorded),
+        finisher: Arc::new(MemoryFinisher(recordings)),
         schedule: Arc::new(MemorySchedule::default()),
         accounts: store.clone(),
         pages: pages.clone(),
@@ -63,7 +64,7 @@ fn bench(accounts: Option<Accounts>) -> Bench {
         maker: Arc::new(MemoryVideoMaker::default()),
         downloads: Arc::new(MemoryDownloads::default()),
         huddles: Arc::new(MemoryHuddles::default()),
-        huddle_log: Arc::new(MemoryHuddleLog::default()),
+        transcriber: Arc::new(MemoryTranscriber::default()),
         language: Language::English,
         spoken: "en-US",
         discord: Arc::new(MemoryMessenger::default()),
@@ -389,7 +390,8 @@ fn another_accounts_call_ends_the_one_that_was_on() {
     assert_eq!(b.ask("state", Value::Null)["now"], Value::Null);
     b.desk.page_lost(WORK);
     b.stands(WORK, Some("aaa-aaaa-aaa"), true);
-    assert_eq!(b.ask("state", Value::Null)["now"]["title"], "aaa-aaaa-aaa");
+    let now = &b.ask("state", Value::Null)["now"];
+    assert!(now["id"].as_str().unwrap().ends_with("aaa-aaaa-aaa"), "{now}");
 }
 
 #[test]

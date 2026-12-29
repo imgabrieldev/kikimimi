@@ -10,37 +10,32 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::labels::{self, Stamp};
+use crate::adapters::driven::ffmpeg::{other, seconds, Ffmpeg, Tools};
 use crate::adapters::driven::recording_store::folder::only_for_the_owner;
 use crate::domain::feed::TrackMedia;
 use crate::domain::mosaic::{shots, Look, Picture, Shot};
 use crate::domain::outbox::Trouble;
-use crate::domain::recording::RecordingId;
+use crate::domain::recording::{RecordingId, Track};
 use crate::domain::video::{Size, Stretch, AHEAD_SECONDS, PICTURES_A_SECOND, SOUND_BITS};
 use crate::domain::OffsetMs;
 use crate::ports::driven::video_maker::{VideoError, VideoMaker, VideoOrder};
 use crate::ports::driven::Content;
 
-/// Where Homebrew and MacPorts put it. An app that was not opened from a terminal has none of them in its `PATH`.
-const HOMES: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
 /// How `ffprobe` calls the first picture and the first sound of a file.
 const PICTURE: &str = "v:0";
 const SOUND: &str = "a:0";
 const VOICE: &str = "voice.flac";
-/// What each process complained of, one file for each kind of work.
-const SOUND_LOG: &str = "sound.log";
-const PICTURES_LOG: &str = "pictures.log";
-const VIDEO_LOG: &str = "video.log";
 
 /// How dark it is where there is no camera, as the light of a dot and as a colour.
 const GROUND_LIGHT: u8 = 26;
@@ -89,11 +84,6 @@ impl VideoMaker for FfmpegVideoMaker {
     }
 }
 
-pub(crate) struct Tools {
-    ffmpeg: PathBuf,
-    ffprobe: PathBuf,
-}
-
 /// What is known of a file before it is used.
 struct Probed {
     size: Size,
@@ -105,23 +95,9 @@ struct Probed {
 }
 
 impl Tools {
-    pub(crate) fn find() -> Option<Self> {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let folders = HOMES.iter().map(PathBuf::from).chain(std::env::split_paths(&path));
-        let tools = folders.map(|home| Self { ffmpeg: home.join("ffmpeg"), ffprobe: home.join("ffprobe") });
-        tools.into_iter().find(|tools| tools.ffmpeg.is_file() && tools.ffprobe.is_file())
-    }
-
-    /// After everything else on the computer. A call that is going on comes first.
-    pub(crate) fn ffmpeg(&self) -> Command {
-        let mut command = Command::new("nice");
-        command.args(["-n", "10"]).arg(&self.ffmpeg).args(["-hide_banner", "-nostats", "-loglevel", "error", "-y"]);
-        command
-    }
-
     /// `None` for a file that cannot be read, or has nothing of the `kind` in it.
     fn probe(&self, path: &Path, kind: &str) -> Option<Probed> {
-        let mut command = Command::new(&self.ffprobe);
+        let mut command = self.ffprobe();
         command.args(["-v", "error", "-select_streams", kind, "-of", "json", "-show_entries"]);
         let pictures = if kind == PICTURE { ":packet=pts_time" } else { "" };
         command.arg(format!("stream=width,height:format=start_time,duration{pictures}")).arg(path);
@@ -156,27 +132,6 @@ fn read_probe(said: &Value) -> Option<Probed> {
     })
 }
 
-/// A process that does not outlive who asked for it.
-pub(crate) struct Running(Child);
-
-impl Running {
-    pub(crate) fn start(command: &mut Command) -> io::Result<Self> {
-        command.spawn().map(Self)
-    }
-
-    /// Whether it did what it was asked for, once it has ended.
-    pub(crate) fn ended(&mut self) -> io::Result<Option<bool>> {
-        Ok(self.0.try_wait()?.map(|status| status.success()))
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 struct Job<'a> {
     tools: Tools,
     order: &'a VideoOrder<'a>,
@@ -200,7 +155,8 @@ impl<'a> Job<'a> {
         go_on: &'a dyn Fn(u32) -> bool,
     ) -> Result<Self, VideoError> {
         let (mut looks, mut starts) = (BTreeMap::new(), BTreeMap::new());
-        for track in order.recording.tracks.iter().filter(|track| track.media != TrackMedia::Sound) {
+        let is_camera = |track: &&Track| matches!(track.media, TrackMedia::Camera | TrackMedia::OwnCamera);
+        for track in order.recording.tracks.iter().filter(is_camera) {
             if !go_on(0) {
                 return Err(VideoError::Stopped);
             }
@@ -274,8 +230,7 @@ impl<'a> Job<'a> {
         let length = seconds(self.order.recording.duration.max(1000));
         command.args(["-filter_complex", &voice_graph(&delays, self.order.own_voice), "-map", "[voice]"]);
         command.args(["-t", &length, "-sample_fmt", "s16", "-c:a", "flac"]).arg(&partial);
-        let running = self.start(command.stdin(Stdio::null()), SOUND_LOG)?;
-        self.wait(running, SOUND_LOG)?;
+        self.wait(Ffmpeg::start(command.stdin(Stdio::null())).map_err(broken)?)?;
         fs::rename(partial, made).map_err(broken)
     }
 
@@ -295,19 +250,19 @@ impl<'a> Job<'a> {
     /// One file, from the first of its pictures to the last.
     fn film(&self, part: Stretch, bits: u32, to: &Path) -> Result<(), VideoError> {
         let mut command = self.encoder(part, bits, to);
-        let mut encoder = self.start(command.stdin(Stdio::piped()), VIDEO_LOG)?;
-        let mut into = encoder.0.stdin.take().expect("it was asked for");
+        let mut encoder = Ffmpeg::start(command.stdin(Stdio::piped())).map_err(broken)?;
         let (first, last) = (picture_at(part.from), picture_at(part.from) + count(part));
         for (i, shot) in self.shots.iter().enumerate() {
             // The last one holds until the end, whatever was rounded on the way.
             let end = if i + 1 == self.shots.len() { last } else { picture_at(shot.to).min(last) };
             let begin = picture_at(shot.from).max(first);
             if begin < end {
-                self.shoot(shot, begin..end, &mut into)?;
+                self.shoot(shot, begin..end, &mut encoder)?;
             }
         }
-        drop(into);
-        self.wait(encoder, VIDEO_LOG)
+        // There are no more.
+        encoder.running.0.stdin = None;
+        self.wait(encoder)
     }
 
     fn encoder(&self, part: Stretch, bits: u32, to: &Path) -> Command {
@@ -327,7 +282,7 @@ impl<'a> Job<'a> {
     }
 
     /// The pictures of one shot, each with its names, into the file that is being made.
-    fn shoot(&self, shot: &Shot, pictures: Range<u64>, into: &mut ChildStdin) -> Result<(), VideoError> {
+    fn shoot(&self, shot: &Shot, pictures: Range<u64>, encoder: &mut Ffmpeg) -> Result<(), VideoError> {
         let frame = self.order.plan.frame;
         let stamps = self.stamps(shot);
         let stamped = |picture: &mut [u8]| stamps.iter().for_each(|(stamp, x, y)| stamp.put(picture, frame, *x, *y));
@@ -335,24 +290,26 @@ impl<'a> Job<'a> {
             None
         } else {
             let mut command = self.cameras(shot, &pictures);
-            Some(self.start(command.stdin(Stdio::null()).stdout(Stdio::piped()), PICTURES_LOG)?)
+            Some(Ffmpeg::start(command.stdin(Stdio::null()).stdout(Stdio::piped())).map_err(broken)?)
         };
         let mut picture = ground(frame);
         stamped(&mut picture);
         let mut next = vec![0; picture.len()];
         for _ in pictures {
-            if let Some(running) = &mut cameras {
-                if running.0.stdout.as_mut().expect("it was asked for").read_exact(&mut next).is_ok() {
+            if let Some(ffmpeg) = &mut cameras {
+                let process = &mut ffmpeg.running.0;
+                if process.stdout.as_mut().expect("it was asked for").read_exact(&mut next).is_ok() {
                     std::mem::swap(&mut picture, &mut next);
                     stamped(&mut picture);
-                } else if running.0.wait().map_err(broken)?.success() {
+                } else if process.wait().map_err(broken)?.success() {
                     // It had a little less than it said. The last picture stays.
                     cameras = None;
                 } else {
-                    return Err(self.complaint(PICTURES_LOG));
+                    return Err(VideoError::Failed(ffmpeg.why()));
                 }
             }
-            into.write_all(&picture).map_err(|_| self.complaint(VIDEO_LOG))?;
+            let into = encoder.running.0.stdin.as_mut().expect("it was asked for");
+            into.write_all(&picture).map_err(|_| VideoError::Failed(encoder.why()))?;
             self.done.set(self.done.get() + 1);
             if self.done.get().is_multiple_of(u64::from(PICTURES_A_SECOND)) {
                 self.may_go_on()?;
@@ -407,41 +364,17 @@ impl<'a> Job<'a> {
         shot.pictures.iter().filter_map(named).collect()
     }
 
-    fn start(&self, command: &mut Command, log: &str) -> Result<Running, VideoError> {
-        let log = File::create(self.work.join(log)).map_err(broken)?;
-        Running::start(command.stderr(log)).map_err(broken)
-    }
-
     /// Until it ends by itself, or nobody wants it any more.
-    fn wait(&self, mut running: Running, log: &str) -> Result<(), VideoError> {
+    fn wait(&self, mut ffmpeg: Ffmpeg) -> Result<(), VideoError> {
         loop {
-            match running.ended().map_err(broken)? {
+            match ffmpeg.running.ended().map_err(broken)? {
                 Some(true) => return Ok(()),
-                Some(false) => return Err(self.complaint(log)),
+                Some(false) => return Err(VideoError::Failed(ffmpeg.why())),
                 None => self.may_go_on()?,
             }
             thread::sleep(Duration::from_millis(50));
         }
     }
-
-    fn complaint(&self, log: &str) -> VideoError {
-        VideoError::Failed(last_words(&self.work.join(log)))
-    }
-}
-
-/// Why `ffmpeg` gave up, out of the file that has what it said.
-pub(crate) fn last_words(log: &Path) -> Trouble {
-    let said = fs::read(log).unwrap_or_default();
-    let said = String::from_utf8_lossy(&said);
-    if said.contains("No space left on device") {
-        return Trouble::DiskFull;
-    }
-    let last = said.lines().rev().find(|line| !line.trim().is_empty());
-    other(&format!("ffmpeg: {}", last.unwrap_or("it ended without a word")))
-}
-
-fn other(said: &str) -> Trouble {
-    Trouble::Other { said: said.chars().take(200).collect() }
 }
 
 fn failed(said: String) -> VideoError {
@@ -462,10 +395,6 @@ fn picture_at(at: OffsetMs) -> u64 {
 
 fn count(part: Stretch) -> u64 {
     (picture_at(part.to) - picture_at(part.from)).max(1)
-}
-
-pub(crate) fn seconds(ms: OffsetMs) -> String {
-    format!("{}.{:03}", ms / 1000, ms % 1000)
 }
 
 fn ground(frame: Size) -> Vec<u8> {

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use crate::domain::recording::{Recording, RecordingId};
@@ -10,10 +11,21 @@ use crate::ports::driven::StorageError;
 #[derive(Default)]
 pub struct MemoryCatalog {
     kept: Mutex<BTreeMap<RecordingId, (Summary, Transcript)>>,
+    is_full: AtomicBool,
+}
+
+impl MemoryCatalog {
+    /// As when its disk has no room for one more, or has some again.
+    pub fn set_full(&self, is_full: bool) {
+        self.is_full.store(is_full, Ordering::Relaxed);
+    }
 }
 
 impl Catalog for MemoryCatalog {
     fn index(&self, recording: &Recording, transcript: &Transcript) -> Result<(), StorageError> {
+        if self.is_full.load(Ordering::Relaxed) {
+            return Err(StorageError::Full);
+        }
         let entry = (summarise(recording, transcript), transcript.clone());
         self.kept.lock().expect("the catalog's lock").insert(recording.id.clone(), entry);
         Ok(())

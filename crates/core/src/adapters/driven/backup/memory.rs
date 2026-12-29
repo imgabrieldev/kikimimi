@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -8,7 +8,8 @@ use crate::ports::driven::StorageError;
 
 #[derive(Default)]
 pub struct MemoryBackup {
-    copies: Mutex<BTreeSet<RecordingId>>,
+    /// How often each was made.
+    copies: Mutex<BTreeMap<RecordingId, u32>>,
     away: AtomicBool,
 }
 
@@ -16,6 +17,10 @@ impl MemoryBackup {
     /// The target comes and goes, as a disk or a synced folder does.
     pub fn set_away(&self, away: bool) {
         self.away.store(away, Ordering::SeqCst);
+    }
+
+    pub fn copies(&self, id: &RecordingId) -> u32 {
+        self.copies.lock().expect("the backup's lock").get(id).copied().unwrap_or(0)
     }
 
     fn reachable(&self) -> Result<(), StorageError> {
@@ -30,12 +35,12 @@ impl MemoryBackup {
 impl Backup for MemoryBackup {
     fn copy(&self, id: &RecordingId) -> Result<(), StorageError> {
         self.reachable()?;
-        self.copies.lock().expect("the backup's lock").insert(id.clone());
+        *self.copies.lock().expect("the backup's lock").entry(id.clone()).or_default() += 1;
         Ok(())
     }
 
     fn has(&self, id: &RecordingId) -> Result<bool, StorageError> {
         self.reachable()?;
-        Ok(self.copies.lock().expect("the backup's lock").contains(id))
+        Ok(self.copies(id) > 0)
     }
 }

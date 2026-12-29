@@ -1,10 +1,12 @@
 //! When the user could be heard. The recording has their microphone on a side of its own, and nobody confirmed that it
-//! is silent there while Meet has them muted. In a video that leaves the computer it has to be.
+//! is silent there while Meet has them muted. In a huddle it is not: Slack mutes itself, and not the microphone. In what
+//! leaves the computer it has to be.
 
 use super::feed::FeedEvent;
+use super::huddle::people;
 use super::recording::Recording;
 use super::transcript::{Line, Transcript};
-use super::video::Stretch;
+use super::video::{joined, Stretch};
 use super::OffsetMs;
 
 /// The page looks at Meet's button about once a second, so a change is told up to this long after it happened.
@@ -15,16 +17,24 @@ const FIRST_WORD_MS: i64 = 800;
 const CAPTIONED_LATE_MS: i64 = 2_000;
 /// Its last word can show before it is said to the end.
 const LAST_WORD_MS: i64 = 800;
+/// How much later than Slack shows that the user speaks it can be seen: its window is read a few times a second.
+const SEEN_LATE_MS: OffsetMs = 500;
 /// How much of a line may fall outside the voice it was heard in.
 const UNHEARD_MS: OffsetMs = 1_000;
 
 /// The stretches where the others could hear the user, in order. Meet's button says it. While nobody can see the button,
-/// only what Meet wrote down as said by the user counts, because Meet writes nothing of who is muted.
+/// only what Meet wrote down as said by the user counts, because Meet writes nothing of who is muted. In a huddle it is
+/// while Slack showed them as speaking, and to the end of each sentence that was heard: when Slack stops showing it is not
+/// exact, and would cut off a last word.
 pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Transcript) -> Vec<Stretch> {
-    if let Some(known) = &recording.own_voice {
-        return known.clone();
-    }
     let length = recording.duration;
+    if recording.code.is_huddle() {
+        let mut heard = shown_speaking(recording, events);
+        let is_own = |line: &&Line| line.is_self && is_heard(line, &heard);
+        let lines: Vec<_> = transcript.lines.iter().filter(is_own).map(|line| (line.start, line.end)).collect();
+        heard.extend(lines.into_iter().map(|(from, to)| Stretch { from, to }));
+        return inside(heard, length);
+    }
     let mut readings: Vec<(OffsetMs, Option<bool>)> = vec![(0, None)];
     // Without a word of when the button was out of sight, the last thing it said may have stopped being so long ago.
     for event in events.iter().filter(|_| recording.tells_unseen) {
@@ -60,45 +70,48 @@ pub fn own_voice(recording: &Recording, events: &[FeedEvent], transcript: &Trans
             }
         }
     }
-    open.sort_by_key(|stretch| stretch.from);
-    join(open, length)
+    inside(open, length)
 }
 
-/// The transcript as the others in the call would know it. What Meet wrote down they all heard. In a recording that came
-/// with the user's voice, the text has also what they said while they were muted.
-pub fn heard_by_all(recording: &Recording, mut transcript: Transcript) -> Transcript {
-    if let Some(own_voice) = &recording.own_voice {
-        transcript.lines.retain(|line| !line.is_self || is_heard(line, own_voice));
+/// The transcript as the others in the call would know it. What Meet wrote down they all heard. That of a huddle has also
+/// what the user said while they were muted.
+pub fn heard_by_all(recording: &Recording, events: &[FeedEvent], mut transcript: Transcript) -> Transcript {
+    if recording.code.is_huddle() {
+        let heard = shown_speaking(recording, events);
+        transcript.lines.retain(|line| !line.is_self || is_heard(line, &heard));
     }
     transcript
 }
 
-/// Whether the others heard a line of the user's. Its ends are not exact, and neither are the voice's, but a sentence that
-/// went on after they muted themselves is left out whole.
-pub(super) fn is_heard(line: &Line, own_voice: &[Stretch]) -> bool {
+/// When the user spoke in a huddle, by what Slack showed. Its window has who is muted too, and that is not read.
+fn shown_speaking(recording: &Recording, events: &[FeedEvent]) -> Vec<Stretch> {
+    let user = people(recording, events).into_iter().find(|person| person.is_user);
+    let spoke = user.map(|user| user.spoke).unwrap_or_default();
+    let heard = spoke.into_iter().map(|spoke| Stretch { from: spoke.from - SEEN_LATE_MS, ..spoke });
+    inside(heard, recording.duration)
+}
+
+/// Whether the others heard a line of the user's. Its ends are not exact, and neither are those of `shown`, but a sentence
+/// that went on after they muted themselves is left out whole.
+fn is_heard(line: &Line, shown: &[Stretch]) -> bool {
     let (from, to) = (line.start, line.end.max(line.start + 1));
     let shared = |stretch: &Stretch| (stretch.to.min(to) - stretch.from.max(from)).max(0);
-    let heard = own_voice.iter().map(shared).sum::<OffsetMs>();
+    let heard = shown.iter().map(shared).sum::<OffsetMs>();
     heard * 2 >= to - from && to - from - heard <= UNHEARD_MS
 }
 
-/// Inside the call, and one stretch where two touch. They come in order.
-pub(super) fn join(stretches: Vec<Stretch>, length: OffsetMs) -> Vec<Stretch> {
-    let mut joined: Vec<Stretch> = Vec::new();
-    for Stretch { from, to } in stretches {
-        let (from, to) = (from.max(0), to.min(length));
-        match joined.last_mut() {
-            _ if from >= to => {}
-            Some(before) if from <= before.to => before.to = before.to.max(to),
-            _ => joined.push(Stretch { from, to }),
-        }
-    }
-    joined
+/// What of these is inside the call, and one stretch where two touch.
+fn inside(stretches: impl IntoIterator<Item = Stretch>, length: OffsetMs) -> Vec<Stretch> {
+    let inside = stretches.into_iter().map(|one| Stretch { from: one.from.max(0), to: one.to.min(length) });
+    joined(inside.filter(|stretch| stretch.from < stretch.to), 0)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::huddle::{transcript, Sighting, Tile, Window};
+    use super::super::language::Language;
     use super::super::meeting::MeetingCode;
+    use super::super::speech::{Speech, Word};
     use super::super::EpochMs;
     use super::*;
 
@@ -192,12 +205,80 @@ mod tests {
         assert_eq!(heard(&[(400, ON), (10_000, ON)], &[]), [(0, 60_000)]);
     }
 
+    fn huddle() -> Recording {
+        Recording { duration: 60_000, ..Recording::begin(MeetingCode::huddle(), String::new(), START) }
+    }
+
+    /// Slack, as it shows the user from a moment on.
+    fn shown(at: OffsetMs, speaks: bool) -> FeedEvent {
+        let user = Tile { name: "Davi".into(), is_user: true, speaks };
+        let ana = Tile { name: "Ana".into(), is_user: false, speaks: true };
+        let window = Some(Window { title: String::new(), tiles: vec![ana, user] });
+        FeedEvent::Huddle { t: START + at, seen: Sighting { microphone: true, playing: true, window } }
+    }
+
+    /// What the user can be heard in, when these are the lines they said.
+    fn heard_in_a_huddle(events: &[FeedEvent], own_lines: &[(i64, i64)]) -> Vec<(i64, i64)> {
+        let line = |(start, end): &(i64, i64)| Line {
+            start: *start,
+            end: *end,
+            speaker: "x".into(),
+            is_self: true,
+            text: "x".into(),
+        };
+        let voice = own_voice(&huddle(), events, &Transcript { lines: own_lines.iter().map(line).collect() });
+        voice.iter().map(|stretch| (stretch.from, stretch.to)).collect()
+    }
+
     #[test]
-    fn a_recording_that_came_with_it_is_believed() {
-        let known = vec![Stretch { from: 5_000, to: 9_000 }];
-        let came = Recording { own_voice: Some(known), ..call() };
-        assert_eq!(heard_in(&came, &[(400, ON)], &[(20_000, 21_000)]), [(5_000, 9_000)]);
-        assert_eq!(heard_in(&Recording { own_voice: Some(vec![]), ..call() }, &[(400, ON)], &[]), []);
+    fn in_a_huddle_it_is_while_slack_showed_them_as_speaking() {
+        // Slack shows it half a second late, which is seen half a second later, and for a second and a half after.
+        let events = [shown(500, true), shown(4000, false), shown(20_000, true), shown(25_000, false)];
+        assert_eq!(heard_in_a_huddle(&events, &[]), [(0, 2500), (19_000, 23_500)]);
+        assert_eq!(heard_in_a_huddle(&events[..1], &[]), [(0, 58_500)]);
+        assert_eq!(heard_in_a_huddle(&[], &[(1000, 2000)]), [], "nobody saw it, so nobody knows");
+    }
+
+    #[test]
+    fn the_last_word_of_what_was_heard_is_not_cut_off() {
+        let events =
+            [shown(0, false), shown(5500, true), shown(11_000, false), shown(20_500, true), shown(21_200, false)];
+        // They go on for a little longer than Slack has it, and an aside comes right after that.
+        let lines = [(4900, 9900), (10_000, 11_400), (20_000, 20_600), (30_000, 31_000)];
+        assert_eq!(heard_in_a_huddle(&events, &lines), [(4500, 9900), (19_500, 20_600)]);
+    }
+
+    #[test]
+    fn what_the_user_says_alone_in_there_nobody_hears() {
+        let alone = |at: OffsetMs, speaks: bool| {
+            let tiles = vec![Tile { name: "Davi".into(), is_user: true, speaks }];
+            let window = Some(Window { title: String::new(), tiles });
+            FeedEvent::Huddle { t: START + at, seen: Sighting { microphone: true, playing: true, window } }
+        };
+        // Ana's connection breaks at 10 s, and is there again at 40 s.
+        let events =
+            [shown(0, false), alone(10_000, false), alone(20_500, true), alone(25_000, false), shown(40_000, false)];
+        assert_eq!(heard_in_a_huddle(&events, &[(20_000, 23_500)]), []);
+    }
+
+    #[test]
+    fn who_stops_to_think_is_heard_before_and_after() {
+        let word = |start, text: &str| Word { start, end: start + 300, text: text.into() };
+        for silence in (0..=6000).step_by(100) {
+            let then = 10_600 + silence;
+            let user = vec![word(10_000, "Eu"), word(10_300, "acho"), word(then, "que"), word(then + 300, "sim.")];
+            // The sign stays when it would not be away for a moment.
+            let mut events = vec![shown(0, false), shown(10_500, true)];
+            if then + 500 > 12_100 {
+                events.extend([shown(12_100, false), shown(then + 500, true)]);
+            }
+            events.extend([shown(then + 2100, false)]);
+            events.push(FeedEvent::Speech { t: START, speech: Speech { others: Vec::new(), user } });
+            let said = transcript(&huddle(), &events, "Davi", Language::English);
+            assert_eq!(heard_by_all(&huddle(), &events, said.clone()), said, "after {silence} ms");
+            let words: Vec<_> = said.lines.iter().flat_map(|line| line.text.split(' ')).collect();
+            assert_eq!(words, ["Eu", "acho", "que", "sim."]);
+        }
     }
 
     #[test]
@@ -215,11 +296,13 @@ mod tests {
                 line(20_000, 20_000, true),
             ],
         };
-        let came = Recording { own_voice: Some(vec![Stretch { from: 5_000, to: 9_500 }]), ..call() };
-        let told: Vec<_> = heard_by_all(&came, said.clone()).lines.iter().map(|line| (line.start, line.end)).collect();
+        // They spoke from 5,000 at the earliest until 9,500, and what they say while the sign is still there is an aside.
+        let events = [shown(0, false), shown(6_000, true), shown(11_000, false)];
+        let told = heard_by_all(&huddle(), &events, said.clone());
+        let told: Vec<_> = told.lines.iter().map(|line| (line.start, line.end)).collect();
         // A second may be missing when that is no more than half.
         assert_eq!(told, [(1_000, 3_000), (4_000, 6_000), (8_500, 10_500), (9_000, 9_900), (9_000, 9_000)]);
-        assert_eq!(heard_by_all(&call(), said.clone()), said, "Meet writes nothing of who is muted");
+        assert_eq!(heard_by_all(&call(), &events, said.clone()), said, "Meet writes nothing of who is muted");
     }
 
     #[test]

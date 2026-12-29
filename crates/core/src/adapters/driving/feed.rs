@@ -2,7 +2,9 @@
 //! simulated call uses it. It is all of the first account.
 //!
 //! In: `{"event": …}`, `{"piece": {"track", "seq", "data"}}`, `{"lost": null}`,
-//! `{"question": {"number", "what", "data"}}`.
+//! `{"question": {"number", "what", "data"}}`. Of Slack, for which there is a stand-in: `{"slack": …}` with what the user
+//! allows, `{"look": …}` with how it is now, `{"heard": {"side", "at", "rate", "data"}}`, and `{"speech": …}` with the words
+//! that are found in it later.
 //! Out: `{"ask": "begin"}` and the rest of what the feed is asked, `{"notice": …}`, `{"answer": 1, "value": …}`.
 
 use std::io::{BufRead, Write};
@@ -15,9 +17,15 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::desk::Desk;
+use crate::adapters::driven::huddle_feed::memory::MemoryHuddles;
+use crate::adapters::driven::transcriber::memory::MemoryTranscriber;
 use crate::domain::account::AccountId;
 use crate::domain::feed::FeedEvent;
+use crate::domain::huddle::{Heard, Side, Sighting};
 use crate::domain::pages::Page;
+use crate::domain::speech::Speech;
+use crate::domain::EpochMs;
+use crate::ports::driven::huddle_feed::Access;
 use crate::ports::driven::meeting_feed::MeetingFeed;
 
 #[derive(Deserialize)]
@@ -36,6 +44,22 @@ enum Said {
         #[serde(default)]
         data: serde_json::Value,
     },
+    Slack(Access),
+    Look(Sighting),
+    Heard {
+        side: Side,
+        at: EpochMs,
+        rate: u32,
+        data: String,
+    },
+    Speech(Speech),
+}
+
+/// What is told from outside how Slack is, and what is said in it.
+#[derive(Default)]
+pub struct StandIns {
+    pub slack: Arc<MemoryHuddles>,
+    pub transcriber: Arc<MemoryTranscriber>,
 }
 
 /// Asks by printing.
@@ -72,7 +96,8 @@ pub fn print(line: &serde_json::Value) {
 }
 
 /// Runs until the input ends, and closes what is still being recorded.
-pub fn run(desk: Arc<Desk>, input: impl BufRead) -> Result<(), String> {
+pub fn run(desk: Arc<Desk>, stand_ins: &StandIns, input: impl BufRead) -> Result<(), String> {
+    let decoded = |data: String| STANDARD.decode(data).map_err(|e| e.to_string());
     let ticking = Arc::downgrade(&desk);
     std::thread::spawn(move || {
         while let Some(desk) = ticking.upgrade() {
@@ -89,7 +114,7 @@ pub fn run(desk: Arc<Desk>, input: impl BufRead) -> Result<(), String> {
                 desk.event(Page::Own(AccountId::FIRST), event);
             }
             Said::Piece { track, seq, data } => {
-                desk.piece(AccountId::FIRST, &track, seq, &STANDARD.decode(data).map_err(|e| e.to_string())?);
+                desk.piece(AccountId::FIRST, &track, seq, &decoded(data)?);
             }
             Said::Lost(()) => desk.page_lost(AccountId::FIRST),
             Said::Question { number, what, data } => {
@@ -99,8 +124,18 @@ pub fn run(desk: Arc<Desk>, input: impl BufRead) -> Result<(), String> {
                     Err(why) => json!({ "answer": number, "error": why }),
                 });
             }
+            Said::Slack(access) => stand_ins.slack.allow(access),
+            Said::Look(now) => {
+                stand_ins.slack.show(now);
+                desk.look_at_slack();
+            }
+            Said::Heard { side, at, rate, data } => {
+                let samples = decoded(data)?.as_chunks().0.iter().map(|pair| i16::from_le_bytes(*pair)).collect();
+                stand_ins.slack.say(Heard { side, at, rate, samples });
+            }
+            Said::Speech(speech) => stand_ins.transcriber.hear(speech),
         }
     }
-    desk.page_lost(AccountId::FIRST);
+    desk.close(Duration::ZERO);
     Ok(())
 }

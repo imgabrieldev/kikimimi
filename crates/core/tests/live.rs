@@ -167,6 +167,20 @@ fn the_user_who_stops_is_obeyed_until_the_next_call() {
 }
 
 #[test]
+fn whoever_comes_back_to_a_call_that_they_hung_up_has_it_recorded_again() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.track(10, "sound");
+    b.piece(1000, "sound", 0, b"aa");
+    b.recorder.stop();
+    b.clock.set(T0 + 3000);
+    assert!(matches!(&b.recorder.hung_up()[..], [Notice::Saved { .. }]), "with what its page gave by then");
+    assert!(!b.recorder.in_call());
+    assert!(b.recorder.hung_up().is_empty());
+    assert!(matches!(&b.presence(6000, CALL, true)[..], [Notice::Recording { .. }]));
+}
+
+#[test]
 fn a_reload_gives_a_second_recording_of_the_same_call() {
     let mut b = bench(Settings::default());
     b.presence(0, CALL, true);
@@ -237,12 +251,48 @@ fn a_full_disk_stops_the_recording_and_keeps_what_was_written() {
     b.track(10, "sound");
     b.piece(1000, "sound", 0, b"aa");
     let notices = b.piece(2000, "sound", 1, b"bb");
-    assert_eq!(notices[0], Notice::Failed { what: "the disk is full".into() });
+    assert_eq!(notices[0], Notice::Failed { id: Some(b.only()), what: "the disk is full".into() });
     assert!(matches!(notices.last(), Some(Notice::Saved { .. })));
     assert!(b.presence(4000, CALL, true).is_empty(), "it does not try again by itself");
     let recording = b.store.load(&b.only()).unwrap();
     assert_eq!(recording.tracks[0].bytes, 2);
     assert_eq!(recording.problems, ["Recording stopped: the disk is full."]);
+}
+
+#[test]
+fn a_call_that_found_no_room_to_end_is_saved_when_there_is_some() {
+    // Some time after it was tried last, or when the clock was set back.
+    for again in [23_000, -3_600_000] {
+        let mut b = bench(Settings::default());
+        b.presence(0, CALL, true);
+        b.track(10, "sound");
+        b.piece(1000, "sound", 0, b"aa");
+        b.store.set_room(0);
+        let id = b.only();
+        let full = Notice::Failed { id: Some(id.clone()), what: "the disk is full".into() };
+        assert_eq!(b.piece(2000, "sound", 1, b"bb"), [full.clone(), Notice::Saving { id: id.clone() }, full]);
+        assert!(b.catalog.list().unwrap().is_empty());
+        assert_eq!(b.tick(3000), [], "the disk is still full");
+        b.store.set_room(1000);
+        assert_eq!(b.tick(4000), [], "it was just tried");
+        assert_eq!(b.tick(again), [Notice::Saved { id: id.clone() }]);
+        assert_eq!(b.tick(60_000), []);
+        let recording = b.store.load(&id).unwrap();
+        assert_eq!((recording.state, recording.duration), (RecordingState::Finished, 2000));
+        assert_eq!(recording.problems, ["Recording stopped: the disk is full."]);
+        assert_eq!(b.catalog.list().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_page_tells_of_nothing_but_its_own_call() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.say(10, r#"{"kind":"huddle","seen":{"microphone":true,"playing":true,"window":null}}"#);
+    b.say(20, r#"{"kind":"speech","speech":{"others":[{"start":0,"end":1,"text":"Oi"}],"user":[]}}"#);
+    b.say(30, r#"{"kind":"captions_state","on":true}"#);
+    let events = b.store.events(&b.only()).unwrap();
+    assert!(matches!(events[..], [FeedEvent::CaptionsState { .. }]), "{events:?}");
 }
 
 #[test]

@@ -117,9 +117,10 @@ impl Videos {
         work.now.take_if(|(now, _)| now == id);
     }
 
-    /// Makes the next video. `false` when there was none to make.
-    pub fn turn(&self, own_name: &str, language: Language) -> bool {
-        let Some(id) = self.next() else { return false };
+    /// Makes the next video. `false` when there was none to make. What somebody says at the end of their turn is in the
+    /// video of a huddle to its last word when that is written down, so it waits for words that are coming.
+    pub fn turn(&self, own_name: &str, language: Language, has_words_coming: &dyn Fn(&RecordingId) -> bool) -> bool {
+        let Some(id) = self.next(has_words_coming) else { return false };
         let VideosPorts { store, clock, maker, .. } = &self.ports;
         let ports = FilmPorts { store: store.as_ref(), clock: clock.as_ref(), maker: maker.as_ref() };
         let done = film(&ports, &id, own_name, language, &|share| self.hear(&id, share));
@@ -136,13 +137,14 @@ impl Videos {
         true
     }
 
-    fn next(&self) -> Option<RecordingId> {
+    fn next(&self, has_words_coming: &dyn Fn(&RecordingId) -> bool) -> Option<RecordingId> {
         if self.in_a_call.load(Ordering::Relaxed) {
             return None;
         }
         let mut work = self.work();
         // Its files are rewritten when the call ends, and it waits for that.
-        let ready = |id: &RecordingId| self.ports.store.load(id).is_ok_and(|recording| recording.seekable);
+        let is_whole = |id: &RecordingId| self.ports.store.load(id).is_ok_and(|recording| recording.seekable);
+        let ready = |id: &RecordingId| is_whole(id) && !has_words_coming(id);
         let next = work.wanted.iter().rposition(ready).filter(|_| self.ports.maker.can_make())?;
         let id = work.wanted.remove(next);
         work.now = Some((id.clone(), 0));

@@ -1,12 +1,15 @@
-//! What the script on Meet's page tells the app.
+//! What is told of a call while it goes on: by the script on Meet's page, and by whoever watches Slack for its huddles.
+//! What a recording is told is its log, and its transcript is made from that alone.
 
 use serde::{Deserialize, Serialize};
 
 use super::caption::CaptionChange;
+use super::huddle::Sighting;
 use super::schedule::ScheduledMeeting;
+use super::speech::Speech;
 use super::EpochMs;
 
-/// One message from the page. `t` is the page's clock, which is the machine's.
+/// One thing that was told. `t` is the clock of the machine, which a page has too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FeedEvent {
@@ -75,6 +78,16 @@ pub enum FeedEvent {
         t: EpochMs,
         what: String,
     },
+    /// Slack, whenever it is not as it was told before.
+    Huddle {
+        t: EpochMs,
+        seen: Sighting,
+    },
+    /// Every word of a recording, after it was listened to. The last one in its log counts.
+    Speech {
+        t: EpochMs,
+        speech: Speech,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +95,9 @@ pub enum FeedEvent {
 pub enum TrackMedia {
     /// Left: everybody else. Right: the local microphone.
     Sound,
+    /// One side of a huddle, as it comes. The two become one sound when it is over.
+    OthersSound,
+    OwnSound,
     Camera,
     OwnCamera,
 }
@@ -99,7 +115,9 @@ impl FeedEvent {
             | Self::TrackEnded { t, .. }
             | Self::Agenda { t, .. }
             | Self::Account { t, .. }
-            | Self::Problem { t, .. } => *t,
+            | Self::Problem { t, .. }
+            | Self::Huddle { t, .. }
+            | Self::Speech { t, .. } => *t,
         }
     }
 }

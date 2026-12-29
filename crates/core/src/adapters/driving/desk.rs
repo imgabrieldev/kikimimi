@@ -4,16 +4,18 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::accounts::{Reception, ReceptionPorts};
-use super::huddles::{Huddles, HuddlesPorts};
+use super::huddles::Huddles;
 use super::sending::{Sending, SendingPorts};
 use super::videos::{Videos, VideosPorts};
+use super::words::{Words, WordsPorts};
 use crate::application::complete::{complete, finished, BackupState};
+use crate::application::huddles::HuddlePorts;
 use crate::application::live::{LivePorts, LiveRecorder, Notice};
 use crate::application::{library, recover};
 use crate::domain::account::AccountId;
@@ -29,8 +31,7 @@ use crate::ports::driven::backup::Backup;
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::clock::Clock;
 use crate::ports::driven::downloads::Downloads;
-use crate::ports::driven::huddle_log::HuddleLog;
-use crate::ports::driven::huddle_recorder::HuddleRecorder;
+use crate::ports::driven::huddle_feed::HuddleFeed;
 use crate::ports::driven::media_finisher::MediaFinisher;
 use crate::ports::driven::meeting_feed::MeetingFeed;
 use crate::ports::driven::messenger::Messenger;
@@ -38,13 +39,15 @@ use crate::ports::driven::outbox_store::OutboxStore;
 use crate::ports::driven::recording_store::RecordingStore;
 use crate::ports::driven::schedule::{Schedule, ScheduleError};
 use crate::ports::driven::settings_store::SettingsStore;
+use crate::ports::driven::transcriber::Transcriber;
 use crate::ports::driven::video_maker::VideoMaker;
+use crate::ports::driven::StorageError;
 
 const HOUR_MS: i64 = 3_600_000;
-/// How often it is looked at whether something can be brought in, made or sent now.
+/// How often it is looked at whether something can be made, sent, written down or fetched now.
 const MAKING_EVERY: Duration = Duration::from_secs(20);
-/// Where the program that records huddles comes from.
-const HEX_PAGE: &str = "https://github.com/anomalyco/hex/releases/latest";
+/// How often it is looked at whether the last pieces of a call have come.
+const LAST_PIECES_EVERY: Duration = Duration::from_millis(100);
 
 pub type BackupInto = Box<dyn Fn(&str) -> Box<dyn Backup> + Send + Sync>;
 
@@ -61,8 +64,8 @@ pub struct DeskPorts {
     pub outbox: Arc<dyn OutboxStore>,
     pub maker: Arc<dyn VideoMaker>,
     pub downloads: Arc<dyn Downloads>,
-    pub huddles: Arc<dyn HuddleRecorder>,
-    pub huddle_log: Arc<dyn HuddleLog>,
+    pub huddles: Arc<dyn HuddleFeed>,
+    pub transcriber: Arc<dyn Transcriber>,
     pub discord: Arc<dyn Messenger>,
     pub slack: Arc<dyn Messenger>,
     /// The computer's own. The user may choose another.
@@ -86,10 +89,11 @@ pub struct Desk {
     work: Mutex<Option<Sender<RecordingId>>>,
     reception: Reception,
     huddles: Huddles,
+    words: Words,
     videos: Videos,
     sending: Sending,
-    /// Wakes the thread that brings huddles in, makes videos and sends them.
-    bell: Mutex<Option<Sender<()>>>,
+    /// Wakes the threads that make, send and fetch.
+    bells: Mutex<Vec<Sender<()>>>,
 }
 
 fn text(error: impl ToString) -> String {
@@ -112,7 +116,11 @@ impl Desk {
         kept.reverse();
         let indexed: Vec<_> = ports.catalog.list().map_err(text)?.into_iter().map(|summary| summary.id).collect();
         if kept != indexed {
-            recover::rebuild_catalog(ports.store.as_ref(), ports.catalog.as_ref()).map_err(text)?;
+            match recover::rebuild_catalog(ports.store.as_ref(), ports.catalog.as_ref()) {
+                // Without room the list lacks some until the next start. Here the user can delete something.
+                Ok(()) | Err(StorageError::Full) => {}
+                Err(error) => return Err(text(error)),
+            }
         }
         let reception = ReceptionPorts {
             pages: ports.pages.clone(),
@@ -120,12 +128,17 @@ impl Desk {
             clock: ports.clock.clone(),
             tell: ports.tell.clone(),
         };
-        let huddles = Huddles::new(HuddlesPorts {
-            recorder: ports.huddles.clone(),
-            log: ports.huddle_log.clone(),
+        let of_huddles = HuddlePorts {
+            store: ports.store.clone(),
+            catalog: ports.catalog.clone(),
+            feed: ports.huddles.clone(),
+            clock: ports.clock.clone(),
+        };
+        let words = Words::new(WordsPorts {
             store: ports.store.clone(),
             catalog: ports.catalog.clone(),
             clock: ports.clock.clone(),
+            transcriber: ports.transcriber.clone(),
             tell: ports.tell.clone(),
         });
         let videos = Videos::new(VideosPorts {
@@ -148,18 +161,24 @@ impl Desk {
         let desk = Arc::new(Self {
             recorder: Mutex::new(LiveRecorder::new(live, settings.clone())),
             reception: Reception::new(reception, &settings.own_name),
+            huddles: Huddles::new(of_huddles, settings.clone()),
             settings: Mutex::new(settings),
             work: Mutex::new(None),
-            huddles,
+            words,
             videos,
             sending,
-            bell: Mutex::new(None),
+            bells: Mutex::default(),
             ports,
         });
         // Oldest first, and all of them before anything is made: the call that ended last is the next.
-        kept.iter().rev().for_each(|id| desk.videos.enlist(id));
+        for id in kept.iter().rev() {
+            desk.videos.enlist(id);
+            desk.words.enlist(id);
+        }
         desk.start_worker();
-        desk.start_making();
+        desk.at_every_ring(Self::make_one);
+        desk.at_every_ring(Self::fetch);
+        desk.start_looking();
         desk.complete_all();
         Ok(desk)
     }
@@ -176,24 +195,17 @@ impl Desk {
         });
     }
 
-    /// A thread of its own: a video takes minutes, and the copy of the next recording does not wait for it. All that needs
-    /// `ffmpeg` shares it, so that there is never more than one at a time.
-    fn start_making(self: &Arc<Self>) {
+    /// Does something on a thread of its own whenever the bell rings, and now and then without it. `true` is for one that
+    /// did something, and may have more to do.
+    fn at_every_ring(self: &Arc<Self>, act: fn(&Self) -> bool) {
         let (sender, receiver) = channel::<()>();
-        *self.bell.lock().expect("the bell's lock") = Some(sender);
+        self.bells.lock().expect("the bells' lock").push(sender);
         let desk = Arc::downgrade(self);
         std::thread::spawn(move || loop {
             let Some(desk) = desk.upgrade() else { return };
-            let own_name = desk.settings().own_name.clone();
-            let language = desk.language();
-            let made_one = desk.videos.turn(&own_name, language);
-            // Here, where nothing is being made: what is left of a video, and of a recording that was deleted.
-            desk.sending.tidy();
-            let sent_one = desk.sending.turn(&own_name, language, &|id| desk.videos.is_coming(id));
-            // The last of the three: somebody may wait for the call that has just ended.
-            let brought_one = desk.bring_huddle(&own_name, language);
+            let did_something = act(&desk);
             drop(desk);
-            if made_one || sent_one || brought_one {
+            if did_something {
                 continue;
             }
             if receiver.recv_timeout(MAKING_EVERY) == Err(RecvTimeoutError::Disconnected) {
@@ -204,21 +216,100 @@ impl Desk {
         });
     }
 
-    /// Brings in one huddle, which is a recording like any other from there on. `false` when there was none.
-    fn bring_huddle(&self, own_name: &str, language: Language) -> bool {
-        if !self.settings().huddles {
-            return false;
+    fn ring(&self) {
+        for bell in self.bells.lock().expect("the bells' lock").iter() {
+            let _ = bell.send(());
         }
-        let Some(id) = self.huddles.turn(own_name, language) else { return false };
-        (self.ports.tell)(json!({ "kind": "huddle", "id": id }));
-        self.videos.enlist(&id);
-        self.queue(id);
-        true
     }
 
-    fn ring(&self) {
-        if let Some(bell) = self.bell.lock().expect("the bell's lock").as_ref() {
-            let _ = bell.send(());
+    /// One video, one sending, and the words of one huddle. They take minutes, and the copy of the next recording does not
+    /// wait for them. All that needs most of a computer comes by here, so that there is never more than one at a time.
+    fn make_one(&self) -> bool {
+        let own_name = self.settings().own_name.clone();
+        let language = self.language();
+        let made_one = self.videos.turn(&own_name, language, &|id| self.words.is_coming(id));
+        // Here, where nothing is being made: what is left of a video, and of a recording that was deleted.
+        self.sending.tidy();
+        let is_coming = |id: &RecordingId| self.videos.is_coming(id) || self.words.is_coming(id);
+        let sent_one = self.sending.turn(&own_name, language, &is_coming);
+        // The last of the three: somebody may wait for the call that has just ended.
+        let wrote_one = self.words.turn(&own_name, language, &|id| {
+            // Its copy lacks them.
+            self.queue(id.clone());
+        });
+        made_one || sent_one || wrote_one
+    }
+
+    /// Whether the user has Slack here and wants its huddles. They come whenever they come, so the app has something to
+    /// do then without its window too.
+    pub fn waits_for_huddles(&self) -> bool {
+        self.settings().huddles && self.huddles.has_slack()
+    }
+
+    /// What the words of huddles need. One that was recorded waits for them also when the user wants no more huddles.
+    fn fetch(&self) -> bool {
+        let is_wanted = || self.waits_for_huddles() || self.words.are_awaited();
+        if is_wanted() {
+            self.words.fetch(&is_wanted);
+        }
+        false
+    }
+
+    /// Looks at Slack for as long as the app is open, on a computer that can hear its huddles.
+    fn start_looking(self: &Arc<Self>) {
+        if !self.huddles.can_hear() {
+            return;
+        }
+        let desk = Arc::downgrade(self);
+        std::thread::spawn(move || loop {
+            let Some(desk) = desk.upgrade() else { return };
+            desk.look_at_slack();
+            let rest = desk.huddles.rest();
+            drop(desk);
+            std::thread::sleep(rest);
+        });
+    }
+
+    pub fn look_at_slack(&self) {
+        self.hear_of_a_huddle(self.huddles.look());
+    }
+
+    fn hear_of_a_huddle(&self, notices: Vec<Notice>) {
+        self.hold_the_work();
+        for notice in notices {
+            match &notice {
+                // Nothing of it is sent by itself.
+                Notice::Saved { id } => {
+                    self.videos.enlist(id);
+                    self.words.enlist(id);
+                    self.queue(id.clone());
+                }
+                Notice::AccountName { name } => self.known_as(name),
+                _ => {}
+            }
+            (self.ports.tell)(json!(notice));
+        }
+    }
+
+    fn known_as(&self, name: &str) {
+        let settings = {
+            let mut settings = self.settings();
+            settings.own_name = name.to_string();
+            let _ = self.ports.settings.save(&settings);
+            settings.clone()
+        };
+        self.recorder.lock().expect("the recorder's lock").set_settings(settings.clone());
+        self.huddles.set_settings(settings);
+    }
+
+    /// Whatever can wait does so while a call is on, or a huddle.
+    fn hold_the_work(&self) {
+        let in_call = self.recorder.lock().expect("the recorder's lock").in_call();
+        let on = in_call || self.huddles.is_on();
+        self.sending.call_is_on(on);
+        self.words.call_is_on(on);
+        if self.videos.call_is_on(on) {
+            self.ring();
         }
     }
 
@@ -226,16 +317,21 @@ impl Desk {
         let folder = self.settings().backup_folder.clone();
         let backup = (!folder.is_empty()).then(|| (self.ports.backup_into)(&folder));
         let ports = &self.ports;
-        let done = complete(ports.store.as_ref(), ports.finisher.as_ref(), backup.as_deref(), id);
+        let (store, catalog) = (ports.store.as_ref(), ports.catalog.as_ref());
+        let done = complete(store, catalog, ports.finisher.as_ref(), backup.as_deref(), id);
         let (state, why) = match done {
             Ok(BackupState::Done) => ("done", String::new()),
             Ok(BackupState::Off) => ("off", String::new()),
             Ok(BackupState::Waiting) => ("waiting", String::new()),
+            Ok(BackupState::Later) => ("later", String::new()),
+            // It was deleted in the meantime.
+            Err(StorageError::Missing) => return,
             Err(error) => ("failed", error.to_string()),
         };
         (ports.tell)(json!({ "kind": "completed", "id": id, "backup": state, "why": why }));
         // Whatever came of the copy.
         self.videos.enlist(id);
+        self.words.enlist(id);
         self.sending.enlist(id);
         self.ring();
     }
@@ -267,16 +363,8 @@ impl Desk {
     }
 
     fn with_recorder(&self, act: impl FnOnce(&mut LiveRecorder) -> Vec<Notice>) {
-        let notices = {
-            let mut recorder = self.recorder.lock().expect("the recorder's lock");
-            let notices = act(&mut recorder);
-            self.huddles.call_is_on(recorder.in_call() || recorder.current().is_some());
-            self.sending.call_is_on(recorder.in_call());
-            if self.videos.call_is_on(recorder.in_call()) {
-                self.ring();
-            }
-            notices
-        };
+        let notices = act(&mut self.recorder.lock().expect("the recorder's lock"));
+        self.hold_the_work();
         for notice in notices {
             match &notice {
                 Notice::Recording { id, .. } => self.sending.began(id),
@@ -286,11 +374,7 @@ impl Desk {
                     self.sending.enlist(id);
                     self.queue(id.clone());
                 }
-                Notice::AccountName { name } => {
-                    let mut settings = self.settings();
-                    settings.own_name.clone_from(name);
-                    let _ = self.ports.settings.save(&settings);
-                }
+                Notice::AccountName { name } => self.known_as(name),
                 _ => {}
             }
             (self.ports.tell)(json!(notice));
@@ -350,12 +434,37 @@ impl Desk {
         recorder.in_call() || recorder.current().is_some()
     }
 
+    /// The user starts or stops a recording: the one of the call, or the huddle's where there is none of a call.
     pub fn record(&self, on: bool) {
-        self.with_recorder(|recorder| if on { recorder.start() } else { recorder.stop() });
+        let is_of_the_call = if on { self.is_busy() } else { self.is_call_recorded() };
+        if is_of_the_call || !self.huddles.is_on() {
+            self.with_recorder(|recorder| if on { recorder.start() } else { recorder.stop() });
+        } else if on {
+            self.huddles.start();
+        } else {
+            self.hear_of_a_huddle(self.huddles.stop());
+        }
     }
 
-    pub fn is_recording(&self) -> bool {
+    fn is_call_recorded(&self) -> bool {
         self.recorder.lock().expect("the recorder's lock").current().is_some()
+    }
+
+    /// Leaves the call, for a window that closes. Its page goes once it has given its last pieces, or after `patience`.
+    pub fn leave_call(&self, patience: Duration) {
+        self.with_recorder(LiveRecorder::stop);
+        let until = Instant::now() + patience;
+        while self.is_call_recorded() && Instant::now() < until {
+            std::thread::sleep(LAST_PIECES_EVERY);
+        }
+        self.reception.hang_up();
+        self.with_recorder(LiveRecorder::hung_up);
+    }
+
+    /// Ends everything that is being recorded, for an app that closes.
+    pub fn close(&self, patience: Duration) {
+        self.hear_of_a_huddle(self.huddles.stop());
+        self.leave_call(patience);
     }
 
     /// The accounts' pages showed other meetings than before.
@@ -413,8 +522,12 @@ impl Desk {
             "recordings" => self.recordings(),
             "recording" => id(data).and_then(|id| self.recording(&id)),
             "search" => self.ports.catalog.search(data["text"].as_str().unwrap_or("")).map(|h| json!(h)).map_err(text),
-            "text" => id(data)
-                .and_then(|id| library::export_text(self.ports.store.as_ref(), &id).map(Value::String).map_err(text)),
+            "text" => id(data).and_then(|id| {
+                let (own_name, language) = (self.settings().own_name.clone(), self.language());
+                let (store, clock) = (self.ports.store.as_ref(), self.ports.clock.as_ref());
+                let copied = library::copied(store, clock, &id, &own_name, language);
+                copied.map(Value::String).map_err(text)
+            }),
             "rename" => id(data).and_then(|id| {
                 let title = data["title"].as_str().unwrap_or("");
                 self.done(library::rename(self.ports.store.as_ref(), self.ports.catalog.as_ref(), &id, title))
@@ -422,6 +535,7 @@ impl Desk {
             "delete" => id(data).and_then(|id| {
                 library::delete(self.ports.store.as_ref(), self.ports.catalog.as_ref(), &id).map_err(text)?;
                 self.videos.forget(&id);
+                self.words.forget(&id);
                 self.sending.forget(&id);
                 self.ring();
                 Ok(Value::Null)
@@ -440,15 +554,21 @@ impl Desk {
                 Value::Null
             }),
             "remove-account" => self.remove_account(data),
-            "huddles" => Ok(self.huddles.state()),
-            "get-hex" => {
-                (self.ports.show)(HEX_PAGE);
-                Ok(Value::Null)
+            "huddles" => {
+                let mut state = self.huddles.state();
+                state["words"] = self.words.state();
+                Ok(state)
             }
-            "bring-huddles" => {
-                self.huddles.try_again();
+            "allow-huddles" => self.huddles.ask_for(data),
+            "fetch-again" => {
+                self.words.try_again();
                 self.ring();
                 Ok(Value::Null)
+            }
+            "write-down" => {
+                let ordered = id(data).and_then(|id| self.done(self.words.again(&id)));
+                self.ring();
+                ordered
             }
             _ => {
                 if let Some(answer) = self.at_reception(what, data) {
@@ -470,10 +590,14 @@ impl Desk {
     }
 
     fn state(&self) -> Result<Value, String> {
-        let recorder = self.recorder.lock().expect("the recorder's lock");
-        let goes_to = |(id, code, left)| self.sending.destination(id, code, left);
-        let goes_to = recorder.current_call().map_or(Value::Null, goes_to);
-        Ok(json!({ "now": recorder.current(), "in_call": recorder.in_call(), "goes_to": goes_to }))
+        let (goes_to, now, in_call) = {
+            let recorder = self.recorder.lock().expect("the recorder's lock");
+            let goes_to = |(id, code, left)| self.sending.destination(id, code, left);
+            (recorder.current_call().map_or(Value::Null, goes_to), recorder.current(), recorder.in_call())
+        };
+        // Without that lock: a huddle that ends has its own until its devices are closed, and a call does not wait for them.
+        let now = now.or_else(|| self.huddles.current());
+        Ok(json!({ "now": now, "in_call": in_call, "goes_to": goes_to }))
     }
 
     fn file(&self, id: &RecordingId, name: &str) -> PathBuf {
@@ -487,6 +611,7 @@ impl Desk {
             let mut item = json!(summary);
             item["cover"] = json!(cover);
             item["video"] = self.videos.of(&summary.id);
+            item["words"] = self.words.of(&summary.id);
             item
         });
         Ok(items.collect())
@@ -500,13 +625,16 @@ impl Desk {
     }
 
     fn recording(&self, id: &RecordingId) -> Result<Value, String> {
-        let opened = library::open(self.ports.store.as_ref(), id).map_err(text)?;
+        let mut opened = library::open(self.ports.store.as_ref(), id).map_err(text)?;
+        // Nobody can play one side alone. It becomes part of the sound soon after the huddle.
+        opened.recording.tracks.retain(|track| track.side().is_none());
         let files: Vec<_> = opened.recording.tracks.iter().map(|track| self.file(id, &track.file_name())).collect();
         let mut answer = json!(opened);
         // The app's window opens it in the Finder.
         answer["folder"] = json!(self.ports.recordings.join(id.as_str()));
         answer["files"] = json!(files);
         answer["video"] = self.videos.of(id);
+        answer["words"] = self.words.of(id);
         answer["deliveries"] = self.sending.deliveries(id);
         Ok(answer)
     }
@@ -520,7 +648,8 @@ impl Desk {
             *settings = new.clone();
             changed
         };
-        self.recorder.lock().expect("the recorder's lock").set_settings(new);
+        self.recorder.lock().expect("the recorder's lock").set_settings(new.clone());
+        self.hear_of_a_huddle(self.huddles.set_settings(new));
         if another_backup {
             self.complete_all();
         }

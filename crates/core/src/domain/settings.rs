@@ -20,7 +20,7 @@ pub struct Settings {
     pub own_name: String,
     /// Every call is recorded unless this is off.
     pub record_automatically: bool,
-    /// Every huddle that another program recorded is brought in unless this is off.
+    /// Every huddle of Slack is recorded unless this is off.
     pub huddles: bool,
     /// Where finished recordings are copied. Empty means no backup.
     pub backup_folder: String,

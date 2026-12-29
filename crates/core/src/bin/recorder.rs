@@ -7,8 +7,6 @@ use recorder_core::adapters::driven::backup::folder::FolderBackup;
 use recorder_core::adapters::driven::catalog::sqlite::SqliteCatalog;
 use recorder_core::adapters::driven::clock::SystemClock;
 use recorder_core::adapters::driven::downloads::FolderDownloads;
-use recorder_core::adapters::driven::huddle_log::FileHuddleLog;
-use recorder_core::adapters::driven::huddle_recorder::hex::Hex;
 use recorder_core::adapters::driven::media_finisher::command::CommandFinisher;
 use recorder_core::adapters::driven::messenger::discord::Discord;
 use recorder_core::adapters::driven::messenger::slack::Slack;
@@ -17,8 +15,9 @@ use recorder_core::adapters::driven::recording_store::folder::FolderRecordingSto
 use recorder_core::adapters::driven::schedule::memory::MemorySchedule;
 use recorder_core::adapters::driven::settings_store::FileSettings;
 use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
+use recorder_core::adapters::driving::cli;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
-use recorder_core::adapters::driving::{cli, feed};
+use recorder_core::adapters::driving::feed::{self, StandIns};
 use recorder_core::domain::language::{spoken, Language};
 use serde_json::json;
 
@@ -27,7 +26,7 @@ fn elsewhere(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-fn desk(folder: &Path) -> Result<Arc<Desk>, String> {
+fn desk(folder: &Path, stand_ins: &StandIns) -> Result<Arc<Desk>, String> {
     let recordings = folder.to_path_buf();
     Desk::open(DeskPorts {
         store: Arc::new(FolderRecordingStore::open(folder).map_err(|e| e.to_string())?),
@@ -42,8 +41,8 @@ fn desk(folder: &Path) -> Result<Arc<Desk>, String> {
         outbox: Arc::new(FileOutbox(folder.join("sending.json"))),
         maker: Arc::new(FfmpegVideoMaker::new(folder, folder.join("sending"))),
         downloads: Arc::new(FolderDownloads::new(folder.join("downloads"))),
-        huddles: Arc::new(Hex::open(folder.join("hex"), folder.join("huddles"))),
-        huddle_log: Arc::new(FileHuddleLog(folder.join("huddles.json"))),
+        huddles: stand_ins.slack.clone(),
+        transcriber: stand_ins.transcriber.clone(),
         language: Language::first_of(elsewhere("LANG").as_deref()),
         spoken: spoken(elsewhere("LANG").as_deref()),
         discord: Arc::new(elsewhere("DISCORD_API").map_or_else(Discord::default, Discord::at)),
@@ -59,7 +58,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match &args[..] {
         [command, folder] if command == "record" => {
-            desk(Path::new(folder)).and_then(|desk| feed::run(desk, std::io::stdin().lock()))
+            let stand_ins = StandIns::default();
+            desk(Path::new(folder), &stand_ins).and_then(|desk| feed::run(desk, &stand_ins, std::io::stdin().lock()))
         }
         _ => cli::run(&args).map(|text| print!("{text}")),
     };

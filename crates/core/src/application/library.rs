@@ -4,10 +4,11 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use super::transcript_of;
-use crate::domain::export::kept;
+use super::{show_again, transcript_of};
+use crate::domain::export::told;
+use crate::domain::language::Language;
 use crate::domain::meeting::MeetingCode;
-use crate::domain::message::file_name;
+use crate::domain::message::{file_name, who_recorded};
 use crate::domain::recording::{Recording, RecordingId, RecordingState};
 use crate::domain::series::{self, Occurrence, Series};
 use crate::domain::transcript::Transcript;
@@ -29,9 +30,16 @@ pub fn open(store: &dyn RecordingStore, id: &RecordingId) -> Result<Opened, Stor
 }
 
 /// The transcript, to paste somewhere else. Like all that leaves the computer it has only what the others heard.
-pub fn export_text(store: &dyn RecordingStore, id: &RecordingId) -> Result<String, StorageError> {
+pub fn copied(
+    store: &dyn RecordingStore,
+    clock: &dyn Clock,
+    id: &RecordingId,
+    own_name: &str,
+    language: Language,
+) -> Result<String, StorageError> {
     let Opened { recording, transcript } = open(store, id)?;
-    Ok(kept(&recording, &heard_by_all(&recording, transcript)))
+    let heard = heard_by_all(&recording, &store.events(id)?, transcript).told_by(who_recorded(own_name, language));
+    Ok(told(&recording, &heard, clock.local_offset(recording.started_at), language))
 }
 
 /// Puts a copy of the recording's video where the user looks for files, and says where.
@@ -76,12 +84,9 @@ pub fn rename(
     id: &RecordingId,
     title: &str,
 ) -> Result<(), StorageError> {
-    let mut opened = open(store, id)?;
-    if opened.recording.state == RecordingState::Open {
+    if store.load(id)?.state == RecordingState::Open {
         return Err(StorageError::Broken("it is still being recorded".into()));
     }
-    opened.recording.title = title.trim().to_string();
-    store.save(&opened.recording)?;
-    store.save_transcript(id, &opened.transcript, &kept(&opened.recording, &opened.transcript))?;
-    catalog.index(&opened.recording, &opened.transcript)
+    store.change(id, &|recording| recording.title = title.trim().to_string())?;
+    show_again(store, catalog, id)
 }

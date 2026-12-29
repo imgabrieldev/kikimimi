@@ -4,12 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use super::civil::utc;
 use super::feed::TrackMedia;
+use super::huddle::Side;
 use super::meeting::{MeetingCode, UNNAMED_HUDDLE};
-use super::video::Stretch;
 use super::{EpochMs, OffsetMs};
 
 /// When a picture changes hands, the page can read the next one's name over it for a moment.
 const SETTLED_MS: OffsetMs = 5_000;
+/// What a side of a huddle is kept as while it comes: samples of 16 bits in one channel, and nothing around them.
+const SAMPLES: &str = "audio/pcm;rate=";
 
 /// `20261223T143000Z-abc-defg-hij`: when it started, in UTC, and the call. Derived, so the same call
 /// recorded at the same second is the same recording. ⚠️ Folders and Drive copies carry it: changing how
@@ -83,11 +85,34 @@ pub struct Track {
 }
 
 impl Track {
+    /// One side of a huddle, which comes in so many samples a second.
+    pub fn of_side(side: Side, name: String, rate: u32, offset: OffsetMs) -> Self {
+        let media = match side {
+            Side::Others => TrackMedia::OthersSound,
+            Side::User => TrackMedia::OwnSound,
+        };
+        Self { name, media, mime: format!("{SAMPLES}{rate}"), offset, width: 0, height: 0, bytes: 0, end: offset }
+    }
+
+    /// Whose side it is, when it has only one.
+    pub fn side(&self) -> Option<Side> {
+        match self.media {
+            TrackMedia::OthersSound => Some(Side::Others),
+            TrackMedia::OwnSound => Some(Side::User),
+            TrackMedia::Sound | TrackMedia::Camera | TrackMedia::OwnCamera => None,
+        }
+    }
+
+    /// How many samples a second it has, when it has nothing but samples.
+    pub fn rate(&self) -> Option<u32> {
+        self.mime.strip_prefix(SAMPLES)?.parse().ok().filter(|rate| *rate > 0)
+    }
+
     pub fn extension(&self) -> &'static str {
-        if self.mime.contains("webm") {
-            "webm"
-        } else {
-            "mp4"
+        match &self.mime {
+            mime if mime.contains("webm") => "webm",
+            mime if mime.starts_with(SAMPLES) => "pcm",
+            _ => "mp4",
         }
     }
 
@@ -132,10 +157,12 @@ pub struct Recording {
     /// stands there until somebody saw it again.
     #[serde(default)]
     pub tells_unseen: bool,
-    /// When the others could hear the user, for a recording that came with it. Nothing for a call that was recorded here:
-    /// its log tells.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub own_voice: Option<Vec<Stretch>>,
+    /// What was said in it is still to be written down. Meet does that while a call goes on, and nobody does in a huddle.
+    #[serde(default)]
+    pub words_due: bool,
+    /// Its copy is still to be made, or lacks something.
+    #[serde(default)]
+    pub copy_due: bool,
     /// What went wrong while it was recorded, in the order it did.
     #[serde(default)]
     pub problems: Vec<String>,
@@ -145,6 +172,7 @@ impl Recording {
     pub fn begin(code: MeetingCode, title: String, started_at: EpochMs) -> Self {
         Self {
             id: RecordingId::derive(&code, started_at),
+            words_due: code.is_huddle(),
             code,
             title,
             started_at,
@@ -154,8 +182,8 @@ impl Recording {
             tiles: Vec::new(),
             seekable: false,
             video_due: true,
+            copy_due: true,
             tells_unseen: true,
-            own_voice: None,
             problems: Vec::new(),
         }
     }
@@ -203,6 +231,11 @@ impl Recording {
         if self.problems.last().map(String::as_str) != Some(what) {
             self.problems.push(what.to_string());
         }
+    }
+
+    /// For one that is over, whatever was said of it after the first words.
+    pub fn drop_problem(&mut self, first_words: &str) {
+        self.problems.retain(|what| !what.starts_with(first_words));
     }
 }
 
@@ -256,9 +289,10 @@ mod tests {
         let short: Recording = serde_json::from_str(kept).unwrap();
         assert!(!short.video_due, "it waits until somebody asks");
         assert!(!short.tells_unseen, "and what its log says of the microphone may be long over");
-        assert_eq!(short.own_voice, None);
+        assert!(!short.words_due);
         let new = Recording::begin(code(), String::new(), 0);
-        assert!(new.video_due && new.tells_unseen);
+        assert!(new.video_due && new.tells_unseen && !new.words_due, "Meet writes down what is said");
+        assert!(Recording::begin(MeetingCode::huddle(), String::new(), 0).words_due);
     }
 
     #[test]
@@ -310,5 +344,16 @@ mod tests {
             end: 0,
         };
         assert_eq!((track.tile(), track.file_name().as_str()), ("camera-01", "camera-01.2.mp4"));
+    }
+
+    #[test]
+    fn a_side_of_a_huddle_is_kept_as_it_comes() {
+        let own = Track::of_side(Side::User, "own".into(), 44_100, 1200);
+        assert_eq!((own.side(), own.rate(), own.file_name().as_str()), (Some(Side::User), Some(44_100), "own.pcm"));
+        assert_eq!((own.offset, own.end, own.bytes), (1200, 1200, 0));
+        assert_eq!(Track::of_side(Side::Others, "others".into(), 48_000, 0).side(), Some(Side::Others));
+        let both = Track { media: TrackMedia::Sound, mime: "audio/mp4".into(), ..own.clone() };
+        assert_eq!((both.side(), both.rate(), both.extension()), (None, None, "mp4"));
+        assert_eq!(Track { mime: "audio/pcm;rate=0".into(), ..own }.rate(), None);
     }
 }

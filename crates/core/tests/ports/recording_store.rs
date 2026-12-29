@@ -2,7 +2,8 @@ use std::io::Read;
 
 use recorder_core::adapters::driven::recording_store::folder::FolderRecordingStore;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
-use recorder_core::domain::recording::RecordingState;
+use recorder_core::domain::huddle::Side;
+use recorder_core::domain::recording::{Recording, RecordingState, Track};
 use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::{Content, StorageError};
 
@@ -29,6 +30,10 @@ fn contract(store: &dyn RecordingStore) {
     store.save(&changed).unwrap();
     assert_eq!(store.load(&first.id).unwrap(), changed);
     assert_eq!(store.load(&second.id).unwrap(), second);
+    let called = |title: &'static str| move |recording: &mut Recording| recording.title = title.into();
+    changed.title = "A third".into();
+    assert_eq!(store.change(&first.id, &called("A third")).unwrap(), changed);
+    assert_eq!(store.load(&first.id).unwrap(), changed);
 
     assert_eq!(store.events(&first.id).unwrap(), []);
     store.append_event(&first.id, &captions(START)).unwrap();
@@ -52,9 +57,21 @@ fn contract(store: &dyn RecordingStore) {
     assert_eq!(store.last_piece(&first.id).unwrap(), Some(START + 3500), "of any track");
     assert_eq!(store.last_piece(&second.id).unwrap(), None);
 
+    let own = Track::of_side(Side::User, "own".into(), 48_000, 0);
+    store.append_piece(&first.id, &own, START + 4000, &[1, 2, 3]).unwrap();
+    assert_eq!(store.mend(&first.id, &own).unwrap(), 2, "half a sample is none");
+    store.append_piece(&first.id, &own, START + 5000, &[4, 5]).unwrap();
+    assert_eq!(store.mend(&first.id, &own).unwrap(), 4);
+    for _ in 0..2 {
+        store.drop_track(&first.id, &own).unwrap();
+        assert_eq!(store.mend(&first.id, &own), Err(StorageError::Missing));
+    }
+    assert!(store.mend(&first.id, &sound).is_ok(), "the others stay");
+
     assert_eq!(store.transcript(&first.id), Err(StorageError::Missing));
     let transcript = said(&[(0, "Ana", "Oi")]);
-    store.save_transcript(&first.id, &transcript, "# Oi").unwrap();
+    store.save_transcript(&first.id, &transcript).unwrap();
+    store.save_text(&first.id, "# Oi").unwrap();
     assert_eq!(store.transcript(&first.id).unwrap(), transcript);
 
     let bytes = |content: Content| {
@@ -71,20 +88,71 @@ fn contract(store: &dyn RecordingStore) {
     store.delete(&first.id).unwrap();
     assert_eq!(store.load(&first.id), Err(StorageError::Missing));
     assert_eq!(store.video(&first.id), Err(StorageError::Missing));
-    assert!(store.save_video(&first.id, Content::Here(b"late".to_vec())).is_err(), "nothing comes back");
+    let late = [
+        store.save_video(&first.id, Content::Here(b"late".to_vec())),
+        store.save(&changed),
+        store.change(&first.id, &called("Late")).map(|_| ()),
+        store.save_transcript(&first.id, &transcript),
+        store.save_text(&first.id, "# Late"),
+    ];
+    assert!(late.iter().all(Result::is_err), "nothing comes back: {late:?}");
     assert_eq!(store.delete(&first.id), Err(StorageError::Missing));
     assert_eq!(store.ids().unwrap(), [second.id]);
+}
+
+/// A name comes for a recording while its sound is put together and its words are written down.
+fn many_at_once(store: &(dyn RecordingStore + Sync)) {
+    let one = recording("aaa-aaaa-aaa", 0);
+    store.create(&one).unwrap();
+    const TIMES: i64 = 25;
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for i in 0..TIMES {
+                    store.change(&one.id, &|recording| recording.duration += 1).unwrap();
+                    store.save_transcript(&one.id, &said(&[(i, "Ana", "Oi")])).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(
+        store.load(&one.id).unwrap().duration,
+        one.duration + 4 * TIMES,
+        "nobody takes back what another one said"
+    );
+    assert_eq!(store.transcript(&one.id).unwrap(), said(&[(TIMES - 1, "Ana", "Oi")]));
 }
 
 #[test]
 fn memory() {
     contract(&MemoryRecordingStore::default());
+    many_at_once(&MemoryRecordingStore::default());
 }
 
 #[test]
 fn folder() {
     let dir = tempfile::tempdir().unwrap();
-    contract(&FolderRecordingStore::open(dir.path()).unwrap());
+    contract(&FolderRecordingStore::open(dir.path().join("one")).unwrap());
+    many_at_once(&FolderRecordingStore::open(dir.path().join("other")).unwrap());
+}
+
+#[test]
+fn a_disk_in_memory_that_is_full_has_no_room_for_a_note_either() {
+    let store = MemoryRecordingStore::default();
+    let one = recording("aaa-aaaa-aaa", 0);
+    store.create(&one).unwrap();
+    store.set_room(0);
+    let refused = [
+        store.save(&one),
+        store.change(&one.id, &|_| ()).map(|_| ()),
+        store.append_event(&one.id, &captions(START)),
+        store.append_piece(&one.id, &track("sound"), START, b"x"),
+        store.save_transcript(&one.id, &said(&[])),
+        store.save_text(&one.id, ""),
+    ];
+    assert_eq!(refused, [const { Err(StorageError::Full) }; 6]);
+    store.set_room(1);
+    store.save(&one).unwrap();
 }
 
 #[test]
@@ -132,5 +200,10 @@ fn a_folder_is_read_again_after_a_crash_in_the_middle_of_a_line() {
     let again = FolderRecordingStore::open(dir.path()).unwrap();
     assert_eq!(again.events(&one.id).unwrap(), [captions(START)]);
     assert_eq!(again.last_piece(&one.id).unwrap(), Some(START + 1000));
-    assert_eq!(again.ids().unwrap(), [one.id]);
+    assert_eq!(again.ids().unwrap(), std::slice::from_ref(&one.id));
+    // What is written after it is whole. The words of a huddle are.
+    again.append_event(&one.id, &captions(START + 9000)).unwrap();
+    again.append_piece(&one.id, &track("sound"), START + 9000, b"x").unwrap();
+    assert_eq!(again.events(&one.id).unwrap(), [captions(START), captions(START + 9000)]);
+    assert_eq!(again.last_piece(&one.id).unwrap(), Some(START + 9000));
 }

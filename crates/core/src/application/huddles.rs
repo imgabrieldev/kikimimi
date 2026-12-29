@@ -1,90 +1,349 @@
-//! A huddle that another program recorded becomes a recording of this app, like the ones of calls.
+//! The huddle being recorded now. Nobody says that one begins: Slack is looked at all the time, and what it does starts a
+//! recording and ends it.
 
-use crate::domain::export::kept;
-use crate::domain::feed::TrackMedia;
-use crate::domain::huddle::HuddleKey;
-use crate::domain::language::Language;
-use crate::domain::recording::{Recording, RecordingId, RecordingState, Track};
-use crate::domain::transcript::Transcript;
-use crate::domain::OffsetMs;
-use crate::ports::driven::catalog::{Catalog, Summary};
-use crate::ports::driven::huddle_log::HuddleLog;
-use crate::ports::driven::huddle_recorder::{HuddleRecorder, SoundError};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use super::finish::Unfinished;
+use super::live::{started, Notice};
+use crate::domain::feed::FeedEvent;
+use crate::domain::huddle::{Heard, Side, Sighting, Tile};
+use crate::domain::huddle_watch::{HuddleSignal, HuddleWatch};
+use crate::domain::meeting::MeetingCode;
+use crate::domain::recording::{Recording, Track};
+use crate::domain::settings::Settings;
+use crate::domain::speaker::{is_self_label, read_speaker};
+use crate::domain::tape::{Place, Tape};
+use crate::domain::{EpochMs, OffsetMs};
+use crate::ports::driven::catalog::Catalog;
+use crate::ports::driven::clock::Clock;
+use crate::ports::driven::huddle_feed::HuddleFeed;
 use crate::ports::driven::recording_store::RecordingStore;
 use crate::ports::driven::StorageError;
 
-pub struct HuddlePorts<'a> {
-    pub recorder: &'a dyn HuddleRecorder,
-    pub log: &'a dyn HuddleLog,
-    pub store: &'a dyn RecordingStore,
-    pub catalog: &'a dyn Catalog,
+/// How long to wait before the next look. In a huddle somebody else speaks every few seconds, and one begins seldom.
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
+const LOOK_FOR_ONE: Duration = Duration::from_secs(1);
+/// How often what was heard is written down.
+const WRITE_EVERY_MS: i64 = 1_000;
+/// In a shorter one it is no wonder that somebody said nothing.
+const LONG_ENOUGH_MS: OffsetMs = 30_000;
+
+const OTHERS_UNHEARD: &str = "Nothing was heard of the others.";
+const USER_UNHEARD: &str = "Nothing was heard of the microphone.";
+const NOBODY_SEEN: &str = "Slack's window could not be read, so nobody has a name here.";
+
+pub struct HuddlePorts {
+    pub store: Arc<dyn RecordingStore>,
+    pub catalog: Arc<dyn Catalog>,
+    pub feed: Arc<dyn HuddleFeed>,
+    pub clock: Arc<dyn Clock>,
 }
 
-/// The huddles that are over and were never brought in, the oldest first.
-pub fn waiting(ports: &HuddlePorts) -> Result<Vec<HuddleKey>, StorageError> {
-    let brought = ports.log.load()?;
-    Ok(ports.recorder.finished()?.into_iter().filter(|key| !brought.contains(key)).collect())
+/// One side of a huddle.
+#[derive(Default)]
+struct Line {
+    /// The file it goes to now, and where in there. There is another one after its device was changed.
+    file: Option<(String, Tape)>,
+    files: usize,
+    /// Something came of it that is not silence.
+    is_heard: bool,
 }
 
-/// Brings one in, and notes that it was. It is asked again and again whether to `go_on`.
-pub fn bring_in(
-    ports: &HuddlePorts,
-    key: &HuddleKey,
-    own_name: &str,
-    language: Language,
-    go_on: &dyn Fn() -> bool,
-) -> Result<RecordingId, SoundError> {
-    let huddle = ports.recorder.read(key)?;
-    let (mut recording, transcript) = huddle.recorded(own_name, language);
-    let id = recording.id.clone();
-    if ports.catalog.list()?.iter().any(|other| is_a_call_during(other, &recording)) {
-        recording.note_problem("Another call was recorded at the same time, and can be in this sound.");
+struct Live {
+    recording: Recording,
+    /// It is a huddle. Until that is clear nobody hears of it, and it can still go away without a trace.
+    is_sure: bool,
+    /// What its log says of Slack.
+    seen: Option<Sighting>,
+    somebody_seen: bool,
+    lines: BTreeMap<Side, Line>,
+    written_at: EpochMs,
+}
+
+pub struct HuddleRecorder {
+    ports: HuddlePorts,
+    settings: Settings,
+    watch: HuddleWatch,
+    live: Option<Live>,
+    unfinished: Unfinished,
+}
+
+/// Looks at Slack and records what there is to record. A look can take some tenths of a second, and nobody who wants
+/// something of the recorder waits for that.
+pub fn look(recorder: &Mutex<HuddleRecorder>) -> Vec<Notice> {
+    let feed = {
+        let mut recorder = held(recorder);
+        if !recorder.looks() {
+            return recorder.finish_what_waits();
+        }
+        recorder.ports.feed.clone()
+    };
+    let seen = feed.look();
+    held(recorder).take(seen)
+}
+
+fn held(recorder: &Mutex<HuddleRecorder>) -> MutexGuard<'_, HuddleRecorder> {
+    recorder.lock().expect("the huddle recorder's lock")
+}
+
+impl HuddleRecorder {
+    pub fn new(ports: HuddlePorts, settings: Settings) -> Self {
+        Self { ports, settings, watch: HuddleWatch::default(), live: None, unfinished: Unfinished::default() }
     }
-    // It can be here already, when the app was closed before that was noted.
-    if !ports.store.load(&id).is_ok_and(|there| there.state == RecordingState::Finished) {
-        // The long part comes before anything is written: an app that is closed meanwhile leaves nothing half done.
-        let sound = ports.recorder.sound(key, go_on)?;
-        if let Err(error) = keep(ports, recording, &transcript, &sound, huddle.length) {
-            let _ = ports.store.delete(&id);
-            return Err(error.into());
+
+    /// One that is being recorded ends when the user wants none of them any more. Whoever wants them again wants that one
+    /// too, if it still goes on.
+    pub fn set_settings(&mut self, settings: Settings) -> Vec<Notice> {
+        self.settings = settings;
+        if self.settings.huddles {
+            return Vec::new();
+        }
+        let notices = self.stop();
+        self.watch = HuddleWatch::default();
+        notices
+    }
+
+    fn looks(&self) -> bool {
+        self.settings.huddles
+    }
+
+    /// Whether the user is in one, or in what may be one. They can want no recording of it.
+    pub fn is_on(&self) -> bool {
+        self.watch.is_on()
+    }
+
+    /// The recording under way, for a screen that has just opened.
+    pub fn current(&self) -> Option<Notice> {
+        self.live.as_ref().filter(|live| live.is_sure).map(|live| started(&live.recording))
+    }
+
+    /// How long until the next look.
+    pub fn rest(&self) -> Duration {
+        if self.live.is_some() {
+            LOOK_AGAIN
+        } else {
+            LOOK_FOR_ONE
         }
     }
-    let mut brought = ports.log.load()?;
-    brought.insert(key.clone());
-    ports.log.save(&brought)?;
-    Ok(id)
+
+    /// The user wants the huddle recorded that they stopped, or that is not shown yet.
+    pub fn start(&mut self) {
+        self.watch.take_it_up();
+    }
+
+    /// The user wants the rest of it for themselves.
+    pub fn stop(&mut self) -> Vec<Notice> {
+        let mut notices = Vec::new();
+        self.leave(&mut notices);
+        notices
+    }
+
+    fn leave(&mut self, notices: &mut Vec<Notice>) {
+        self.watch.leave_it();
+        self.close(self.ports.clock.now(), notices);
+    }
+
+    fn take(&mut self, seen: Sighting) -> Vec<Notice> {
+        let mut notices = Vec::new();
+        // It can have been switched off during the look.
+        if !self.looks() {
+            return notices;
+        }
+        let now = self.ports.clock.now();
+        for signal in self.watch.observe(now, &seen) {
+            match signal {
+                HuddleSignal::Began => self.begin(now, &seen, &mut notices),
+                HuddleSignal::Sure => {
+                    if let Some(live) = self.live.as_mut() {
+                        live.is_sure = true;
+                        notices.push(started(&live.recording));
+                    }
+                }
+                HuddleSignal::WasNothing => self.forget(),
+                HuddleSignal::Over { at } => self.close(at, &mut notices),
+            }
+        }
+        if let Some(live) = self.live.as_mut() {
+            self.settings.own_name = own_name(&self.settings.own_name, &seen, &mut notices);
+            let is_due = now - live.written_at >= WRITE_EVERY_MS;
+            let heard = if is_due { self.ports.feed.heard() } else { Vec::new() };
+            let written = live.write(self.ports.store.as_ref(), now, seen, heard, &mut notices);
+            self.settle(written, &mut notices);
+        }
+        notices.extend(self.finish_what_waits());
+        notices
+    }
+
+    /// Of those that are over: what found no room on the disk.
+    fn finish_what_waits(&mut self) -> Vec<Notice> {
+        let ports = (self.ports.store.as_ref(), self.ports.catalog.as_ref());
+        self.unfinished.again(ports, self.ports.clock.now(), &self.settings.own_name)
+    }
+
+    fn begin(&mut self, at: EpochMs, seen: &Sighting, notices: &mut Vec<Notice>) {
+        let recording = Recording::begin(MeetingCode::huddle(), subject(seen).to_string(), at);
+        if let Err(error) = self.ports.store.create(&recording) {
+            notices.push(Notice::Failed { id: None, what: error.to_string() });
+            self.watch.leave_it();
+            return;
+        }
+        self.ports.feed.listen();
+        let lines = BTreeMap::new();
+        self.live = Some(Live { recording, is_sure: false, seen: None, somebody_seen: false, lines, written_at: at });
+    }
+
+    /// It was no huddle.
+    fn forget(&mut self) {
+        if let Some(live) = self.live.take() {
+            self.ports.feed.stop();
+            let _ = self.ports.store.delete(&live.recording.id);
+        }
+    }
+
+    /// After something was written: a full disk ends the recording, and the rest of the huddle has none.
+    fn settle(&mut self, written: Result<(), StorageError>, notices: &mut Vec<Notice>) {
+        let Err(error) = written else { return };
+        let id = self.live.as_ref().filter(|live| live.is_sure).map(|live| live.recording.id.clone());
+        if let Some(live) = self.live.as_mut() {
+            live.recording.note_problem(&format!("Recording stopped: {error}."));
+        }
+        // Whoever has a huddle that nobody can see hears of it too.
+        notices.push(Notice::Failed { id, what: error.to_string() });
+        self.leave(notices);
+    }
+
+    fn close(&mut self, at: EpochMs, notices: &mut Vec<Notice>) {
+        if !self.live.as_ref().is_some_and(|live| live.is_sure) {
+            return self.forget();
+        }
+        let Some(mut live) = self.live.take() else { return };
+        let ports = (self.ports.store.as_ref(), self.ports.catalog.as_ref());
+        for heard in self.ports.feed.stop() {
+            // On a full disk these are the ones that find no room.
+            if live.write_sound(ports.0, &heard).is_err() {
+                break;
+            }
+        }
+        live.recording.duration = (at - live.recording.started_at).max(0);
+        live.recording.tracks.retain(|track| track.bytes > 0);
+        live.note_what_is_missing();
+        self.unfinished.finish(ports, live.recording, &self.settings.own_name, notices);
+    }
 }
 
-/// Whoever records huddles hears all that the computer plays, and that call too.
-fn is_a_call_during(other: &Summary, huddle: &Recording) -> bool {
-    other.code != huddle.code.as_str()
-        && other.started_at < huddle.started_at + huddle.duration
-        && huddle.started_at < other.started_at + other.duration
+fn tiles(seen: &Sighting) -> impl Iterator<Item = &Tile> {
+    seen.window.iter().flat_map(|window| &window.tiles)
 }
 
-fn keep(
-    ports: &HuddlePorts,
-    mut recording: Recording,
-    transcript: &Transcript,
-    sound: &[u8],
-    length: OffsetMs,
-) -> Result<(), StorageError> {
-    let HuddlePorts { store, catalog, .. } = ports;
-    let track = Track {
-        name: "sound".into(),
-        media: TrackMedia::Sound,
-        mime: "audio/mp4".into(),
-        offset: 0,
-        width: 0,
-        height: 0,
-        bytes: sound.len() as u64,
-        end: length,
-    };
-    store.create(&recording)?;
-    store.append_piece(&recording.id, &track, recording.started_at + length, sound)?;
-    recording.tracks.push(track);
-    (recording.state, recording.seekable) = (RecordingState::Finished, true);
-    store.save_transcript(&recording.id, transcript, &kept(&recording, transcript))?;
-    store.save(&recording)?;
-    catalog.index(&recording, transcript)
+/// Whom it is with, once Slack's window says so.
+fn subject(seen: &Sighting) -> &str {
+    seen.window.as_ref().map(|window| window.subject()).unwrap_or_default()
+}
+
+/// The user's name: the one that is known, or else what Slack calls them, which is news then.
+fn own_name(known: &str, seen: &Sighting, notices: &mut Vec<Notice>) -> String {
+    let shown = tiles(seen).find(|tile| tile.is_user).map(|tile| read_speaker(&tile.name).name);
+    match shown.filter(|shown| known.is_empty() && !shown.is_empty() && !is_self_label(shown)) {
+        Some(name) => {
+            notices.push(Notice::AccountName { name: name.clone() });
+            name
+        }
+        None => known.to_string(),
+    }
+}
+
+impl Live {
+    fn write(
+        &mut self,
+        store: &dyn RecordingStore,
+        now: EpochMs,
+        seen: Sighting,
+        heard: Vec<Heard>,
+        notices: &mut Vec<Notice>,
+    ) -> Result<(), StorageError> {
+        if self.recording.title.is_empty() && !subject(&seen).is_empty() {
+            self.recording.title = subject(&seen).to_string();
+            store.save(&self.recording)?;
+            if self.is_sure {
+                notices.push(started(&self.recording));
+            }
+        }
+        self.somebody_seen |= tiles(&seen).next().is_some();
+        if self.seen.as_ref() != Some(&seen) {
+            store.append_event(&self.recording.id, &FeedEvent::Huddle { t: now, seen: seen.clone() })?;
+            self.seen = Some(seen);
+        }
+        if !heard.is_empty() {
+            self.written_at = now;
+        }
+        heard.iter().try_for_each(|heard| self.write_sound(store, heard))
+    }
+
+    fn write_sound(&mut self, store: &dyn RecordingStore, heard: &Heard) -> Result<(), StorageError> {
+        let count = heard.samples.len();
+        let line = self.lines.entry(heard.side).or_default();
+        line.is_heard |= heard.samples.iter().any(|sample| *sample != 0);
+        let place = line.file.as_mut().map_or(Place::Apart, |(_, tape)| tape.place(heard.at, heard.rate, count));
+        let (silence, without) = match place {
+            Place::Here { silence, without } => (silence, without),
+            Place::Apart => {
+                self.begin_file(store, heard)?;
+                (0, 0)
+            }
+        };
+        let Some((name, _)) = self.lines.get(&heard.side).and_then(|line| line.file.as_ref()) else { return Ok(()) };
+        let mut bytes = vec![0; silence * 2];
+        bytes.extend(heard.samples[without..].iter().flat_map(|sample| sample.to_le_bytes()));
+        let ends_at = heard.at + count as i64 * 1000 / i64::from(heard.rate.max(1));
+        let (id, started_at) = (self.recording.id.clone(), self.recording.started_at);
+        let Some(track) = self.recording.tracks.iter_mut().find(|track| track.name == *name) else { return Ok(()) };
+        store.append_piece(&id, track, ends_at, &bytes)?;
+        track.bytes += bytes.len() as u64;
+        track.end = track.end.max(ends_at - started_at);
+        Ok(())
+    }
+
+    /// Another file for a side: its first one, or one from where it could not go on in the last.
+    fn begin_file(&mut self, store: &dyn RecordingStore, heard: &Heard) -> Result<(), StorageError> {
+        let line = self.lines.entry(heard.side).or_default();
+        line.files += 1;
+        let side = match heard.side {
+            Side::Others => "others",
+            Side::User => "own",
+        };
+        let name = if line.files == 1 { side.to_string() } else { format!("{side}.{}", line.files) };
+        let mut tape = Tape::new(heard.at, heard.rate);
+        tape.place(heard.at, heard.rate, heard.samples.len());
+        line.file = Some((name.clone(), tape));
+        let offset = (heard.at - self.recording.started_at).max(0);
+        let track = Track::of_side(heard.side, name, heard.rate, offset);
+        let event = FeedEvent::TrackStarted {
+            t: heard.at,
+            track: track.name.clone(),
+            media: track.media,
+            mime: track.mime.clone(),
+            width: 0,
+            height: 0,
+        };
+        self.recording.tracks.push(track);
+        store.append_event(&self.recording.id, &event)?;
+        store.save(&self.recording)
+    }
+
+    fn note_what_is_missing(&mut self) {
+        if self.recording.duration < LONG_ENOUGH_MS {
+            return;
+        }
+        let is_heard = |side| self.lines.get(&side).is_some_and(|line| line.is_heard);
+        let missing = [
+            (is_heard(Side::Others), OTHERS_UNHEARD),
+            (is_heard(Side::User), USER_UNHEARD),
+            (self.somebody_seen, NOBODY_SEEN),
+        ];
+        for (_, problem) in missing.into_iter().filter(|(is_there, _)| !is_there) {
+            self.recording.note_problem(problem);
+        }
+    }
 }
