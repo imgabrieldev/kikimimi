@@ -1,6 +1,7 @@
 //! Who writes down what was said: what the user chose for that, what the computer can, and what becomes of a recording when
 //! it goes wrong. Over the in-memory adapters.
 
+use std::slice;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use recorder_core::adapters::driven::catalog::memory::MemoryCatalog;
@@ -215,7 +216,7 @@ fn a_call_goes_back_to_its_captions_when_the_user_wants_it_again_without_anybody
     b.told();
     for time in ["once", "and once more"] {
         b.words.again(&call).unwrap();
-        assert_eq!(b.work(), [call.clone()]);
+        assert_eq!(b.work(), slice::from_ref(&call));
         assert_eq!((b.text(&call), b.is_due(&call)), (BY_MEET.into(), false), "{time}");
     }
     assert_eq!(b.by(&call).len(), 2, "what was heard, and that it does not count any more");
@@ -232,7 +233,7 @@ fn what_macos_cannot_listen_to_the_model_does_and_why_is_noted() {
     let b = bench(Scribe::Apple);
     let huddle = b.huddle();
     b.apple.fail_next(broken());
-    assert_eq!(b.work(), [huddle.clone()]);
+    assert_eq!(b.work(), slice::from_ref(&huddle));
     assert_eq!((b.by(&huddle), b.text(&huddle)), (vec![Engine::Parakeet], BY_PARAKEET.into()));
     assert_eq!(b.problems(&huddle), ["Another engine had to write it down: speech: it ended"]);
     assert_eq!(b.words.of(&huddle), json!({ "is": "none" }));
@@ -256,7 +257,7 @@ fn without_the_model_nobody_takes_over_and_a_call_still_has_its_captions() {
     b.parakeet.lack(1);
     let call = b.call();
     b.apple.fail_next(broken());
-    assert_eq!(b.work(), [call.clone()]);
+    assert_eq!(b.work(), slice::from_ref(&call));
     assert_eq!(b.words.of(&call)["is"], "failed");
     assert_eq!((b.text(&call), b.is_due(&call), b.problems(&call)), (BY_MEET.into(), false, vec![]));
     // The model is not fetched for that.

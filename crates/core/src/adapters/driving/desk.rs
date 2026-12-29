@@ -772,7 +772,7 @@ impl Desk {
             opened.recording.tiles[i].at = opened.recording.named_from(&opened.recording.tiles[i]);
         }
         let own_name = self.settings().own_name;
-        let faces = library::faces(self.ports.store.as_ref(), &opened, &own_name).map_err(text)?;
+        let (faces, scribe) = library::who(self.ports.store.as_ref(), &opened, &own_name).map_err(text)?;
         let screens = opened.recording.tracks.iter().filter(|track| shows_screen(track)).map(|track| &track.name);
         let screens = json!(screens.collect::<Vec<_>>());
         let own_names = json!(opened.recording.own_names(&own_name));
@@ -780,6 +780,7 @@ impl Desk {
         answer["own_names"] = own_names;
         answer["faces"] = faces.iter().map(|face| self.face(id, face)).collect();
         answer["screens"] = screens;
+        answer["by"] = json!(scribe);
         // The app's window opens it in the Finder.
         answer["folder"] = json!(self.ports.recordings.join(id.as_str()));
         answer["files"] = json!(files);

@@ -6,12 +6,14 @@ use serde::Serialize;
 
 use super::{show_again, transcript_of};
 use crate::domain::export::told;
-use crate::domain::faces::{self, Face};
+use crate::domain::faces::{faces, Face};
 use crate::domain::language::Language;
 use crate::domain::meeting::MeetingCode;
 use crate::domain::message::{file_name, who_recorded};
 use crate::domain::recording::{Recording, RecordingId, RecordingState};
 use crate::domain::series::{self, Occurrence, Series};
+use crate::domain::settings::Scribe;
+use crate::domain::speech::written_by;
 use crate::domain::transcript::Transcript;
 use crate::domain::voice::heard_by_all;
 use crate::ports::driven::catalog::Catalog;
@@ -30,10 +32,15 @@ pub fn open(store: &dyn RecordingStore, id: &RecordingId) -> Result<Opened, Stor
     Ok(Opened { recording: store.load(id)?, transcript: transcript_of(store, id)? })
 }
 
-/// Everybody who was in it, and when each of them spoke.
-pub fn faces(store: &dyn RecordingStore, opened: &Opened, own_name: &str) -> Result<Vec<Face>, StorageError> {
-    let events = store.events(&opened.recording.id)?;
-    Ok(faces::faces(&opened.recording, &events, &opened.transcript, own_name))
+/// Everybody who was in it and when each of them spoke, and who wrote it down.
+pub fn who(
+    store: &dyn RecordingStore,
+    opened: &Opened,
+    own_name: &str,
+) -> Result<(Vec<Face>, Option<Scribe>), StorageError> {
+    let Opened { recording, transcript } = opened;
+    let events = store.events(&recording.id)?;
+    Ok((faces(recording, &events, transcript, own_name), written_by(&events, transcript)))
 }
 
 /// The transcript, to paste somewhere else. Like all that leaves the computer it has only what the others heard.

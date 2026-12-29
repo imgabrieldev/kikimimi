@@ -126,8 +126,8 @@ impl Bench {
     fn written_down(self, speech: Speech) -> Self {
         let transcriber = MemoryTranscriber::hearing(speech);
         let (store, catalog, clock) = (&self.store, &self.catalog, &self.clock);
-        let ports = WritePorts { store, catalog, clock, transcriber: &transcriber };
-        let wishes = Wishes { by: Engine::Apple, spoken: "pt-BR", own_name: "Davi Melo", language: Portuguese };
+        let ports = WritePorts { store, catalog, clock, transcribers: &[(Engine::Apple, &transcriber)] };
+        let wishes = Wishes { spoken: "pt-BR", own_name: "Davi Melo", language: Portuguese };
         write_down(&ports, &self.id, &wishes, &|_| true).unwrap();
         self
     }
@@ -184,7 +184,8 @@ fn it_has_the_words_of_its_sound_and_the_names_of_its_captions() {
     let text = b.text_in_its_folder();
     assert!(text.contains("**Bia Costa** [00:00:11]\nEu já revisei os alertas de ontem.\n"), "{text}");
     assert!(text.contains("Hoje a gente fecha o painel novo.") && text.contains("Que reunião comprida."), "{text}");
-    assert!(!b.store.load(&b.id).unwrap().words_due);
+    let recording = b.store.load(&b.id).unwrap();
+    assert_eq!((recording.words_due, recording.problems.len()), (false, 0), "Meet's button said when they were muted");
     assert_eq!([b.catalog.search("painel").unwrap().len(), b.catalog.search("papel").unwrap().len()], [1, 0]);
 }
 

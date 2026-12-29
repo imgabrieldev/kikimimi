@@ -3,6 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::call::is_out_of_the_sound;
+use super::feed::FeedEvent;
+use super::settings::Scribe;
+use super::transcript::Transcript;
 use super::video::Stretch;
 use super::OffsetMs;
 
@@ -30,6 +34,19 @@ pub struct Word {
 pub struct Speech {
     pub others: Vec<Word>,
     pub user: Vec<Word>,
+}
+
+/// Who wrote down what the transcript of a recording says, by its log. `None` when it says nothing.
+pub fn written_by(events: &[FeedEvent], transcript: &Transcript) -> Option<Scribe> {
+    let engine = events.iter().rev().find_map(|event| match event {
+        FeedEvent::Speech { by, .. } => Some(by),
+        _ => None,
+    });
+    match engine {
+        Some(Engine::Apple) if is_out_of_the_sound(events) => Some(Scribe::Apple),
+        Some(Engine::Parakeet) if is_out_of_the_sound(events) => Some(Scribe::Parakeet),
+        _ => (!transcript.lines.is_empty()).then_some(Scribe::Captions),
+    }
 }
 
 /// How long the stretch is that a loudness is of.
@@ -107,6 +124,7 @@ fn cut(mut rest: Stretch, loudness: &[u16]) -> Vec<Stretch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::transcript::Line;
 
     /// Loudness out of `(milliseconds, how loud)`.
     fn sound(parts: &[(OffsetMs, u16)]) -> Vec<u16> {
@@ -165,5 +183,25 @@ mod tests {
         assert_eq!(found(&[(20_000, 900)]), [(0, 20_000)]);
         // Nor is a soft voice the quiet of it, though it is there most of the time.
         assert_eq!(found(&[(4000, 10), (20_000, 100), (4000, 10)]), [(3700, 24_300)]);
+    }
+
+    #[test]
+    fn who_wrote_it_down_is_whoever_was_heard_last_or_meet() {
+        let transcript = |text: &str| {
+            let line = |text: &str| Line { speaker: "Ana".into(), is_self: false, start: 0, end: 1, text: text.into() };
+            Transcript { lines: text.split_terminator('/').map(line).collect() }
+        };
+        let hears = |by, text: &str| {
+            let others = text.split_terminator('/').map(|text| Word { start: 0, end: 1, text: text.into() }).collect();
+            FeedEvent::Speech { t: 0, speech: Speech { others, user: vec![] }, by }
+        };
+        let (apple, parakeet) = (hears(Engine::Apple, "Bom dia."), hears(Engine::Parakeet, "Bom dia."));
+        let by = |events: &[FeedEvent]| written_by(events, &transcript("Bom dia."));
+        assert_eq!(by(&[]), Some(Scribe::Captions));
+        assert_eq!(by(&[parakeet.clone(), apple.clone()]), Some(Scribe::Apple));
+        assert_eq!(by(&[apple.clone(), parakeet]), Some(Scribe::Parakeet));
+        let nothing = hears(Engine::Apple, "");
+        assert_eq!(by(&[apple, nothing.clone()]), Some(Scribe::Captions), "they are back");
+        assert_eq!(written_by(&[nothing], &transcript("")), None);
     }
 }

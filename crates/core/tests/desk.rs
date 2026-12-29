@@ -487,6 +487,51 @@ fn a_huddle_is_on_the_screens_while_it_goes_on_and_in_the_list_after_it() {
 }
 
 #[test]
+fn the_screens_learn_who_writes_down_what_and_who_did() {
+    let apple = Arc::new(MemoryTranscriber::hearing(good_morning()));
+    apple.lack(1);
+    let b = Found { apple: Some(apple.clone()), ..Found::default() }.open();
+    let state = || b.ask("transcription", Value::Null).unwrap();
+    // Every call is recorded unless the user says otherwise, so what they need is fetched at once.
+    until("it is fetched", || state()["apple"]["is"] == "ready");
+    let ready = json!({ "is": "ready" });
+    assert_eq!(state(), json!({ "calls": "apple", "huddles": "apple", "apple": ready, "parakeet": ready }));
+    let by = |id: &str| b.ask("recording", json!({ "id": id })).unwrap()["by"].clone();
+    let written = |id: &str| b.heard("words", |told| told["id"] == id && told["words"]["is"] == "none");
+    let huddle = b.huddle(0);
+    written(&huddle);
+    assert_eq!(by(&huddle), "apple");
+
+    // Another choice counts from the next one on, and what it needs is fetched without waiting any longer.
+    let choose = |scribe: &str| {
+        let mut settings = b.ask("settings", Value::Null).unwrap();
+        settings["transcription"] = json!(scribe);
+        b.ask("save-settings", settings).unwrap();
+    };
+    choose("captions");
+    assert_eq!([&state()["calls"], &state()["huddles"]], [&Value::Null, &json!("parakeet")]);
+    let next = b.huddle(1);
+    written(&next);
+    assert_eq!([by(&huddle), by(&next)], ["apple", "parakeet"]);
+    apple.lack(1);
+    choose("apple");
+    until("it is fetched at once", || state()["apple"]["is"] == "ready");
+}
+
+#[test]
+fn what_calls_need_is_fetched_for_who_has_them_recorded() {
+    let apple = Arc::new(MemoryTranscriber::default());
+    let b = Found { apple: Some(apple.clone()), ..Found::default() }.open();
+    let mut settings = b.ask("settings", Value::Null).unwrap();
+    settings["record_automatically"] = json!(false);
+    b.ask("save-settings", settings).unwrap();
+    apple.lack(1);
+    b.ask("fetch-again", Value::Null).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(apple.readiness("pt-BR"), Readiness::Lacks(Some(1)), "there is no Slack here either");
+}
+
+#[test]
 fn what_can_wait_does_so_during_a_huddle() {
     let (store, mut left) = (MemoryRecordingStore::default(), Outbox::default());
     left.add(daily());
