@@ -91,8 +91,8 @@ def ahead(its):
 
 
 # Newer versions have several things for each program, and the older ones only a date.
-form = max(kept.values(), key=lambda its: isinstance(its, dict))
-kept.update({name: ahead(form) for name in names})
+forms = [its for kind in (dict, datetime.datetime) for its in kept.values() if isinstance(its, kind)]
+kept.update({name: ahead(forms[0]) for name in names})
 with open(path, "wb") as file:
     plistlib.dump(kept, file, fmt=plistlib.FMT_BINARY)
 END
