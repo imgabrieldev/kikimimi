@@ -6,6 +6,17 @@ use serde::{Deserialize, Serialize};
 use super::video::Stretch;
 use super::OffsetMs;
 
+/// What listens to a sound and writes down what is said in it, on this computer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Engine {
+    /// macOS's own.
+    Apple,
+    /// A model that comes over the network. A log that does not say who it was is from when there was no other.
+    #[default]
+    Parakeet,
+}
+
 /// A word, and when it was said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Word {

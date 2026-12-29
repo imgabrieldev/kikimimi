@@ -30,6 +30,7 @@ use crate::domain::update::Release;
 use crate::domain::EpochMs;
 use crate::ports::driven::huddle_feed::Access;
 use crate::ports::driven::meeting_feed::MeetingFeed;
+use crate::ports::driven::transcriber::Obstacle;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,15 +61,25 @@ enum Said {
         data: String,
     },
     Speech(Speech),
+    /// Whether this computer has a transcriber of its own.
+    Apple(bool),
     Release(Option<Release>),
 }
 
 /// What is told from outside how Slack is, what is said in it, and which version of the app is out.
-#[derive(Default)]
 pub struct StandIns {
     pub slack: Arc<MemoryHuddles>,
-    pub transcriber: Arc<MemoryTranscriber>,
+    /// It cannot listen until it is said that it can.
+    pub apple: Arc<MemoryTranscriber>,
+    pub parakeet: Arc<MemoryTranscriber>,
     pub updates: Arc<MemoryUpdates>,
+}
+
+impl Default for StandIns {
+    fn default() -> Self {
+        let apple = Arc::new(MemoryTranscriber::that_cannot(Obstacle::System));
+        Self { slack: Arc::default(), apple, parakeet: Arc::default(), updates: Arc::default() }
+    }
 }
 
 /// Asks by printing.
@@ -143,7 +154,11 @@ pub fn run(desk: Arc<Desk>, stand_ins: &StandIns, input: impl BufRead) -> Result
                 let samples = decoded(data)?.as_chunks().0.iter().map(|pair| i16::from_le_bytes(*pair)).collect();
                 stand_ins.slack.say(Heard { side, at, rate, samples });
             }
-            Said::Speech(speech) => stand_ins.transcriber.hear(speech),
+            Said::Speech(speech) => {
+                stand_ins.apple.hear(speech.clone());
+                stand_ins.parakeet.hear(speech);
+            }
+            Said::Apple(can) => stand_ins.apple.meet((!can).then_some(Obstacle::System)),
             Said::Release(release) => stand_ins.updates.publish(release),
         }
     }

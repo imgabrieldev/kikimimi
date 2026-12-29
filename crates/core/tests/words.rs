@@ -11,17 +11,18 @@ use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingSto
 use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
 use recorder_core::adapters::driving::words::{Words, WordsPorts};
 use recorder_core::application::library;
-use recorder_core::application::write_down::{order, write_down, WritePorts};
+use recorder_core::application::write_down::{order, write_down, Wishes, WritePorts};
 use recorder_core::domain::feed::FeedEvent;
 use recorder_core::domain::huddle::{Sighting, Tile, Window};
 use recorder_core::domain::language::Language::{self, English, Portuguese};
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::Trouble;
 use recorder_core::domain::recording::{Recording, RecordingId, RecordingState};
-use recorder_core::domain::speech::{Speech, Word};
+use recorder_core::domain::settings::Settings;
+use recorder_core::domain::speech::{Engine, Speech, Word};
 use recorder_core::ports::driven::catalog::Catalog;
 use recorder_core::ports::driven::recording_store::RecordingStore;
-use recorder_core::ports::driven::transcriber::{Transcriber, TranscriberError};
+use recorder_core::ports::driven::transcriber::{Obstacle, Readiness, Transcriber, TranscriberError};
 use recorder_core::ports::driven::StorageError;
 use serde_json::{json, Value};
 
@@ -108,7 +109,8 @@ impl<T: Transcriber + 'static> Bench<T> {
             clock: self.clock.as_ref(),
             transcriber: self.transcriber.as_ref(),
         };
-        write_down(&ports, id, "Davi Melo", language, go_on)
+        let wishes = Wishes { by: Engine::Parakeet, spoken: "pt-BR", own_name: "Davi Melo", language };
+        write_down(&ports, id, &wishes, go_on)
     }
 
     fn lines(&self, id: &RecordingId) -> Vec<String> {
@@ -119,11 +121,12 @@ impl<T: Transcriber + 'static> Bench<T> {
     /// The part of the desk.
     fn words(&self) -> Arc<Words> {
         let (told, meanwhile) = (self.told.clone(), self.meanwhile.clone());
-        Arc::new(Words::new(WordsPorts {
+        let ports = WordsPorts {
             store: self.store.clone(),
             catalog: self.catalog.clone(),
             clock: self.clock.clone(),
-            transcriber: self.transcriber.clone(),
+            apple: Arc::new(MemoryTranscriber::that_cannot(Obstacle::System)),
+            parakeet: self.transcriber.clone(),
             tell: Arc::new(move |what: Value| {
                 let act = if what["words"]["share"] == 50 { meanwhile.lock().unwrap().take() } else { None };
                 told.lock().unwrap().push(what);
@@ -131,7 +134,8 @@ impl<T: Transcriber + 'static> Bench<T> {
                     act();
                 }
             }),
-        }))
+        };
+        Arc::new(Words::new(ports, &Settings::default(), "pt-BR"))
     }
 
     fn told(&self) -> Vec<Value> {
@@ -271,28 +275,23 @@ fn only_a_huddle_that_is_over_is_written_down() {
     b.store.save(&huddle).unwrap();
     let words = b.words();
     words.enlist(&huddle.id);
-    assert!(!words.are_awaited(), "not by itself");
-    assert!(order(b.store.as_ref(), &huddle.id).is_err(), "nor when the user asks");
-    let mut call = Recording::begin(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), String::new(), T0);
-    call.state = RecordingState::Finished;
-    b.store.create(&call).unwrap();
-    assert!(order(b.store.as_ref(), &call.id).is_err());
-    assert!(!b.store.load(&call.id).unwrap().words_due);
+    assert_eq!(words.of(&huddle.id), json!({ "is": "none" }), "not by itself");
+    assert!(words.again(&huddle.id).is_err(), "nor when the user asks");
 }
 
 /// Somebody renames the recording while it is listened to.
 struct Meanwhile(Arc<MemoryRecordingStore>);
 
 impl Transcriber for Meanwhile {
-    fn missing(&self) -> u64 {
-        0
+    fn readiness(&self, _: &str) -> Readiness {
+        Readiness::Ready
     }
 
-    fn fetch(&self, _: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+    fn fetch(&self, _: &str, _: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
         Ok(())
     }
 
-    fn words(&self, recording: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+    fn words(&self, recording: &Recording, _: &str, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
         library::rename(self.0.as_ref(), &MemoryCatalog::default(), &recording.id, "Deploy").unwrap();
         Ok(speech())
     }
@@ -415,17 +414,20 @@ impl Slow {
 }
 
 impl Transcriber for Slow {
-    fn missing(&self) -> u64 {
-        self.missing.load(Ordering::Relaxed)
+    fn readiness(&self, _: &str) -> Readiness {
+        match self.missing.load(Ordering::Relaxed) {
+            0 => Readiness::Ready,
+            bytes => Readiness::Lacks(Some(bytes)),
+        }
     }
 
-    fn fetch(&self, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+    fn fetch(&self, _: &str, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
         self.work(go_on)?;
         self.missing.store(0, Ordering::Relaxed);
         Ok(())
     }
 
-    fn words(&self, _: &Recording, go_on: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+    fn words(&self, _: &Recording, _: &str, go_on: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
         self.work(go_on)?;
         Ok(speech())
     }
@@ -482,9 +484,9 @@ fn one_that_is_deleted_before_its_turn_is_waited_for_no_more() {
         words.enlist(id);
     }
     words.forget(&deleted);
-    assert_eq!((words.are_awaited(), words.of(&deleted)), (true, json!({ "is": "none" })));
+    assert_eq!([&kept, &deleted].map(|id| words.of(id)), [json!({ "is": "waiting" }), json!({ "is": "none" })]);
     words.forget(&kept);
-    assert!(!words.are_awaited());
+    assert_eq!(words.of(&kept), json!({ "is": "none" }));
 }
 
 #[test]
@@ -533,17 +535,17 @@ fn what_it_needs_is_fetched_once_and_a_huddle_waits_for_that() {
     let id = b.huddle(0, true).id;
     let words = b.words();
     words.enlist(&id);
-    assert_eq!(words.state(), json!({ "is": "missing", "megabytes": 672 }));
+    assert_eq!(words.state_for_huddles(), json!({ "is": "missing", "megabytes": 672 }));
     assert_eq!((words.of(&id), words.is_coming(&id)), (json!({ "is": "fetching" }), false));
     assert!(!words.turn("Davi", Portuguese, &|_| {}));
     b.told();
-    words.fetch(&|| true);
-    assert_eq!(words.state(), json!({ "is": "ready", "megabytes": 0 }));
+    words.fetch(&|_| true);
+    assert_eq!(words.state_for_huddles(), json!({ "is": "ready" }));
     let told = b.told();
     let kinds: Vec<_> = told.iter().map(|told| told["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds, ["huddles", "huddles", "huddles", "huddles", "words"]);
+    assert_eq!(kinds, ["transcription", "transcription", "transcription", "transcription", "words"]);
     assert_eq!(told[4]["words"], json!({ "is": "waiting" }));
-    words.fetch(&|| true);
+    words.fetch(&|_| true);
     assert_eq!(b.told(), [] as [Value; 0], "it is here");
     assert!(words.turn("Davi", Portuguese, &|_| {}));
 }
@@ -555,39 +557,39 @@ fn a_fetching_that_failed_is_tried_again_after_a_while_or_when_the_user_says() {
     let words = b.words();
     let fail = || {
         b.transcriber.fail_next(Trouble::Offline);
-        words.fetch(&|| true);
+        words.fetch(&|_| true);
     };
     fail();
     let failed = json!({ "is": "failed", "why": { "kind": "offline" }, "megabytes": 1 });
-    assert_eq!(words.state(), failed);
+    assert_eq!(words.state_for_huddles(), failed);
     b.clock.set(T0 + 10 * MINUTE - 1);
-    words.fetch(&|| true);
-    assert_eq!(words.state(), failed, "too soon");
+    words.fetch(&|_| true);
+    assert_eq!(words.state_for_huddles(), failed, "too soon");
     b.clock.set(T0 + 10 * MINUTE);
     fail();
     b.told();
     words.try_again();
-    assert_eq!(b.told(), [json!({ "kind": "huddles" })]);
-    assert_eq!(words.state()["is"], "missing");
-    words.fetch(&|| true);
-    assert_eq!(words.state()["is"], "ready");
+    assert_eq!(b.told(), [json!({ "kind": "transcription" })]);
+    assert_eq!(words.state_for_huddles()["is"], "missing");
+    words.fetch(&|_| true);
+    assert_eq!(words.state_for_huddles()["is"], "ready");
 }
 
 /// What it says while it fetches, and what comes of it, each time.
 struct Fetches(Mutex<Vec<(Vec<u32>, TranscriberError)>>);
 
 impl Transcriber for Fetches {
-    fn missing(&self) -> u64 {
-        1
+    fn readiness(&self, _: &str) -> Readiness {
+        Readiness::Lacks(Some(1))
     }
 
-    fn fetch(&self, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+    fn fetch(&self, _: &str, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
         let (shares, end) = self.0.lock().unwrap().remove(0);
         assert!(shares.into_iter().all(go_on));
         Err(end)
     }
 
-    fn words(&self, _: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+    fn words(&self, _: &Recording, _: &str, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
         unreachable!("it never has what it needs")
     }
 }
@@ -597,11 +599,11 @@ fn how_far_the_fetching_is_is_told_when_it_gets_further_and_a_failure_is_over_wi
     let failed = TranscriberError::Failed(Trouble::Offline);
     let b = bench_with(Fetches(Mutex::new(vec![(vec![5, 5, 6], failed), (vec![], TranscriberError::Stopped)])));
     let words = b.words();
-    words.fetch(&|| true);
-    assert_eq!((b.told().len(), words.state()["is"].as_str()), (3, Some("failed")));
+    words.fetch(&|_| true);
+    assert_eq!((b.told().len(), words.state_for_huddles()["is"].as_str()), (3, Some("failed")));
     b.clock.set(T0 + 10 * MINUTE);
-    words.fetch(&|| true);
-    assert_eq!(words.state()["is"], "missing", "a call stopped it, and nothing went wrong");
+    words.fetch(&|_| true);
+    assert_eq!(words.state_for_huddles()["is"], "missing", "a call stopped it, and nothing went wrong");
 }
 
 #[test]
@@ -610,11 +612,11 @@ fn a_call_has_the_network_to_itself() {
     b.transcriber.lack(1);
     let words = b.words();
     words.call_is_on(true);
-    words.fetch(&|| true);
-    assert_eq!((words.state()["is"].as_str(), b.told()), (Some("missing"), vec![]), "it is not even tried");
+    words.fetch(&|_| true);
+    assert_eq!((words.state_for_huddles()["is"].as_str(), b.told()), (Some("missing"), vec![]), "it is not even tried");
     words.call_is_on(false);
-    words.fetch(&|| true);
-    assert_eq!(words.state()["is"], "ready");
+    words.fetch(&|_| true);
+    assert_eq!(words.state_for_huddles()["is"], "ready");
 }
 
 #[test]
@@ -622,13 +624,13 @@ fn a_call_that_begins_stops_the_fetching() {
     let b = bench_with(Slow { missing: AtomicU64::new(1), ..Slow::default() });
     let words = b.words();
     let working = words.clone();
-    let fetching = spawn(move || working.fetch(&|| true));
+    let fetching = spawn(move || working.fetch(&|_| true));
     until("it began", || b.transcriber.done() > 3);
     words.call_is_on(true);
     fetching.join().unwrap();
     assert!(b.transcriber.done() < 99);
-    assert_eq!(words.state()["is"], "missing", "and nothing went wrong");
+    assert_eq!(words.state_for_huddles()["is"], "missing", "and nothing went wrong");
     words.call_is_on(false);
-    words.fetch(&|| true);
-    assert_eq!(words.state()["is"], "ready", "without waiting any longer");
+    words.fetch(&|_| true);
+    assert_eq!(words.state_for_huddles()["is"], "ready", "without waiting any longer");
 }

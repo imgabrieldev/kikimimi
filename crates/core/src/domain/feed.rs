@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::caption::CaptionChange;
 use super::huddle::Sighting;
 use super::schedule::ScheduledMeeting;
-use super::speech::Speech;
+use super::speech::{Engine, Speech};
 use super::EpochMs;
 
 /// One thing that was told. `t` is the clock of the machine, which a page has too.
@@ -92,6 +92,8 @@ pub enum FeedEvent {
     Speech {
         t: EpochMs,
         speech: Speech,
+        #[serde(default)]
+        by: Engine,
     },
 }
 

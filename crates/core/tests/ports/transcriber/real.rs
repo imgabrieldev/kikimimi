@@ -14,6 +14,7 @@ use recorder_core::domain::recording::Recording;
 use recorder_core::domain::speech::{Speech, Word};
 use recorder_core::ports::driven::transcriber::Transcriber;
 
+use super::missing;
 use crate::video_maker::ffmpeg;
 use crate::{track, START};
 
@@ -87,14 +88,14 @@ fn heard(from: &[&str]) -> Speech {
     let mut parakeet = Parakeet::new(dir.path(), &home);
     // It starts itself once more, and here that is a test.
     parakeet.engine[0] = env!("CARGO_BIN_EXE_recorder").into();
-    assert_eq!(parakeet.missing(), 0, "in {}", home.display());
+    assert_eq!(missing(&parakeet), 0, "in {}", home.display());
 
     let mut recording = Recording::begin(MeetingCode::huddle(), String::new(), START);
     recording.tracks.push(track("sound"));
     let sound = dir.path().join(recording.id.as_str()).join("sound.mp4");
     fs::create_dir(sound.parent().unwrap()).unwrap();
     ffmpeg(&[from, &["-ar", "48000", "-c:a", "aac", sound.to_str().unwrap()]].concat());
-    parakeet.words(&recording, &|_| true).unwrap()
+    parakeet.words(&recording, "pt-BR", &|_| true).unwrap()
 }
 
 #[test]

@@ -1,12 +1,12 @@
 //! Makes the transcript again out of a recording's log, to see what a change in the rules does to a call or a huddle that
 //! already happened.
 
+use crate::application::said;
 use crate::domain::feed::FeedEvent;
-use crate::domain::huddle;
 use crate::domain::language::Language;
 use crate::domain::meeting::MeetingCode;
 use crate::domain::recording::Recording;
-use crate::domain::transcript::{Line, Transcript};
+use crate::domain::transcript::Line;
 
 pub const USAGE: &str = "recorder replay <events.jsonl> [your name]\nrecorder record <folder>";
 
@@ -26,17 +26,12 @@ fn replay(events: &str, own_name: &str) -> Result<String, String> {
     let read = |(at, line): (usize, &str)| serde_json::from_str(line).map_err(|e| format!("line {}: {e}", at + 1));
     let events: Vec<FeedEvent> = lines.map(read).collect::<Result<_, String>>()?;
     let [start, end] = [events.first(), events.last()].map(|event| event.map_or(0, FeedEvent::t));
-    let transcript = if events.iter().any(|event| matches!(event, FeedEvent::Speech { .. })) {
-        let recording =
-            Recording { duration: end - start, ..Recording::begin(MeetingCode::huddle(), String::new(), start) };
-        huddle::transcript(&recording, &events, own_name, Language::English)
-    } else {
-        let captions = events.iter().filter_map(|event| match event {
-            FeedEvent::Captions(change) => Some(change),
-            _ => None,
-        });
-        Transcript::from_changes(captions, start, own_name, &|_| false)
-    };
+    // Which call it was is not in the log.
+    let some_call = || MeetingCode::parse("aaa-aaaa-aaa").expect("it is written like one");
+    let is_of_a_huddle = events.iter().any(|event| matches!(event, FeedEvent::Huddle { .. }));
+    let code = if is_of_a_huddle { MeetingCode::huddle() } else { some_call() };
+    let recording = Recording { duration: end - start, ..Recording::begin(code, String::new(), start) };
+    let transcript = said(&recording, &events, own_name, Language::English);
     let line = |line: &Line| format!("{:>7.1} {}: {}\n", line.start as f64 / 1000.0, line.speaker, line.text);
     Ok(transcript.lines.iter().map(line).collect())
 }

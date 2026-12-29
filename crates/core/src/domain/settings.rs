@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::language::Language;
+use super::speech::Engine;
 
 /// Whether the app is light or dark.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +12,31 @@ pub enum Look {
     System,
     Light,
     Dark,
+}
+
+/// Who writes down what is said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scribe {
+    /// macOS's own, in calls and in huddles.
+    #[default]
+    Apple,
+    /// The model that this app fetches, in both.
+    Parakeet,
+    /// Meet, with its captions. Nobody writes any in a huddle, and there it is the model.
+    Captions,
+}
+
+impl Scribe {
+    /// What listens to a recording that is over, or `None` for a call that is left with its captions. macOS's own is not
+    /// on every Mac, and without it everything is as if the captions had been chosen.
+    pub fn engine(self, is_huddle: bool, has_apple: impl FnOnce() -> bool) -> Option<Engine> {
+        match self {
+            Self::Apple if has_apple() => Some(Engine::Apple),
+            Self::Parakeet => Some(Engine::Parakeet),
+            Self::Apple | Self::Captions => is_huddle.then_some(Engine::Parakeet),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,8 +50,10 @@ pub struct Settings {
     pub huddles: bool,
     /// Where finished recordings are copied. Empty means no backup.
     pub backup_folder: String,
-    /// What the captions are asked to listen for, as Meet writes it: `pt-BR`. Empty leaves Meet's choice alone.
+    /// What is spoken in the calls, as Meet writes it: `pt-BR`. Its captions are asked to listen for that. Empty leaves
+    /// Meet's choice alone.
     pub caption_language: String,
+    pub transcription: Scribe,
     pub look: Look,
     /// What the app itself is read in. Nothing here is the computer's own.
     pub language: Option<Language>,
@@ -49,6 +77,7 @@ impl Default for Settings {
             huddles: true,
             backup_folder: String::new(),
             caption_language: "pt-BR".into(),
+            transcription: Scribe::Apple,
             look: Look::System,
             language: None,
             update_by_itself: true,

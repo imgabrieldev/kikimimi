@@ -1,6 +1,6 @@
 use recorder_core::adapters::driven::settings_store::{FileSettings, MemorySettings};
 use recorder_core::domain::language::Language;
-use recorder_core::domain::settings::{Look, Settings};
+use recorder_core::domain::settings::{Look, Scribe, Settings};
 use recorder_core::ports::driven::settings_store::SettingsStore;
 
 fn contract(store: &dyn SettingsStore) {
@@ -11,6 +11,7 @@ fn contract(store: &dyn SettingsStore) {
         huddles: false,
         backup_folder: "/x".into(),
         caption_language: String::new(),
+        transcription: Scribe::Parakeet,
         look: Look::Dark,
         language: Some(Language::English),
         update_by_itself: false,

@@ -18,7 +18,7 @@ use recorder_core::ports::driven::transcriber::{Transcriber, TranscriberError};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-use super::contract;
+use super::{contract, missing};
 
 const LIBRARY: &[u8] = b"what runs the model";
 /// It takes more than one read to get all of it.
@@ -169,7 +169,7 @@ impl Bench {
     }
 
     fn fetch(&self) -> Result<(), TranscriberError> {
-        self.parakeet.fetch(&|_| true)
+        self.parakeet.fetch("pt-BR", &|_| true)
     }
 
     /// The names of all that is here.
@@ -181,7 +181,7 @@ impl Bench {
     }
 
     fn assert_all_is_here(&self) {
-        assert_eq!(self.parakeet.missing(), 0);
+        assert_eq!(missing(&self.parakeet), 0);
         assert_eq!(self.here(), ["engine.so", "model.onnx"]);
         assert_eq!(fs::read(self.home().join("engine.so")).unwrap(), LIBRARY);
         assert!(fs::read(self.home().join("model.onnx")).unwrap() == model());
@@ -227,7 +227,7 @@ fn a_download_that_was_cut_goes_on_from_where_it_was() {
         let bench = Bench::new();
         bench.server.is(mood);
         assert_eq!(bench.fetch(), failed(Trouble::Offline));
-        assert_eq!(bench.parakeet.missing(), (MODEL - PART) as u64, "what is here of it is not missing");
+        assert_eq!(missing(&bench.parakeet), (MODEL - PART) as u64, "what is here of it is not missing");
         assert_eq!(bench.here(), ["engine.so", "model.onnx.partial"], "it has its name when it is whole");
         assert_eq!(bench.fetch(), Ok(()), "the rest comes before the connection ends");
         bench.assert_all_is_here();
@@ -244,7 +244,7 @@ fn a_server_that_knows_no_parts_sends_it_from_the_beginning_and_nobody_hears_of_
         heard.lock().unwrap().push(share);
         true
     };
-    assert_eq!(bench.parakeet.fetch(&hear), Ok(()));
+    assert_eq!(bench.parakeet.fetch("pt-BR", &hear), Ok(()));
     bench.assert_all_is_here();
     let heard = heard.into_inner().unwrap();
     assert!(heard[0] >= 59 && heard.windows(2).all(|two| two[0] <= two[1]), "{heard:?}");
@@ -259,7 +259,7 @@ fn what_is_here_and_cannot_be_the_beginning_of_it_is_fetched_from_the_beginning(
     assert_eq!(bench.server.asked(), ["engine.tgz", "model.onnx from 120000", "model.onnx"]);
 
     let bench = Bench::with_a_part(&[model(), vec![0]].concat());
-    assert!(bench.parakeet.missing() > MODEL as u64, "all of it, and the library");
+    assert!(missing(&bench.parakeet) > MODEL as u64, "all of it, and the library");
     assert_eq!(bench.fetch(), Ok(()));
     bench.assert_all_is_here();
     assert_eq!(bench.server.asked(), ["engine.tgz", "model.onnx"], "it is longer than all of it");
@@ -288,9 +288,9 @@ fn a_file_that_is_all_here_is_looked_at_before_it_gets_its_name() {
 
     let bench = Bench::with_a_part(&vec![0; MODEL]);
     let library = bench.parakeet.needs[0].bytes;
-    assert_eq!(bench.parakeet.missing(), library + 1, "it is not known yet whether it is the right one");
+    assert_eq!(missing(&bench.parakeet), library + 1, "it is not known yet whether it is the right one");
     assert_eq!(bench.fetch(), failed(other("model.onnx is not the file that was expected")));
-    assert_eq!(bench.parakeet.missing(), MODEL as u64);
+    assert_eq!(missing(&bench.parakeet), MODEL as u64);
 }
 
 #[test]
@@ -302,14 +302,14 @@ fn looking_at_a_large_file_can_be_stopped() {
         asked.set(asked.get() + 1);
         asked.get() < 3
     };
-    assert_eq!(bench.parakeet.fetch(&go_on), Err(TranscriberError::Stopped));
+    assert_eq!(bench.parakeet.fetch("pt-BR", &go_on), Err(TranscriberError::Stopped));
     assert_eq!(bench.here(), ["model.onnx.partial"]);
 }
 
 #[test]
 fn a_model_that_an_older_app_left_is_replaced() {
     let bench = Bench::with("model.onnx", b"an older one");
-    assert!(bench.parakeet.missing() > MODEL as u64);
+    assert!(missing(&bench.parakeet) > MODEL as u64);
     assert_eq!(bench.fetch(), Ok(()));
     bench.assert_all_is_here();
 }
@@ -341,7 +341,7 @@ fn a_connection_that_gives_nothing_more_is_given_up() {
     for (mood, here) in [(Mood::Silent, 0), (Mood::Stalls(PART), PART)] {
         bench.server.is(mood);
         assert_eq!(bench.fetch(), failed(Trouble::Offline));
-        assert_eq!(bench.parakeet.missing(), (MODEL - here) as u64);
+        assert_eq!(missing(&bench.parakeet), (MODEL - here) as u64);
     }
     assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
 }
@@ -349,8 +349,8 @@ fn a_connection_that_gives_nothing_more_is_given_up() {
 #[test]
 fn stopping_leaves_what_is_here_for_another_time() {
     let bench = Bench::new();
-    assert_eq!(bench.parakeet.fetch(&|share| share < 30), Err(TranscriberError::Stopped));
-    let here = MODEL as u64 - bench.parakeet.missing();
+    assert_eq!(bench.parakeet.fetch("pt-BR", &|share| share < 30), Err(TranscriberError::Stopped));
+    let here = MODEL as u64 - missing(&bench.parakeet);
     assert!((1..MODEL as u64).contains(&here), "{here}");
     assert_eq!(bench.fetch(), Ok(()));
     bench.assert_all_is_here();
@@ -364,20 +364,20 @@ fn another_copy_of_the_app_can_fetch_at_the_same_time() {
     // The other one is always a little further than this one, and stops before the end.
     let meanwhile = |share| {
         if share < 100 {
-            assert_eq!(bench.parakeet.fetch(&|further| further <= share), Err(TranscriberError::Stopped));
+            assert_eq!(bench.parakeet.fetch("pt-BR", &|further| further <= share), Err(TranscriberError::Stopped));
         }
         true
     };
-    assert_eq!(bench.parakeet.fetch(&meanwhile), Ok(()));
+    assert_eq!(bench.parakeet.fetch("pt-BR", &meanwhile), Ok(()));
     assert!(fs::read(bench.home().join("model.onnx")).unwrap() == model());
 }
 
 #[test]
 fn how_much_is_missing_is_known_without_opening_a_file() {
     let bench = Bench::with_a_part(&model()[..PART]);
-    let missing = bench.parakeet.missing();
+    let before = missing(&bench.parakeet);
     fs::set_permissions(bench.home().join("model.onnx.partial"), Permissions::from_mode(0o000)).unwrap();
-    assert_eq!(bench.parakeet.missing(), missing);
+    assert_eq!(missing(&bench.parakeet), before);
 }
 
 #[test]
@@ -406,7 +406,7 @@ fn an_archive_that_cannot_be_unpacked_leaves_nothing_of_it_that_looks_like_the_l
         Err(TranscriberError::Failed(Trouble::Other { said })) => assert!(said.contains("another.so"), "{said}"),
         other => panic!("{other:?}"),
     }
-    assert!(bench.parakeet.missing() > MODEL as u64);
+    assert!(missing(&bench.parakeet) > MODEL as u64);
     assert_eq!(bench.here(), ["engine.so.partial"]);
 }
 

@@ -3,10 +3,9 @@
 
 use super::live::Notice;
 use super::show_again;
+use crate::domain::call::captioned;
 use crate::domain::export::kept;
-use crate::domain::feed::FeedEvent;
 use crate::domain::recording::{Recording, RecordingState};
-use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::recording_store::RecordingStore;
@@ -18,13 +17,7 @@ pub(super) fn finish(
     recording: &mut Recording,
     own_name: &str,
 ) -> Result<(), StorageError> {
-    let events = store.events(&recording.id)?;
-    let captions = events.iter().filter_map(|event| match event {
-        FeedEvent::Captions(change) => Some(change),
-        _ => None,
-    });
-    let is_of_another = |name: &str| recording.is_of_another(name);
-    let transcript = Transcript::from_changes(captions, recording.started_at, own_name, &is_of_another);
+    let transcript = captioned(recording, &store.events(&recording.id)?, own_name);
     // A window that was out of sight when it ended was so until then.
     recording.sees_window(recording.duration, true);
     recording.state = RecordingState::Finished;

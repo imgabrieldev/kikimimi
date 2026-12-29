@@ -111,7 +111,7 @@ mod tests {
     use super::super::huddle::{transcript, Sighting, Tile, Window};
     use super::super::language::Language;
     use super::super::meeting::MeetingCode;
-    use super::super::speech::{Speech, Word};
+    use super::super::speech::{Engine, Speech, Word};
     use super::super::EpochMs;
     use super::*;
 
@@ -282,7 +282,11 @@ mod tests {
                 events.extend([shown(12_100, false), shown(then + 500, true)]);
             }
             events.extend([shown(then + 2100, false)]);
-            events.push(FeedEvent::Speech { t: START, speech: Speech { others: Vec::new(), user } });
+            events.push(FeedEvent::Speech {
+                t: START,
+                speech: Speech { others: Vec::new(), user },
+                by: Engine::Parakeet,
+            });
             let said = transcript(&huddle(), &events, "Davi", Language::English);
             assert_eq!(heard_by_all(&huddle(), &events, said.clone()), said, "after {silence} ms");
             let words: Vec<_> = said.lines.iter().flat_map(|line| line.text.split(' ')).collect();

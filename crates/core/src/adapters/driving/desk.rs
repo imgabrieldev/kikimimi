@@ -72,7 +72,9 @@ pub struct DeskPorts {
     pub maker: Arc<dyn VideoMaker>,
     pub downloads: Arc<dyn Downloads>,
     pub huddles: Arc<dyn HuddleFeed>,
-    pub transcriber: Arc<dyn Transcriber>,
+    /// macOS's own.
+    pub apple: Arc<dyn Transcriber>,
+    pub parakeet: Arc<dyn Transcriber>,
     pub discord: Arc<dyn Messenger>,
     pub slack: Arc<dyn Messenger>,
     pub updates: Arc<dyn Updates>,
@@ -83,7 +85,7 @@ pub struct DeskPorts {
     pub quit: Arc<dyn Fn() + Send + Sync>,
     /// The computer's own. The user may choose another.
     pub language: Language,
-    /// What the captions listen for until the user chooses.
+    /// What is spoken in the calls, until the user says it.
     pub spoken: &'static str,
     /// The backup into a folder the user chose.
     pub backup_into: BackupInto,
@@ -171,13 +173,15 @@ impl Desk {
             feed: ports.huddles.clone(),
             clock: ports.clock.clone(),
         };
-        let words = Words::new(WordsPorts {
+        let of_words = WordsPorts {
             store: ports.store.clone(),
             catalog: ports.catalog.clone(),
             clock: ports.clock.clone(),
-            transcriber: ports.transcriber.clone(),
+            apple: ports.apple.clone(),
+            parakeet: ports.parakeet.clone(),
             tell: ports.tell.clone(),
-        });
+        };
+        let words = Words::new(of_words, &settings, ports.spoken);
         let videos = Videos::new(VideosPorts {
             store: ports.store.clone(),
             clock: ports.clock.clone(),
@@ -280,7 +284,7 @@ impl Desk {
         }
     }
 
-    /// One video, one sending, and the words of one huddle. They take minutes, and the copy of the next recording does not
+    /// One video, one sending, and the words of one recording. They take minutes, and the copy of the next one does not
     /// wait for them. All that needs most of a computer comes by here, so that there is never more than one at a time.
     fn make_one(&self) -> bool {
         let own_name = self.settings().own_name;
@@ -304,12 +308,15 @@ impl Desk {
         self.settings().huddles && self.huddles.has_slack()
     }
 
-    /// What the words of huddles need. One that was recorded waits for them also when the user wants no more huddles.
+    /// What the words of calls and huddles need.
     fn fetch(&self) -> bool {
-        let is_wanted = || self.waits_for_huddles() || self.words.are_awaited();
-        if is_wanted() {
-            self.words.fetch(&is_wanted);
-        }
+        self.words.fetch(&|huddles| {
+            if huddles {
+                self.waits_for_huddles()
+            } else {
+                self.settings().record_automatically
+            }
+        });
         false
     }
 
@@ -439,6 +446,7 @@ impl Desk {
                 Notice::Recording { id, .. } => self.sending.began(id),
                 Notice::Saved { id } => {
                     self.videos.enlist(id);
+                    self.words.enlist(id);
                     // Now, and not after the copy: the meeting may have another channel by then.
                     self.sending.enlist(id);
                     self.queue(id.clone());
@@ -682,9 +690,10 @@ impl Desk {
             }
             "huddles" => {
                 let mut state = self.huddles.state();
-                state["words"] = self.words.state();
+                state["words"] = self.words.state_for_huddles();
                 Ok(state)
             }
+            "transcription" => Ok(self.words.state()),
             "allow-huddles" => self.huddles.ask_for(data),
             "fetch-again" => {
                 self.words.try_again();
@@ -807,11 +816,12 @@ impl Desk {
         };
         self.recorder.lock().expect("the recorder's lock").set_settings(new.clone());
         self.updating.leave_it_to_the_app(new.update_by_itself);
+        let another_scribe = self.words.set_settings(&new);
         self.hear_of_a_huddle(|huddles| huddles.set_settings(new));
         if another_backup {
             self.complete_all();
         }
-        if huddles || by_itself {
+        if huddles || by_itself || another_scribe {
             self.ring();
         }
         Ok(Value::Null)

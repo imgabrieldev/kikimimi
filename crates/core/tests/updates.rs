@@ -19,6 +19,7 @@ use recorder_core::adapters::driven::outbox_store::MemoryOutbox;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
 use recorder_core::adapters::driven::schedule::memory::MemorySchedule;
 use recorder_core::adapters::driven::settings_store::MemorySettings;
+use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
 use recorder_core::adapters::driven::updates::memory::MemoryUpdates;
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
@@ -39,7 +40,7 @@ use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
 use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::settings_store::SettingsStore;
-use recorder_core::ports::driven::transcriber::{Transcriber, TranscriberError};
+use recorder_core::ports::driven::transcriber::{Obstacle, Readiness, Transcriber, TranscriberError};
 use recorder_core::ports::driven::updates::Updates;
 use recorder_core::ports::driven::video_maker::{Made, VideoError, VideoMaker, VideoOrder};
 use recorder_core::ports::driven::{Content, StorageError};
@@ -74,15 +75,15 @@ impl MediaFinisher for Held {
 }
 
 impl Transcriber for Held {
-    fn missing(&self) -> u64 {
-        0
+    fn readiness(&self, _: &str) -> Readiness {
+        Readiness::Ready
     }
 
-    fn fetch(&self, _: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+    fn fetch(&self, _: &str, _: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
         Ok(())
     }
 
-    fn words(&self, _: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+    fn words(&self, _: &Recording, _: &str, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
         self.wait();
         Ok(Speech::default())
     }
@@ -186,7 +187,8 @@ impl Found {
             maker: self.maker,
             downloads: Arc::new(MemoryDownloads::default()),
             huddles: huddles.clone(),
-            transcriber: Arc::new(self.transcriber),
+            apple: Arc::new(MemoryTranscriber::that_cannot(Obstacle::System)),
+            parakeet: Arc::new(self.transcriber),
             discord: discord.clone(),
             slack: Arc::new(MemoryMessenger::default()),
             updates: updates.clone(),

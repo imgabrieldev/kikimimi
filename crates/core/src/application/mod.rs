@@ -11,11 +11,20 @@ pub mod send;
 pub mod write_down;
 
 use crate::domain::export::kept;
-use crate::domain::recording::RecordingId;
+use crate::domain::feed::FeedEvent;
+use crate::domain::language::Language;
+use crate::domain::recording::{Recording, RecordingId};
 use crate::domain::transcript::Transcript;
+use crate::domain::{call, huddle};
 use crate::ports::driven::catalog::Catalog;
 use crate::ports::driven::recording_store::RecordingStore;
 use crate::ports::driven::StorageError;
+
+/// What was said in a recording, out of its log. `language` is that of the user, for whoever has no name.
+pub fn said(recording: &Recording, events: &[FeedEvent], own_name: &str, language: Language) -> Transcript {
+    let made = if recording.code.is_huddle() { huddle::transcript } else { call::transcript };
+    made(recording, events, own_name, language)
+}
 
 /// A recording may have none.
 fn transcript_of(store: &dyn RecordingStore, id: &RecordingId) -> Result<Transcript, StorageError> {

@@ -42,7 +42,8 @@ use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
 use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::settings_store::SettingsStore;
-use recorder_core::ports::driven::transcriber::{Transcriber, TranscriberError};
+use recorder_core::ports::driven::transcriber::{Obstacle, Readiness, Transcriber, TranscriberError};
+use recorder_core::ports::driven::video_maker::{Made, VideoError, VideoMaker, VideoOrder};
 use recorder_core::ports::driven::StorageError;
 use serde_json::{json, Value};
 
@@ -71,7 +72,11 @@ struct Found {
     /// In place of that one.
     slack: Option<Arc<dyn HuddleFeed>>,
     maker: MemoryVideoMaker,
+    /// In place of that one.
+    other_maker: Option<Arc<dyn VideoMaker>>,
     transcriber: Option<Arc<dyn Transcriber>>,
+    /// Otherwise the computer has none of its own.
+    apple: Option<Arc<dyn Transcriber>>,
 }
 
 fn bench(store: MemoryRecordingStore) -> Bench {
@@ -106,10 +111,11 @@ impl Found {
             pages: Arc::new(MemoryPages::default()),
             settings: settings.clone(),
             outbox: Arc::new(self.outbox),
-            maker: maker.clone(),
+            maker: self.other_maker.unwrap_or_else(|| maker.clone()),
             downloads: Arc::new(MemoryDownloads::default()),
             huddles: self.slack.unwrap_or_else(|| huddles.clone()),
-            transcriber: self.transcriber.unwrap_or_else(|| Arc::new(MemoryTranscriber::hearing(good_morning()))),
+            apple: self.apple.unwrap_or_else(|| Arc::new(MemoryTranscriber::that_cannot(Obstacle::System))),
+            parakeet: self.transcriber.unwrap_or_else(|| Arc::new(MemoryTranscriber::hearing(good_morning()))),
             language: Language::Portuguese,
             spoken: "es-MX",
             discord: discord.clone(),
@@ -748,7 +754,7 @@ fn what_huddles_need_is_fetched_for_who_has_slack_and_wants_them() {
         while state() != "ready" && start.elapsed() < Duration::from_millis(300) {
             std::thread::sleep(Duration::from_millis(5));
         }
-        transcriber.missing() == 0
+        transcriber.readiness("pt-BR") == Readiness::Ready
     };
     assert_eq!([fetched(true, true), fetched(true, false), fetched(false, true)], [true, false, false]);
 }
@@ -760,7 +766,7 @@ fn what_a_huddle_waits_for_is_fetched_also_for_who_wants_no_more_of_them() {
     let b = Found { transcriber: Some(transcriber.clone()), ..Found::default() }.open();
     assert!(!b.desk.waits_for_huddles());
     let id = b.huddle(0);
-    until("it is fetched", || transcriber.missing() == 0);
+    until("it is fetched", || transcriber.readiness("pt-BR") == Readiness::Ready);
     b.ask("fetch-again", Value::Null).unwrap();
     b.heard("words", |told| told["id"] == id && told["words"]["is"] == "none");
 }
@@ -776,7 +782,7 @@ fn nothing_is_fetched_for_a_huddle_that_was_deleted() {
     b.ask("delete", json!({ "id": id })).unwrap();
     b.ask("fetch-again", Value::Null).unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(transcriber.missing(), 1);
+    assert_eq!(transcriber.readiness("pt-BR"), Readiness::Lacks(Some(1)));
 }
 
 /// Fetches for as long as it may, and is never done. Like the real one, which looks for room on the disk first, it begins
@@ -785,11 +791,11 @@ fn nothing_is_fetched_for_a_huddle_that_was_deleted() {
 struct Endless(AtomicUsize);
 
 impl Transcriber for Endless {
-    fn missing(&self) -> u64 {
-        1
+    fn readiness(&self, _: &str) -> Readiness {
+        Readiness::Lacks(Some(1))
     }
 
-    fn fetch(&self, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+    fn fetch(&self, _: &str, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
         loop {
             self.0.fetch_add(1, Ordering::Relaxed);
             if !go_on(1) {
@@ -799,7 +805,7 @@ impl Transcriber for Endless {
         }
     }
 
-    fn words(&self, _: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+    fn words(&self, _: &Recording, _: &str, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
         unreachable!("it never has what it needs")
     }
 }
@@ -985,22 +991,26 @@ fn a_huddle_has_its_words_before_its_video_and_before_it_is_sent() {
     assert_eq!(done(false), ["words", "deliveries"], "and with no video to wait for");
 }
 
-/// Has nothing to write down, and counts how often it is asked whether it could.
+/// Has no video to make, and counts how often it is told which ones to keep: once in each round of the work.
 #[derive(Default)]
-struct Asked(AtomicUsize);
+struct Rounds {
+    count: AtomicUsize,
+    /// Whoever has this has the work in hand.
+    work: Mutex<()>,
+}
 
-impl Transcriber for Asked {
-    fn missing(&self) -> u64 {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        0
+impl VideoMaker for Rounds {
+    fn can_make(&self) -> bool {
+        true
     }
 
-    fn fetch(&self, _: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
-        Ok(())
+    fn make(&self, _: &VideoOrder, _: &dyn Fn(u32) -> bool) -> Result<Made, VideoError> {
+        unreachable!("there is none to make")
     }
 
-    fn words(&self, _: &Recording, _: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
-        Ok(Speech::default())
+    fn keep_only(&self, _: &[RecordingId]) {
+        drop(self.work.lock().unwrap());
+        self.count.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -1013,15 +1023,15 @@ fn many_recordings_that_are_done_are_one_round_of_the_work() {
         (call.state, call.seekable, call.video_due) = (RecordingState::Finished, true, false);
         store.create(&call).unwrap();
     }
-    let asked = Arc::new(Asked::default());
-    let b = Found { store: Arc::new(store), transcriber: Some(asked.clone()), ..Found::default() }.open();
+    let maker = Arc::new(Rounds::default());
+    let b = Found { store: Arc::new(store), other_maker: Some(maker.clone()), ..Found::default() }.open();
     b.heard_times("completed", 30);
-    // Whoever makes the videos has to wait, while all of them are gone over once more.
-    let in_hand = b.maker.made.lock().unwrap();
+    // The work has to wait, while all of them are gone over once more.
+    let in_hand = maker.work.lock().unwrap();
     b.desk.complete_all();
     b.heard_times("completed", 60);
-    let before = asked.0.load(Ordering::Relaxed);
-    let rounds = || asked.0.load(Ordering::Relaxed) - before;
+    let before = maker.count.load(Ordering::Relaxed);
+    let rounds = || maker.count.load(Ordering::Relaxed) - before;
     drop(in_hand);
     until("there is one", || rounds() > 0);
     std::thread::sleep(Duration::from_millis(100));

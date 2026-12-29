@@ -35,7 +35,7 @@ use crate::domain::recording::{Recording, Track};
 use crate::domain::speech::{Speech, Word};
 use crate::domain::video::Stretch;
 use crate::domain::OffsetMs;
-use crate::ports::driven::transcriber::{Transcriber, TranscriberError};
+use crate::ports::driven::transcriber::{Obstacle, Readiness, Transcriber, TranscriberError};
 
 /// What makes the program the engine when it is started with it and a folder.
 pub const COMMAND: &str = "speech";
@@ -121,15 +121,26 @@ impl Parakeet {
 }
 
 impl Transcriber for Parakeet {
-    fn missing(&self) -> u64 {
-        files::missing(&self.needs, &self.home)
+    fn readiness(&self, _spoken: &str) -> Readiness {
+        if self.needs.is_empty() {
+            return Readiness::Cannot(Obstacle::Computer);
+        }
+        match files::missing(&self.needs, &self.home) {
+            0 => Readiness::Ready,
+            bytes => Readiness::Lacks(Some(bytes)),
+        }
     }
 
-    fn fetch(&self, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
+    fn fetch(&self, _spoken: &str, go_on: &dyn Fn(u32) -> bool) -> Result<(), TranscriberError> {
         files::fetch(&self.needs, &self.home, self.silence, &Progress::new(go_on))
     }
 
-    fn words(&self, recording: &Recording, go_on: &dyn Fn(u32) -> bool) -> Result<Speech, TranscriberError> {
+    fn words(
+        &self,
+        recording: &Recording,
+        _spoken: &str,
+        go_on: &dyn Fn(u32) -> bool,
+    ) -> Result<Speech, TranscriberError> {
         let progress = Progress::new(go_on);
         let tracks: Vec<_> = recording.tracks.iter().filter(|track| track.media == TrackMedia::Sound).collect();
         let sounds = match &tracks[..] {

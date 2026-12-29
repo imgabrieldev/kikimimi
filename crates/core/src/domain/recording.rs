@@ -193,7 +193,8 @@ pub struct Recording {
     /// stands there until somebody saw it again.
     #[serde(default)]
     pub tells_unseen: bool,
-    /// What was said in it is still to be written down. Meet does that while a call goes on, and nobody does in a huddle.
+    /// Something is still to listen to it and write down what was said. A call has what Meet wrote until then, and a huddle
+    /// has nothing.
     #[serde(default)]
     pub words_due: bool,
     /// Its copy is still to be made, or lacks something.

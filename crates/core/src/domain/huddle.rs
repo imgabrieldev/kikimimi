@@ -239,7 +239,7 @@ fn in_sight(recording: &Recording, events: &[FeedEvent]) -> Vec<(Person, Vec<Str
 #[cfg(test)]
 mod tests {
     use super::super::meeting::MeetingCode;
-    use super::super::speech::Speech;
+    use super::super::speech::{Engine, Speech};
     use super::*;
 
     const START: EpochMs = 1_000_000;
@@ -374,7 +374,11 @@ mod tests {
     fn who_speaks_beside_somebody_and_has_no_name_is_somebody_else() {
         let told = |sightings: &[FeedEvent]| {
             let speech = Speech { others: vec![word(2000, "Sou"), word(2300, "eu.")], user: Vec::new() };
-            said(&[sightings, &[FeedEvent::Speech { t: START, speech }]].concat(), "", Language::Portuguese)
+            said(
+                &[sightings, &[FeedEvent::Speech { t: START, speech, by: Engine::Parakeet }]].concat(),
+                "",
+                Language::Portuguese,
+            )
         };
         assert_eq!(
             told(&[seen(0, &["Ana", ""]), seen(2500, &["Ana", "!"]), seen(4100, &["Ana", ""])]),
@@ -410,7 +414,7 @@ mod tests {
             others.push(word(at, "Sim."));
         }
         assert_eq!(spoke(&events)[2].1[0], (2700, 3200), "nobody has listened to it yet");
-        events.push(FeedEvent::Speech { t: START, speech: Speech { others, user: Vec::new() } });
+        events.push(FeedEvent::Speech { t: START, speech: Speech { others, user: Vec::new() }, by: Engine::Parakeet });
         let told = spoke(&events);
         assert_eq!(told[1], ("Bia".into(), vec![(13_000, 13_300), (33_000, 33_300)]));
         assert_eq!(told[2], ("Ana".into(), vec![(3000, 3300), (23_000, 23_300), (43_000, 43_300)]));
@@ -425,7 +429,7 @@ mod tests {
             seen(0, &["Davi (you)", "Ana"]),
             seen(31_000, &["Davi (you)", "Ana!"]),
             seen(27_500, &["Davi (you)", "Ana"]),
-            FeedEvent::Speech { t: START, speech: Speech { others, user: Vec::new() } },
+            FeedEvent::Speech { t: START, speech: Speech { others, user: Vec::new() }, by: Engine::Parakeet },
         ];
         assert_eq!(spoke(&events)[1], ("Ana".into(), vec![(30_500, 31_000)]));
     }
@@ -445,7 +449,8 @@ mod tests {
         };
         let told = |silence| {
             let speech = Speech { others: words(silence), user: words(silence) };
-            let lines = said(&[FeedEvent::Speech { t: START, speech }], "Davi", Language::English);
+            let lines =
+                said(&[FeedEvent::Speech { t: START, speech, by: Engine::Parakeet }], "Davi", Language::English);
             lines.into_iter().partition::<Vec<_>, _>(|line| line.contains('*'))
         };
         let theirs = vec!["2000 Others: Eu acho que".to_string(), "9000 Others: sim.".into()];
@@ -467,7 +472,7 @@ mod tests {
             seen(1500, &["Davi (you)", "Ana!"]),
             seen(4900, &["Davi (you)!", "Ana"]),
             seen(6200, &["Davi (you)", "Ana"]),
-            FeedEvent::Speech { t: START, speech: Speech { others, user } },
+            FeedEvent::Speech { t: START, speech: Speech { others, user }, by: Engine::Parakeet },
         ];
         let told = said(&events, "Davi", Language::Portuguese);
         assert_eq!(told, [format!("1000 Ana: {ana}"), "4400 *Davi: Tudo?".into()]);
@@ -475,8 +480,11 @@ mod tests {
 
     #[test]
     fn its_transcript_has_both_sides_in_the_order_they_were_said() {
-        let speech =
-            |others: Vec<Word>, user: Vec<Word>| FeedEvent::Speech { t: START, speech: Speech { others, user } };
+        let speech = |others: Vec<Word>, user: Vec<Word>| FeedEvent::Speech {
+            t: START,
+            speech: Speech { others, user },
+            by: Engine::Parakeet,
+        };
         let events = [
             seen(0, &["Davi (you)", "Ana", "Bia"]),
             seen(1500, &["Davi (you)", "Ana!", "Bia"]),

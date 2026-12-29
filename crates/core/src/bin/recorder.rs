@@ -33,9 +33,9 @@ fn elsewhere(name: &str) -> Option<String> {
 fn desk(folder: &Path, stand_ins: &StandIns) -> Result<Arc<Desk>, String> {
     let recordings = folder.to_path_buf();
     // The real one, for a run that says where its model is.
-    let transcriber: Arc<dyn Transcriber> = match elsewhere("SPEECH") {
+    let parakeet: Arc<dyn Transcriber> = match elsewhere("SPEECH") {
         Some(home) => Arc::new(Parakeet::new(folder, home)),
-        None => stand_ins.transcriber.clone(),
+        None => stand_ins.parakeet.clone(),
     };
     Desk::open(DeskPorts {
         store: Arc::new(FolderRecordingStore::open(folder).map_err(|e| e.to_string())?),
@@ -51,7 +51,8 @@ fn desk(folder: &Path, stand_ins: &StandIns) -> Result<Arc<Desk>, String> {
         maker: Arc::new(FfmpegVideoMaker::new(folder, folder.join("sending"))),
         downloads: Arc::new(FolderDownloads::new(folder.join("downloads"))),
         huddles: stand_ins.slack.clone(),
-        transcriber,
+        apple: stand_ins.apple.clone(),
+        parakeet,
         language: Language::first_of(elsewhere("LANG").as_deref()),
         spoken: spoken(elsewhere("LANG").as_deref()),
         discord: Arc::new(elsewhere("DISCORD_API").map_or_else(Discord::default, Discord::at)),

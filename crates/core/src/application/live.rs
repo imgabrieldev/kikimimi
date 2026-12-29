@@ -12,7 +12,7 @@ use crate::domain::portrait::portrait;
 use crate::domain::presence::{CallPresence, CallSignal, Reading};
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::schedule::{meeting_for, ScheduledMeeting};
-use crate::domain::settings::Settings;
+use crate::domain::settings::{Scribe, Settings};
 use crate::domain::watch::TrackWatch;
 use crate::domain::EpochMs;
 use crate::ports::driven::catalog::Catalog;
@@ -286,7 +286,8 @@ impl LiveRecorder {
     fn begin(&mut self, code: MeetingCode, at: EpochMs, notices: &mut Vec<Notice>) {
         let scheduled = meeting_for(&self.agenda, &code, at).map(|m| m.title.clone());
         let title = scheduled.unwrap_or_else(|| title_from_page(&self.page_title, &code));
-        let recording = Recording { account_name: self.account_name.clone(), ..Recording::begin(code, title, at) };
+        let account_name = self.account_name.clone();
+        let recording = Recording { account_name, words_due: self.wants_words(), ..Recording::begin(code, title, at) };
         if let Err(error) = self.ports.store.create(&recording) {
             notices.push(Notice::Failed { id: None, what: error.to_string() });
             return;
@@ -301,6 +302,11 @@ impl LiveRecorder {
         });
         self.ports.feed.caption_language(&self.settings.caption_language);
         self.ports.feed.begin();
+    }
+
+    /// Whether something is to listen to the call when it is over. Whether anything can is found out then.
+    fn wants_words(&self) -> bool {
+        self.settings.transcription != Scribe::Captions
     }
 
     fn wind_down(&mut self, ended_at: EpochMs, notices: &mut Vec<Notice>) {
@@ -335,6 +341,7 @@ impl LiveRecorder {
         let Some(mut live) = self.live.take() else { return };
         let ended_at = live.closing.map_or_else(|| self.ports.clock.now(), |(_, ended_at)| ended_at);
         live.recording.duration = (ended_at - live.recording.started_at).max(0);
+        live.recording.words_due = self.wants_words();
         live.recording.tracks.retain(|track| track.bytes > 0);
         let ports = (self.ports.store.as_ref(), self.ports.catalog.as_ref());
         self.unfinished.finish(ports, live.recording, &self.settings.own_name, notices);

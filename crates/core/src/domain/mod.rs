@@ -3,6 +3,7 @@
 
 pub mod account;
 pub mod agenda;
+pub mod call;
 pub mod caption;
 pub mod civil;
 pub mod echo;

@@ -65,7 +65,7 @@ impl Bench {
     }
 
     fn words(&self) -> Result<Speech, TranscriberError> {
-        self.parakeet.words(&self.recording, &|_| true)
+        self.parakeet.words(&self.recording, "pt-BR", &|_| true)
     }
 
     fn heard(&self, name: &str) -> PathBuf {
@@ -151,7 +151,7 @@ fn the_others_are_on_the_left_and_the_user_on_the_right_and_every_word_is_at_its
         }
         true
     };
-    let speech = bench.parakeet.words(&bench.recording, &hear).unwrap();
+    let speech = bench.parakeet.words(&bench.recording, "pt-BR", &hear).unwrap();
     assert_eq!(nice.into_inner(), [Some(10); 3], "a call that is going on comes first");
     // A piece begins a little before what is heard in it, and the engine hears its word a tenth of a second later.
     assert_eq!(bench.pieces(), [(440, 300, 1600), (440, 300, 1600), (880, 300, 1600)]);
@@ -170,7 +170,7 @@ fn nothing_that_was_said_can_be_seen_on_the_disk() {
         assert_eq!(bench.left(), [""; 0], "not even while the sound is taken apart");
         true
     };
-    bench.parakeet.words(&bench.recording, &look).unwrap();
+    bench.parakeet.words(&bench.recording, "pt-BR", &look).unwrap();
     assert_eq!(fs::read_to_string(bench.heard("home")).unwrap(), "", "not even while the engine listens");
     assert_eq!(bench.left(), [""; 0]);
 }
@@ -186,7 +186,7 @@ fn another_copy_of_the_app_can_be_at_work_in_the_same_folder() {
         words.borrow_mut().get_or_insert_with(|| other.words());
         true
     };
-    let speech = bench.parakeet.words(&bench.recording, &meanwhile).unwrap();
+    let speech = bench.parakeet.words(&bench.recording, "pt-BR", &meanwhile).unwrap();
     assert_eq!((speech.others.len(), speech.user.len()), (2, 1));
     let speech = words.into_inner().unwrap().unwrap();
     assert_eq!((speech.others.len(), speech.user.len()), (1, 0));
@@ -243,14 +243,14 @@ fn what_the_sound_was_made_of_is_not_heard_a_second_time() {
 #[test]
 fn who_does_not_want_it_any_more_gets_nothing_and_the_engine_is_gone() {
     let bench = Bench::new(talk(), &[("sound", 0)]);
-    let stop_after = |most| bench.parakeet.words(&bench.recording, &|share| share <= most);
+    let stop_after = |most| bench.parakeet.words(&bench.recording, "pt-BR", &|share| share <= most);
     assert_eq!(stop_after(0), Err(TranscriberError::Stopped));
     assert_eq!(bench.pieces().len(), 1, "and no other piece");
     assert_eq!(bench.niceness(), None);
     assert_eq!(bench.left(), [""; 0]);
 
     fs::remove_file(bench.heard("process")).unwrap();
-    assert_eq!(bench.parakeet.words(&bench.recording, &|_| false), Err(TranscriberError::Stopped));
+    assert_eq!(bench.parakeet.words(&bench.recording, "pt-BR", &|_| false), Err(TranscriberError::Stopped));
     assert!(!bench.heard("process").exists(), "it was not wanted from the beginning");
     assert_eq!(bench.left(), [""; 0]);
 }
@@ -267,7 +267,7 @@ fn an_engine_that_waits_for_long_ends_and_another_one_goes_on() {
         }
         share == 0 || bench.niceness().is_none()
     };
-    let speech = bench.parakeet.words(&bench.recording, &hear).unwrap();
+    let speech = bench.parakeet.words(&bench.recording, "pt-BR", &hear).unwrap();
     assert_eq!(at(&speech.others), [("1", 800, 1000), ("1", 5800, 6000)], "to each of them it is the first piece");
     assert_eq!(at(&speech.user), [("1", 2800, 3000)]);
 }
