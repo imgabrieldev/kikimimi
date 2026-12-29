@@ -205,8 +205,12 @@ the copy in Drive does not have it.
 
 In a video everybody who is there has a tile, their camera or their face, sixteen at the most and six beside a shared
 screen. A tile keeps its place when its camera goes on or off, and the last one says how many more people there are. It
-shows somebody speaking only where the others heard them: in a huddle, what the user said while they were muted is in the
-transcript, and marks nobody in the video. The day stands in the picture only while nobody at all is known to be there.
+shows somebody speaking only where the others heard them: in a huddle, what the user said while they were muted is in
+the transcript, and marks nobody in the video. The day stands in the picture only while nobody at all is known to be
+there.
+
+Whoever makes the video reads when each picture of each camera is. So that is when it is noted in the recording when a
+camera was off, for the player to have a face there too.
 
 **Costs** up to 9.4 MB on the disk for each minute of a call.
 
@@ -371,15 +375,21 @@ from the log each time, so a recording of last week has faces too, and nothing a
 later. The player draws what it says: a camera, or else a face at the same place.
 
 - **Who is there** is who has a tile on Meet's page, or who stood in Slack's window. The page says when a tile went,
-  once it was away for five seconds. When all of them are away at once nobody left: the page shows something else. In a
-  log from before that, everybody stays to the end. Whoever only spoke is there from their first line to their last. The
-  user is there the whole time, also while Meet hides them from themselves.
-- **By name they are one**, with a phone and a computer too, as in the transcript.
+  once it was away for five seconds. When all of them are away at once nobody left: the page shows something else. Meet
+  also takes off its page who is still there, in a large call or beside a shared screen, so whoever has a tile again or
+  speaks later was there meanwhile, and only who never comes back is gone. In a log from before that event, everybody
+  stays to the end. Whoever only spoke is there from their first line to their last. The user is there the whole time,
+  also while Meet hides them from themselves.
+- **Slack's window can be closed while the huddle goes on**, and macOS does not list it from another desktop. Whoever
+  was in it last is there until it is back and says who is.
+- **By name they are one**, with a phone and a computer too, as in the transcript. The user goes by the name in the
+  settings, by that of the account the call was taken with, and by Meet's own word for them on their own tile.
 - **Who speaks** is who the transcript says. A caption shows up to two seconds after its first word, and mostly about
   one, so a border begins one second before it. In D13 the same delay counts whole: there a word that is missed is lost,
-  and here a border that is early is only wrong. A silence of less than a second does not end it, and it stays for half
-  a second at the least. In a huddle the times are those of the words, and Slack's own sign says it for a side that has
-  none.
+  and here a border that is early is only wrong. A short caption comes whole, and has no length of its own: the border
+  stays for as long as its words take, and at least half a second into the line, where a click on it leads. A silence of
+  less than a second does not end it. In a huddle the times are those of the words, and Slack's own sign says it for a
+  side that has none.
 - **Whoever has no name in a huddle** has a face only while nobody else with a name is there. Beside one it would be
   one person more than there were.
 - **A shared screen is nobody**, and is told from a camera by its size, by the same rule as in the video.
@@ -416,22 +426,23 @@ The app is in daily use, on real calls. What was measured was measured in the si
 - [ ] One language for each call. A call in two languages has a transcript that is right in one of them.
 - [ ] A shared screen is recorded like one more camera, and was not tried. In a video that is sent it gets most of the
       picture, and is told from a camera by its size alone.
-- [ ] The file of a camera that was turned off goes on without pictures. The player has the person's face in its place
-      three seconds after the last one, and does not know it sooner.
+- [ ] Where a camera gave no pictures for ten seconds, its person has a face in its place, or no tile where nobody knows
+      whose camera it is. For less than that it shows its last picture, standing still. The player knows it from whoever
+      made the video, so it shows that last picture until then, and in a recording whose video was made before the app
+      noted it.
 - [ ] Whether a real call has the pictures of who has no camera where the page looks for them, nobody has tried. Without
       them there are initials. Google has a letter of its own for who never chose a picture, and that is kept as one.
-- [ ] Meet takes people off its page in a large call, and brings them back when they speak. Those have a face only
-      while they are on it, or speak.
+- [ ] Meet takes people off its page in a large call. Whoever comes back or speaks later was there all the time between,
+      also when they had really left. Whoever does neither is gone from when they were last on it.
 - [ ] The border begins one second before the caption, whatever the delay of that caption was. In a line with a long
       pause in it, it stays on through the pause.
-- [ ] Where a camera gave no pictures for ten seconds, the video that is sent has that person's face in its place, or
-      leaves them out where nobody knows whose camera it is. For less than that it shows their last picture, standing
-      still.
+- [ ] While Slack's window is closed or on another desktop, nobody knows who comes to a huddle or leaves it, nor which
+      of several people speaks. Those who were in it stay in the picture until the window is back.
 - [ ] A name in a script that the video's typeface does not have, Japanese for one, is not in the video: that tile has a
       head and shoulders in the person's colour, or their picture, and no name.
 - [ ] A face that comes or goes can be up to five seconds late in the video.
-- [ ] Whoever shares a screen under their own name, has no camera on and never speaks is not beside it in the video. What
-      Meet writes on a shared screen was not seen, and a face for that name would be one too many.
+- [ ] What Meet writes on the tile of a shared screen was not seen. One that is no larger than a camera, and has a name
+      of its own there, is a person in the picture.
 - [ ] A camera's recorder that dies is replaced after about 14 s, and those seconds of that camera are lost.
 - [ ] The sound and the user's camera go on for the 20 s it takes to be sure the user left. The player stops where
       the call ended, and the files hold the rest.
