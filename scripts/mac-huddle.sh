@@ -119,6 +119,9 @@ approved() { echo "--- $1" && within 20 plutil -p "$approvals"; }
 voices=$(say -v '?' | sed -nE 's/ +pt_BR .*//p')
 voice=$(grep -m1 Luciana <<< "$voices" || head -n1 <<< "$voices")
 echo "$voice, out of: ${voices//$'\n'/, }"
+# Apple's recogniser listens for the language of the computer unless it is told another.
+mkdir -p "$data"
+echo '{ "caption_language": "pt-BR" }' > "$data/settings.json"
 turns=0
 says() {
   local who=$1 text=$2 sound="$work/$turns.wav"
