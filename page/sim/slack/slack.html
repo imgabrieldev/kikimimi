@@ -2,21 +2,48 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>Acme - Slack</title>
+<link rel="stylesheet" href="tiles.css">
 <style>
-  body { margin: 0; padding: 20px; background: #fff; color: #1d1c1d; font: 16px system-ui; }
+  /* Everything that is not the huddle's is private, and stands on a colour that nothing else has. */
+  body { margin: 0; height: 100vh; overflow: hidden; display: grid; grid-template: 40px 348px 1fr / 150px auto 1fr; background: #f0f; color: #1d1c1d; font: 14px system-ui; }
+  h1 { margin: 0; padding: 8px 12px; grid-column: 1 / -1; font-size: 18px; }
+  nav { grid-row: 2 / 4; }
+  nav, div { min-height: 0; overflow: hidden; }
+  p { margin: 0; padding: 4px 12px; white-space: nowrap; }
+  section { width: 480px; height: 324px; padding: 12px; background: #2c1534; --tile: 152px; --screen: 352px; }
   footer { position: fixed; inset: auto 20px 20px; padding: 12px; border-radius: 12px; background: #2c1534; }
 </style>
 <h1>Acme</h1>
+<nav aria-label="Channels"></nav>
+<section class="p-huddle_view" aria-label="Huddle" hidden></section>
+<div role="log" aria-label="Beside the huddle"></div>
+<div role="log" aria-label="Messages" style="grid-column: 2 / -1"></div>
 <footer aria-label="Huddles actions" hidden><button aria-label="Mute microphone">Mute</button></footer>
 <script>
   const { execFile } = require("node:child_process");
   const { ipcRenderer } = require("electron");
-  const { people, says } = require(new URLSearchParams(location.search).get("file"));
+  const { enter, show } = require("./tiles.cjs");
+  const { title, people, says } = require(new URLSearchParams(location.search).get("file"));
   const passed = (ms) => new Promise((done) => setTimeout(done, ms));
   /** Slack shows this late that somebody speaks, and goes on showing it for so long. */
   const LATE_MS = 500, ON_MS = 1500;
   /** Nobody speaks in the very moment a huddle begins. */
   const FIRST_MS = 2000;
+
+  // Slack's window has far more parts than a huddle does, and that is how the two are told apart.
+  const fill = (part, count, line) => part.append(...Array.from({ length: count }, (_, i) => Object.assign(document.createElement("p"), { textContent: line(i + 1) })));
+  const [channels, beside, messages] = document.querySelectorAll("nav, [role=log]"), part = document.querySelector("section");
+  fill(channels, 40, (i) => `# channel-${i}`);
+  fill(beside, 20, (i) => `Ana Lima: note ${i} is private too`);
+  fill(messages, 50, (i) => `Caio Reis: message ${i}, for nobody but us`);
+
+  /** The huddle comes as a part of this window, and goes. */
+  function comes() {
+    document.title = title;
+    part.hidden = false;
+    enter(part);
+  }
+  const goes = () => part.remove();
 
   /** The others are played by this app. The user speaks into the microphone, so another program plays them. */
   const play = (who, sound) => new Promise((done, failed) => {
@@ -35,17 +62,18 @@
       const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
       await passed(FIRST_MS);
       for (const { who, sound } of says) {
-        if (!people.includes(who)) ipcRenderer.send("close");
-        const turn = (turns.get(who) ?? 0) + 1, shown = passed(LATE_MS).then(() => ipcRenderer.send("shows", who, true));
+        if (!people.includes(who)) await ipcRenderer.invoke("close");
+        const turn = (turns.get(who) ?? 0) + 1, shown = passed(LATE_MS).then(() => ipcRenderer.send("speaks", who, true));
         turns.set(who, turn);
         console.log(`${Date.now()} ${who} begins`);
+        ipcRenderer.send("begins");
         await play(who, sound);
         console.log(`${Date.now()} ${who} ends`);
         // Unless they speak again by then.
-        shown.then(() => passed(ON_MS)).then(() => turns.get(who) === turn && ipcRenderer.send("shows", who, false));
+        shown.then(() => passed(ON_MS)).then(() => turns.get(who) === turn && ipcRenderer.send("speaks", who, false));
         await passed(700);
       }
-      await passed(ON_MS);
+      await Promise.all([passed(ON_MS), ipcRenderer.invoke("shown")]);
       for (const track of microphone.getTracks()) track.stop();
     } catch (error) {
       console.log(`WRONG ${error.message ?? error}`);

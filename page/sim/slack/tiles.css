@@ -1,0 +1,9 @@
+/* The huddle, wherever it stands. `--tile` and `--screen` are how wide one of the people and a shared screen are. */
+[role=row] { display: flex; flex-wrap: wrap; gap: 12px; color: #fff; font: 16px system-ui; }
+.p-huddle_peer_tile { position: relative; width: var(--tile); aspect-ratio: 4 / 3; border-radius: 12px; background: #573a63; }
+.p-huddle_peer_tile button { position: absolute; border: 0; background: none; }
+.p-huddle_peer_tile__name_overlay { position: absolute; left: 10px; bottom: 8px; }
+.p-huddle_peer_tile__overlay { position: absolute; inset: 0; border-radius: 12px; }
+.p-huddle_peer_tile__overlay--active_speaker { box-shadow: inset 0 0 0 4px #7be0a1; }
+[data-qa=huddle_screenshare_tile] { width: var(--screen); aspect-ratio: 16 / 9; }
+[role=row] video { display: block; width: 100%; height: 100%; border-radius: 12px; }
