@@ -363,6 +363,7 @@ fn where_a_call_goes_is_settled_when_it_ends_and_not_after_its_copy() {
     let told = b.told.lock().unwrap();
     let first = |kind: &str| told.iter().position(|told| told["kind"] == kind).unwrap();
     assert!(first("deliveries") < first("completed"), "the meeting may have another channel by then");
+    assert!(first("deliveries") < first("words"), "the copy is made as soon as nobody has anything to write down");
 }
 
 #[test]

@@ -445,10 +445,11 @@ impl Desk {
             match &notice {
                 Notice::Recording { id, .. } => self.sending.began(id),
                 Notice::Saved { id } => {
+                    // Now, and not after the copy: the meeting may have another channel by then. And before the rest: when
+                    // there is nothing to write down, the copy is made before this goes on.
+                    self.sending.enlist(id);
                     self.videos.enlist(id);
                     self.words.enlist(id);
-                    // Now, and not after the copy: the meeting may have another channel by then.
-                    self.sending.enlist(id);
                     self.queue(id.clone());
                 }
                 Notice::AccountName { name } => self.known_as(name),
