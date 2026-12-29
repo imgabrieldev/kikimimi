@@ -166,7 +166,8 @@ func hear(_ samples: Data, _ locale: Locale) async throws -> [Word] {
     let analyzer = SpeechAnalyzer(modules: [transcriber], options: options)
     let hearing = Task {
         var parts: [Part] = []
-        for try await result in transcriber.results where result.isFinal {
+        // Guesses that may still change are not asked for, so whatever comes stays.
+        for try await result in transcriber.results {
             for run in result.text.runs {
                 let before = parts.last?.end ?? 0
                 let (start, end) = (run.audioTimeRange?.start.seconds, run.audioTimeRange?.end.seconds)
