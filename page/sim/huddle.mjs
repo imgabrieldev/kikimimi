@@ -1,0 +1,174 @@
+// A huddle in which people say what is known, and whether the recording of it has the same. On a Mac the stand-in for Slack
+// takes it (slack/), and elsewhere the core is told what there would be to see and to hear.
+//
+//   node huddle.mjs write <turns> <file>                         one line for each turn: who, a sound's file, its words
+//   node huddle.mjs check <recordings> <file> <what Slack said>  waits for the recording and its words, and measures it
+//   node huddle.mjs play <recordings> <file> [<echo>]            plays it to the core, and measures that. `echo` is how much
+//                                                                of the others the microphone hears: 0 with headphones on
+import { execFile, spawn } from "node:child_process";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+
+const USER = "Davi";
+/** Who speaks after the user closed the huddle's window. Nobody can tell who that is. */
+const UNSEEN = "Others";
+const TITLE = "#deploy";
+/** The first time the speech model has to come over the network, and a borrowed Mac is slow. */
+const PATIENCE_MS = 15 * 60_000;
+/** How many of the words have to be right, and how many may be there that nobody said. */
+const RIGHT = 0.8, TOO_MANY = 0.25;
+/** How far from the moment somebody began their line may begin. */
+const IN_STEP_MS = 1_500;
+const RATE = 8000;
+/** How loud a side is on average while it is heard, and while it is not. */
+const HEARD = 0.01, SILENT = 0.001;
+/** How much what is heard has to rise and fall as what was played does, step by step, and how far from its moment. */
+const LIKE = 0.9, STEP_MS = 20, BESIDE_MS = 500;
+
+const run = promisify(execFile);
+const read = async (...path) => JSON.parse(await readFile(join(...path), "utf8"));
+const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const mean = (all) => all.reduce((sum, one) => sum + one, 0) / Math.max(1, all.length);
+
+async function write(turns, file) {
+  const says = (await readFile(turns, "utf8")).trim().split("\n").map((line) => line.split("\t")).map(([who, sound, words]) => ({ who, sound, words }));
+  const others = [...new Set(says.map(({ who }) => who).filter((who) => ![USER, UNSEEN].includes(who)))];
+  await writeFile(file, JSON.stringify({ title: `Huddle: ${TITLE} - Acme - Slack`, wait: 5, people: [USER, ...others], says }, null, 2));
+}
+
+const huddlesIn = async (recordings) => (await readdir(recordings).catch(() => [])).filter((name) => name.endsWith("-slack-huddle")).map((name) => join(recordings, name));
+
+/** The folder of the first huddle there is, when its words are written down and its video is made. */
+async function recorded(recordings) {
+  for (const until = Date.now() + PATIENCE_MS; Date.now() < until; await new Promise((done) => setTimeout(done, 2000)))
+    for (const folder of await huddlesIn(recordings)) {
+      const { state, words_due, video_due } = await read(folder, "recording.json").catch(() => ({}));
+      if (state === "finished" && !words_due && !video_due) return folder;
+    }
+  throw new Error(`no huddle was finished: ${await huddlesIn(recordings)}`);
+}
+
+/** How many words of one text are in the other, in their order. */
+function shared(one, other) {
+  let row = new Array(other.length + 1).fill(0);
+  for (const word of one) row = other.reduce((next, its, i) => [...next, its === word ? row[i] + 1 : Math.max(next[i], row[i + 1])], [0]);
+  return row.at(-1);
+}
+
+/** How loud each side of a sound is in each step: the others, and the user. */
+async function loudness(file) {
+  const { stdout } = await run("ffmpeg", ["-v", "error", "-i", file, "-ac", "2", "-ar", String(RATE), "-f", "f32le", "-"], { encoding: "buffer", maxBuffer: 1 << 28 });
+  const samples = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.length)), count = (RATE * STEP_MS) / 1000;
+  return [0, 1].map((side) => {
+    const squares = new Float64Array(Math.floor(samples.length / 2 / count));
+    for (let i = 0; i < squares.length * count; i += 1) squares[Math.floor(i / count)] += samples[2 * i + side] ** 2 / count;
+    return Array.from(squares, Math.sqrt);
+  });
+}
+
+/** How alike two sounds rise and fall, however loud each of them is: 1 when they do it together. */
+function alike(one, other) {
+  const [a, b] = [mean(one), mean(other)], together = mean(one.map((x, i) => (x - a) * ((other[i] ?? 0) - b)));
+  return together / Math.sqrt(mean(one.map((x) => (x - a) ** 2)) * mean(other.map((x) => (x - b) ** 2)) || 1);
+}
+
+/** `apart`: the user has headphones on, so that nobody else is in the microphone. */
+async function check(recordings, file, log, apart) {
+  const wrong = [], expect = (ok, what) => ok || wrong.push(what);
+  const { people, says } = await read(file);
+  const folder = await recorded(recordings);
+  const [recording, { lines }] = [await read(folder, "recording.json"), await read(folder, "transcript.json")];
+  for (const { start, speaker, text } of lines) console.log(`${(start / 1000).toFixed(1).padStart(6)} ${speaker}: ${text}`);
+  expect((await huddlesIn(recordings)).length === 1, "there is more than one recording");
+  expect(recording.title === TITLE, `it is called "${recording.title}"`);
+  expect(recording.problems.length === 0, `it says ${recording.problems}`);
+  for (const who of new Set([...people, ...says.map((turn) => turn.who), ...lines.map((line) => line.speaker)])) {
+    const said = wordsOf(says.filter((turn) => turn.who === who).map((turn) => turn.words).join(" "));
+    const heard = wordsOf(lines.filter((line) => line.speaker === who).map((line) => line.text).join(" "));
+    const right = shared(said, heard);
+    console.log(`${who}: ${right} of ${said.length} words, and ${heard.length - right} more`);
+    expect(right >= RIGHT * said.length && heard.length - right <= TOO_MANY * said.length, `the words of ${who}`);
+    for (const { text } of lines.filter((line) => line.speaker === who)) expect(2 * shared(said, wordsOf(text)) >= wordsOf(text).length, `"${text}" is not of ${who}`);
+  }
+  // `<when> <who> begins` and `<when> <who> ends`, in turn.
+  const moments = [...(await readFile(log, "utf8")).matchAll(/^(\d{13}) .+ (?:begins|ends)$/gm)].map(([, when]) => when - recording.started_at);
+  expect(moments.length === 2 * says.length, `Slack told ${moments.length} moments`);
+  const sides = await loudness(join(folder, "sound.mp4"));
+  for (const [i, { who, sound }] of says.entries()) {
+    const [from, to] = moments.slice(2 * i, 2 * i + 2), [its, across] = who === USER ? [1, 0] : [0, 1], [played] = await loudness(sound);
+    const late = Math.min(...lines.filter((line) => line.speaker === who).map((line) => Math.abs(line.start - from)));
+    const heard = (ms) => sides[its].slice(Math.max(0, Math.round((from + ms) / STEP_MS))).slice(0, played.length);
+    const places = Array.from({ length: 151 }, (_, step) => (step - 75) * STEP_MS).map((ms) => ({ ms, like: alike(played, heard(ms)) }));
+    const { ms, like } = places.reduce((best, one) => (one.like > best.like ? one : best));
+    const loud = (side) => Math.sqrt(mean(sides[side].slice((from + 500) / STEP_MS, (to - 500) / STEP_MS).map((x) => x * x)));
+    console.log(`${who} at ${from} ms: a line ${late} ms from there, the sound ${ms} ms from there and ${like.toFixed(2)} like what was played, ${loud(its).toFixed(4)} loud, and the other side ${loud(across).toFixed(4)}`);
+    expect(late <= IN_STEP_MS, `${who} is ${late} ms out of step`);
+    expect(like >= LIKE && Math.abs(ms) <= BESIDE_MS, `the sound of ${who} at ${from} ms`);
+    expect(loud(its) > HEARD && (loud(across) < SILENT || (who !== USER && !apart)), `whose sound it is while ${who} speaks`);
+  }
+  expect(Math.abs(recording.duration - moments.at(-1)) < 20_000, `it is ${recording.duration} ms long`);
+  expect(!(await readdir(folder)).some((name) => name.endsWith(".pcm")), "its two sides were left behind");
+  const { stdout: seconds } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", join(folder, "video.mp4")]).catch(() => ({ stdout: "" }));
+  expect(Math.abs(seconds * 1000 - recording.duration) < 1000, `its video has ${seconds.trim() || "no"} s`);
+  for (const what of wrong) console.log(`WRONG ${what}`);
+  process.exitCode = wrong.length ? 1 : 0;
+}
+
+const PLAYED_RATE = 48_000, LOOK_MS = 250, PAUSE_MS = 700, ECHO_MS = 80;
+/** Slack shows this late that somebody speaks, and goes on showing it for so long. */
+const LATE_MS = 500, ON_MS = 1_500;
+/** No room is quite silent. */
+const NOISE = 20;
+
+async function play(recordings, file, echo = "0") {
+  const { title, people, says } = await read(file);
+  const at = (ms) => (ms * PLAYED_RATE) / 1000;
+  const turns = [];
+  let end = PAUSE_MS;
+  for (const { who, sound } of says) {
+    const { stdout } = await run("ffmpeg", ["-v", "error", "-i", sound, "-ac", "1", "-ar", String(PLAYED_RATE), "-f", "s16le", "-"], { encoding: "buffer", maxBuffer: 1 << 28 });
+    const samples = new Int16Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.length));
+    turns.push({ who, samples, from: end, to: end + (samples.length * 1000) / PLAYED_RATE });
+    end = Math.round((turns.at(-1).to + PAUSE_MS) / LOOK_MS) * LOOK_MS;
+  }
+  const length = Math.ceil((end + ON_MS) / LOOK_MS);
+  const [others, user] = [new Int16Array(at(length * LOOK_MS)), new Int16Array(at(length * LOOK_MS))];
+  for (const { who, samples, from } of turns) (who === USER ? user : others).set(samples, Math.round(at(from)));
+  for (let i = 0; i < user.length; i += 1) user[i] += Number(echo) * (others[i - at(ECHO_MS)] ?? 0) + NOISE * (Math.random() * 2 - 1);
+
+  const core = spawn(process.env.RECORDER ?? "target/debug/recorder", ["record", recordings], { stdio: ["pipe", "pipe", "inherit"] });
+  const tell = (line) => core.stdin.write(`${JSON.stringify(line)}\n`);
+  // Nobody begins to talk before it listens. And when it cannot write something down, it says why.
+  const listens = new Promise((done) => createInterface({ input: core.stdout }).on("line", (line) => {
+    const { answer, notice } = JSON.parse(line);
+    if (answer) done();
+    if (notice?.kind === "words" && notice.words.is === "failed") console.log(line);
+  }));
+  const given = "given";
+  tell({ slack: { slack: true, sound: given, microphone: given, names: given } });
+  tell({ question: { number: 1, what: "settings" } });
+  await listens;
+  const start = Date.now(), closed = turns.find(({ who }) => who === UNSEEN)?.from ?? Infinity;
+  for (let i = 0; i < length; i += 1) {
+    await new Promise((done) => setTimeout(done, start + i * LOOK_MS - Date.now()));
+    const now = i * LOOK_MS, speaks = (name) => turns.some(({ who, from, to }) => who === name && now >= from + LATE_MS && now < to + ON_MS);
+    const tiles = people.map((name) => ({ name, is_user: name === USER, speaks: speaks(name) }));
+    tell({ look: { microphone: true, playing: true, window: now < closed ? { title, tiles } : { title: "", tiles: [] } } });
+    for (const [side, samples] of Object.entries({ others, user })) {
+      const data = Buffer.from(samples.slice(at(now), at(now + LOOK_MS)).buffer).toString("base64");
+      tell({ heard: { side, at: start + now, rate: PLAYED_RATE, data } });
+    }
+  }
+  const over = setInterval(() => tell({ look: { microphone: false, playing: false, window: null } }), 1000);
+  const log = `${file}.moments`;
+  await writeFile(log, turns.flatMap(({ who, from, to }) => [`${Math.round(start + from)} ${who} begins`, `${Math.round(start + to)} ${who} ends`]).join("\n"));
+  await check(recordings, file, log, Number(echo) === 0).finally(() => {
+    clearInterval(over);
+    core.stdin.end();
+  });
+}
+
+const [command, ...rest] = process.argv.slice(2);
+await { write, check, play }[command](...rest);

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 20px; background: #fff; font: 15px system-ui; }
+</style>
+<!-- How Slack's own card is built is written nowhere. This one only has what every such card has. -->
+<div class="c-card">
+  <p>Ana Lima is calling</p>
+  <button class="c-button c-button--primary">Answer</button>
+  <button class="c-button">Decline</button>
+</div>
+<script>
+  const sound = new AudioContext();
+  const tone = new OscillatorNode(sound, { frequency: 660 }), volume = new GainNode(sound, { gain: 0 });
+  tone.connect(volume).connect(sound.destination);
+  // Half a second on, half a second off.
+  for (let s = 0; s < 60; s += 1) volume.gain.setValueAtTime(0.2, s).setValueAtTime(0, s + 0.5);
+  tone.start();
+</script>
+</html>

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Acme - Slack</title>
+<style>
+  body { margin: 0; padding: 20px; background: #fff; color: #1d1c1d; font: 16px system-ui; }
+  footer { position: fixed; inset: auto 20px 20px; padding: 12px; border-radius: 12px; background: #2c1534; }
+</style>
+<h1>Acme</h1>
+<footer aria-label="Huddles actions" hidden><button aria-label="Mute microphone">Mute</button></footer>
+<script>
+  const { execFile } = require("node:child_process");
+  const { ipcRenderer } = require("electron");
+  const { people, says } = require(new URLSearchParams(location.search).get("file"));
+  const passed = (ms) => new Promise((done) => setTimeout(done, ms));
+  /** Slack shows this late that somebody speaks, and goes on showing it for so long. */
+  const LATE_MS = 500, ON_MS = 1500;
+
+  /** The others are played by this app. The user speaks into the microphone, so another program plays them. */
+  const play = (who, sound) => new Promise((done, failed) => {
+    if (who === people[0]) return execFile("afplay", [sound], (error) => (error ? failed(error) : done()));
+    const audio = new Audio(`file://${sound}`);
+    audio.onended = done;
+    audio.onerror = () => failed(audio.error);
+    audio.play().catch(failed);
+  });
+
+  /** Takes the whole huddle, and says when each of them speaks. */
+  async function huddle() {
+    const bar = document.querySelector("footer");
+    bar.hidden = false;
+    try {
+      const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+      for (const { who, sound } of says) {
+        if (!people.includes(who)) ipcRenderer.send("close");
+        const shown = passed(LATE_MS).then(() => ipcRenderer.send("shows", who, true));
+        console.log(`${Date.now()} ${who} begins`);
+        await play(who, sound);
+        console.log(`${Date.now()} ${who} ends`);
+        shown.then(() => passed(ON_MS)).then(() => ipcRenderer.send("shows", who, false));
+        await passed(700);
+      }
+      await passed(ON_MS);
+      for (const track of microphone.getTracks()) track.stop();
+    } catch (error) {
+      console.log(`WRONG ${error.message ?? error}`);
+    }
+    bar.hidden = true;
+  }
+</script>
+</html>

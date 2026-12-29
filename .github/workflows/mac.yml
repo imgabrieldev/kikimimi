@@ -1,0 +1,26 @@
+# What listens to Slack only runs on a Mac, and nobody has to have one for that: GitHub lends it.
+name: mac
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  huddle:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      # The tests make sounds and videos with it too.
+      - run: brew install --quiet ffmpeg
+      - run: cargo test -p recorder-core
+      - run: scripts/mac-huddle.sh "$RUNNER_TEMP/huddles"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: huddles
+          path: ${{ runner.temp }}/huddles
