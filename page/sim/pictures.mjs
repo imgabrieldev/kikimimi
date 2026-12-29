@@ -111,7 +111,9 @@ async function stage(browserPage) {
     const said = whole ? review(seconds) : talk(people, first, seconds, seed);
     const lines = said.map(({ who, from, to, text }) => ({ start: from * 1000, end: to * 1000, speaker: who, is_self: who === ME, text }));
     await writeFile(join(own, "transcript.json"), JSON.stringify({ lines }));
-    await writeFile(join(own, "events.jsonl"), "");
+    // Its log says who wrote it down, once there is a word out of its sound in it.
+    const [{ start: at, end, text }] = lines, speech = { others: [{ start: at, end, text }], user: [] };
+    await writeFile(join(own, "events.jsonl"), `${JSON.stringify({ kind: "speech", t: start + seconds * 1000, speech, by: "apple" })}\n`);
     await writeFile(join(own, "recording.json"), JSON.stringify({ id, code, title, started_at: start, duration: seconds * 1000, state: "finished", tracks, tiles, seekable: true, video_due: false }));
   }
   await writeFile(join(folder, "settings.json"), JSON.stringify({ own_name: ME, record_automatically: true, backup_folder: "", caption_language: "en-US", look: "system", language: null }));
