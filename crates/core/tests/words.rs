@@ -107,9 +107,9 @@ impl<T: Transcriber + 'static> Bench<T> {
             store: self.store.as_ref(),
             catalog: self.catalog.as_ref(),
             clock: self.clock.as_ref(),
-            transcriber: self.transcriber.as_ref(),
+            transcribers: &[(Engine::Parakeet, self.transcriber.as_ref())],
         };
-        let wishes = Wishes { by: Engine::Parakeet, spoken: "pt-BR", own_name: "Davi Melo", language };
+        let wishes = Wishes { spoken: "pt-BR", own_name: "Davi Melo", language };
         write_down(&ports, id, &wishes, go_on)
     }
 

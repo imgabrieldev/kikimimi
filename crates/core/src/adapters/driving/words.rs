@@ -65,6 +65,25 @@ impl Work {
     }
 }
 
+/// Who writes down a call and who a huddle, as things are now, and how far each of them is. ⚠️ It is asked for before the
+/// work is looked at, and never while somebody has that in hand.
+struct Scribes([Option<(Engine, Readiness)>; 2]);
+
+impl Scribes {
+    fn of(&self, id: &RecordingId) -> Option<(Engine, Readiness)> {
+        self.0[usize::from(is_huddle(id))]
+    }
+
+    /// Nobody is to listen to it.
+    fn leave(&self, id: &RecordingId) -> bool {
+        self.of(id).is_none()
+    }
+
+    fn can_begin(&self, id: &RecordingId) -> bool {
+        self.of(id).is_some_and(|(_, readiness)| readiness == Readiness::Ready)
+    }
+}
+
 pub struct Words {
     ports: WordsPorts,
     /// What is spoken where the computer is, until the user says it.
@@ -108,18 +127,28 @@ impl Words {
         self.transcriber(engine).readiness(&self.choice().spoken)
     }
 
-    /// What writes down a call, or a huddle. `None` for a call that is left with what Meet wrote.
-    fn engine(&self, is_huddle: bool) -> Option<Engine> {
+    /// What is to write down a call, or a huddle, as far as this computer can. `None` for a call that is left with what
+    /// Meet wrote.
+    fn wished(&self, is_huddle: bool) -> Option<Engine> {
         let has_apple = || !matches!(self.readiness(Engine::Apple), Readiness::Cannot(_));
         self.choice().scribe.engine(is_huddle, has_apple)
     }
 
-    fn engine_of(&self, id: &RecordingId) -> Option<Engine> {
-        self.engine(is_huddle(id))
+    /// What does it now. While macOS does not get what its own needs, it is as if this computer had none. Without a
+    /// network it waits for that.
+    fn engine(&self, is_huddle: bool) -> Option<Engine> {
+        let is_refused = |(why, _): &(Trouble, EpochMs)| matches!(why, Trouble::Other { .. });
+        if self.wished(is_huddle) == Some(Engine::Apple)
+            && self.work().not_fetched.get(&Engine::Apple).is_some_and(is_refused)
+        {
+            return self.choice().scribe.engine(is_huddle, || false);
+        }
+        self.wished(is_huddle)
     }
 
-    fn can_begin(&self, id: &RecordingId) -> bool {
-        self.engine_of(id).is_some_and(|engine| self.readiness(engine) == Readiness::Ready)
+    fn scribes(&self) -> Scribes {
+        let of = |is_huddle| self.engine(is_huddle).map(|engine| (engine, self.readiness(engine)));
+        Scribes([of(false), of(true)])
     }
 
     fn is_in_a_call(&self) -> bool {
@@ -144,7 +173,7 @@ impl Words {
             let work = self.work();
             work.wanted.contains(id) || work.is_writing(id)
         };
-        is_wanted && self.can_begin(id)
+        is_wanted && self.scribes().can_begin(id)
     }
 
     /// Wants the words of a recording that ended, when they are still to be written down. Every recording comes by here
@@ -158,28 +187,33 @@ impl Words {
         if !recording.is_ok_and(|recording| recording.state == RecordingState::Finished && recording.words_due) {
             return;
         }
-        if self.engine_of(id).is_none() {
-            // When this cannot be noted it is asked again the next time.
-            let _ = leave(self.ports.store.as_ref(), id);
-            return;
-        }
         work.wanted.push(id.clone());
         drop(work);
         self.told(id);
     }
 
-    /// The user chose something else, and some of those that wait have nobody for them any more.
-    fn let_go(&self) {
-        let left: Vec<_> = {
-            let mut work = self.work();
-            let (wanted, left) = work.wanted.drain(..).partition(|id| self.engine_of(id).is_some());
-            work.wanted = wanted;
-            left
-        };
-        for id in left {
-            let _ = leave(self.ports.store.as_ref(), &id);
-            self.told(&id);
+    /// Leaves the calls that nobody is to listen to with what Meet wrote down, and says how many there were.
+    fn let_go(&self, scribes: &Scribes, wishes: &Wishes, after: &dyn Fn(&RecordingId)) -> usize {
+        let left: Vec<_> = self.work().wanted.extract_if(.., |id| scribes.leave(id)).collect();
+        for id in &left {
+            // When there is no room for it now, it is done when the app is opened again.
+            let _ = leave(&self.write_ports(&[]), id, wishes);
+            self.told(id);
+            after(id);
         }
+        left.len()
+    }
+
+    fn write_ports<'a>(&'a self, transcribers: &'a [(Engine, &'a dyn Transcriber)]) -> WritePorts<'a> {
+        let WordsPorts { store, catalog, clock, .. } = &self.ports;
+        WritePorts { store: store.as_ref(), catalog: catalog.as_ref(), clock: clock.as_ref(), transcribers }
+    }
+
+    /// Who writes it down, and who does when that goes wrong. Nothing is fetched for that.
+    fn one_after_the_other(&self, by: Engine) -> Vec<(Engine, &dyn Transcriber)> {
+        let has_another = by == Engine::Apple && self.readiness(Engine::Parakeet) == Readiness::Ready;
+        let another = has_another.then_some(Engine::Parakeet);
+        [by].into_iter().chain(another).map(|engine| (engine, self.transcriber(engine))).collect()
     }
 
     /// For a recording that was deleted. What is being written down of it stops.
@@ -192,17 +226,15 @@ impl Words {
     /// Writes down the next one, and `after` hears which it was when there is nothing more to wait for. `false` when there
     /// was none that could be written down.
     pub fn turn(&self, own_name: &str, language: Language, after: &dyn Fn(&RecordingId)) -> bool {
-        self.let_go();
-        let Some((id, by)) = self.next() else { return false };
-        let WordsPorts { store, catalog, clock, .. } = &self.ports;
-        let ports = WritePorts {
-            store: store.as_ref(),
-            catalog: catalog.as_ref(),
-            clock: clock.as_ref(),
-            transcriber: self.transcriber(by),
-        };
-        let wishes = Wishes { by, spoken: &self.choice().spoken, own_name, language };
-        let done = write_down(&ports, &id, &wishes, &|share| self.hear(&id, share));
+        let spoken = self.choice().spoken;
+        let wishes = Wishes { spoken: &spoken, own_name, language };
+        let scribes = self.scribes();
+        if self.let_go(&scribes, &wishes, after) > 0 {
+            return true;
+        }
+        let Some((id, by)) = self.next(&scribes) else { return false };
+        let ports = self.one_after_the_other(by);
+        let done = write_down(&self.write_ports(&ports), &id, &wishes, &|share| self.hear(&id, share));
         if done == Err(TranscriberError::Stopped) {
             return true;
         }
@@ -217,28 +249,29 @@ impl Words {
         true
     }
 
-    fn next(&self) -> Option<(RecordingId, Engine)> {
+    fn next(&self, scribes: &Scribes) -> Option<(RecordingId, Engine)> {
         if self.is_in_a_call() {
             return None;
         }
         let mut work = self.work();
-        let next = self.ready(&work)?;
+        let next = self.ready(&work, scribes)?;
         let id = work.wanted.remove(next);
-        let by = self.engine_of(&id)?;
         work.now = Some((id.clone(), 0));
+        let (by, _) = scribes.of(&id)?;
         Some((id, by))
     }
 
-    fn ready(&self, work: &Work) -> Option<usize> {
+    fn ready(&self, work: &Work, scribes: &Scribes) -> Option<usize> {
         // Its files are made ready to be played when it ends, and it waits for that.
         let is_whole = |id: &RecordingId| self.ports.store.load(id).is_ok_and(|recording| recording.seekable);
-        work.wanted.iter().rposition(|id| self.can_begin(id) && is_whole(id))
+        work.wanted.iter().rposition(|id| scribes.can_begin(id) && is_whole(id))
     }
 
     /// Whether one is being written down, or could be at once.
     pub fn is_at_work(&self) -> bool {
+        let scribes = self.scribes();
         let work = self.work();
-        work.now.is_some() || self.ready(&work).is_some()
+        work.now.is_some() || self.ready(&work, &scribes).is_some()
     }
 
     /// Notes how far it is. `false` when nobody wants it any more. The work goes on when this is answered, and that is
@@ -268,7 +301,7 @@ impl Words {
     fn is_needed(&self, engine: Engine, are_recorded: &dyn Fn(bool) -> bool) -> bool {
         // One that was recorded waits for its words also when no more of them are wanted.
         let are_awaited = |huddles| self.work().wanted.iter().any(|id| is_huddle(id) == huddles);
-        let is_its = |huddles| self.engine(huddles) == Some(engine);
+        let is_its = |huddles| [self.wished(huddles), self.engine(huddles)].contains(&Some(engine));
         [false, true].into_iter().any(|huddles| (are_recorded(huddles) || are_awaited(huddles)) && is_its(huddles))
     }
 
@@ -348,25 +381,24 @@ impl Words {
 
     /// How it is with the words of a recording: on their way, or not. `none` for one that has all it will have.
     pub fn of(&self, id: &RecordingId) -> Value {
-        let (after_the_call, can_begin) = (self.is_in_a_call(), self.can_begin(id));
+        let (after_the_call, scribes) = (self.is_in_a_call(), self.scribes());
         let work = self.work();
+        // One that nobody is to listen to has all it will have in a moment.
+        let is_wanted = work.wanted.contains(id) && !scribes.leave(id);
         match &work.now {
             Some((now, share)) if now == id && after_the_call => json!({ "is": "after_the_call", "share": share }),
             Some((now, share)) if now == id => json!({ "is": "writing", "share": share }),
-            _ if work.wanted.contains(id) && !can_begin => json!({ "is": "fetching" }),
-            _ if work.wanted.contains(id) && after_the_call => json!({ "is": "after_the_call", "share": 0 }),
-            _ if work.wanted.contains(id) => json!({ "is": "waiting" }),
+            _ if is_wanted && !scribes.can_begin(id) => json!({ "is": "fetching" }),
+            _ if is_wanted && after_the_call => json!({ "is": "after_the_call", "share": 0 }),
+            _ if is_wanted => json!({ "is": "waiting" }),
             _ => {
                 work.failed.get(id).map_or_else(|| json!({ "is": "none" }), |why| json!({ "is": "failed", "why": why }))
             }
         }
     }
 
-    /// The user wants it once more.
+    /// The user wants it once more, by whoever does it now. A call that is left with its captions goes back to them.
     pub fn again(&self, id: &RecordingId) -> Result<(), StorageError> {
-        if self.engine_of(id).is_none() {
-            return Err(StorageError::Broken("Meet has written it down already".into()));
-        }
         order(self.ports.store.as_ref(), id)?;
         self.work().failed.remove(id);
         self.enlist(id);
