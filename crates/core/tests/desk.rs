@@ -24,7 +24,7 @@ use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::account::AccountId;
 use recorder_core::domain::feed::TrackMedia;
-use recorder_core::domain::huddle::{Heard, Side, Sighting, Tile, Window};
+use recorder_core::domain::huddle::{Caught, Heard, Side, Sighting, Tile, Window};
 use recorder_core::domain::language::Language;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::{Channel, ChannelId, Outbox, Secret, Service, Trouble};
@@ -637,7 +637,7 @@ fn there_are_no_huddles_while_the_user_wants_none() {
 /// Slack's app is there, and the user allows some of what is needed.
 fn allowed(sound: Leave) -> MemoryHuddles {
     let huddles = MemoryHuddles::default();
-    huddles.allow(Access { slack: true, sound, microphone: Leave::Given, names: Leave::Unknown });
+    huddles.allow(Access { slack: true, sound, microphone: Leave::Given, ..Access::default() });
     huddles
 }
 
@@ -661,15 +661,15 @@ fn the_screens_learn_what_huddles_still_need() {
     huddles.allow(Access { slack: false, sound: Leave::Refused, ..Access::default() });
     let b = Found { huddles, transcriber: Some(transcriber.clone()), ..Found::default() }.open();
     let expected = json!({
-        "can": true, "slack": false, "sound": "refused", "microphone": "unknown", "names": "unknown",
+        "can": true, "slack": false, "sound": "refused", "microphone": "unknown", "names": "unknown", "picture": "unknown",
         "words": { "is": "missing", "megabytes": 672 },
     });
     assert_eq!(b.ask("huddles", Value::Null).unwrap(), expected);
-    for need in ["sound", "names", "microphone"] {
+    for need in ["sound", "names", "microphone", "picture"] {
         b.ask("allow-huddles", json!({ "need": need })).unwrap();
     }
     assert!(b.ask("allow-huddles", json!({ "need": "screen" })).is_err());
-    assert_eq!(b.huddles.asked_for(), [Need::Sound, Need::Names, Need::Microphone]);
+    assert_eq!(b.huddles.asked_for(), [Need::Sound, Need::Names, Need::Microphone, Need::Picture]);
 }
 
 #[test]
@@ -797,11 +797,11 @@ impl HuddleFeed for Slow {
         self.slack.listen();
     }
 
-    fn heard(&self) -> Vec<Heard> {
-        self.slack.heard()
+    fn caught(&self) -> Caught {
+        self.slack.caught()
     }
 
-    fn stop(&self) -> Vec<Heard> {
+    fn stop(&self) -> Caught {
         self.closes.fetch_add(1, Ordering::SeqCst);
         drop(self.in_use.lock().unwrap());
         self.slack.stop()

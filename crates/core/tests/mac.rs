@@ -13,7 +13,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use recorder_core::adapters::driven::huddle_feed::mac::MacHuddles;
-use recorder_core::domain::huddle::{Heard, Side, Sighting, Tile, Window};
+use recorder_core::domain::huddle::{Caught, Heard, Side, Sighting, Tile, Window};
 use recorder_core::ports::driven::huddle_feed::HuddleFeed;
 
 const TONE_HZ: f64 = 440.0;
@@ -36,9 +36,9 @@ fn listen(slack: &MacHuddles, seconds: usize) -> Vec<Heard> {
     let mut heard = Vec::new();
     for _ in 0..seconds {
         rest(1000);
-        heard.extend(slack.heard());
+        heard.extend(slack.caught().heard);
     }
-    heard.extend(slack.stop());
+    heard.extend(slack.stop().heard);
     heard
 }
 
@@ -129,7 +129,7 @@ fn stopping_comes_back_soon_and_leaves_room_for_another_time() {
         let began = Instant::now();
         slack.stop();
         assert!(began.elapsed() < Duration::from_millis(1900), "{:?} in time {time}", began.elapsed());
-        assert_eq!(slack.heard(), []);
+        assert_eq!(slack.caught(), Caught::default());
     }
     assert!(listen(&slack, 3).iter().any(|heard| heard.side == Side::Others));
 }

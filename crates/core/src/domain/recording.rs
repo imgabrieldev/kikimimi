@@ -6,6 +6,7 @@ use super::civil::utc;
 use super::feed::TrackMedia;
 use super::huddle::Side;
 use super::meeting::{MeetingCode, UNNAMED_HUDDLE};
+use super::video::Size;
 use super::{EpochMs, OffsetMs};
 
 /// When a picture changes hands, the page can read the next one's name over it for a moment.
@@ -94,12 +95,18 @@ impl Track {
         Self { name, media, mime: format!("{SAMPLES}{rate}"), offset, width: 0, height: 0, bytes: 0, end: offset }
     }
 
+    /// A film of the huddle's window.
+    pub fn of_window(name: String, size: Size, offset: OffsetMs) -> Self {
+        let (width, height) = (size.width, size.height);
+        Self { name, media: TrackMedia::Window, mime: "video/mp4".into(), offset, width, height, bytes: 0, end: offset }
+    }
+
     /// Whose side it is, when it has only one.
     pub fn side(&self) -> Option<Side> {
         match self.media {
             TrackMedia::OthersSound => Some(Side::Others),
             TrackMedia::OwnSound => Some(Side::User),
-            TrackMedia::Sound | TrackMedia::Camera | TrackMedia::OwnCamera => None,
+            TrackMedia::Sound | TrackMedia::Camera | TrackMedia::OwnCamera | TrackMedia::Window => None,
         }
     }
 

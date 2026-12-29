@@ -12,7 +12,7 @@ use super::speaker::read_speaker;
 use super::speech::{Speech, Word};
 use super::transcript::Transcript;
 use super::turns::{lines, whose};
-use super::video::{joined, Stretch};
+use super::video::{joined, Size, Stretch};
 use super::{EpochMs, OffsetMs};
 
 /// How long the sign that somebody speaks can be away and still be the same one. Slack drops it between two words.
@@ -44,6 +44,27 @@ pub struct Heard {
     /// How many samples make a second.
     pub rate: u32,
     pub samples: Vec<i16>,
+}
+
+/// A piece of a film of the huddle's window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// Which film it goes on with. There is another one after the window was out of sight.
+    pub film: usize,
+    /// When the first picture of that film was there.
+    pub from: EpochMs,
+    /// How far the film goes with this piece.
+    pub to: EpochMs,
+    pub size: Size,
+    /// What comes next in its file.
+    pub bytes: Vec<u8>,
+}
+
+/// What came of a huddle since the last time. Each side and each film is in its order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Caught {
+    pub heard: Vec<Heard>,
+    pub shown: Vec<Shown>,
 }
 
 /// Somebody's place in a huddle's window.
