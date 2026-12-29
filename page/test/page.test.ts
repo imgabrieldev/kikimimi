@@ -17,9 +17,22 @@ function bench(t: TestContext, options: MeetOptions = {}) {
     fileOf: (track) => (track === null ? undefined : "camera-00"),
     stop: async () => void (call.stopped += 1),
   };
-  const app = { tell: async (event: FeedEvent) => void told.push(event), piece: async () => {} };
+  const portraits: string[][] = [];
+  const app = {
+    tell: async (event: FeedEvent) => void told.push(event),
+    piece: async () => {},
+    portrait: async (...given: string[]) => void portraits.push(given),
+  };
   const connections = { connected: () => call.connected, any: () => call.connected || call.broken };
-  const page = new MeetPage(document, app, connections, () => recorder, window.MutationObserver);
+  const page = new MeetPage(document, app, connections, () => recorder, window.MutationObserver, async (_, address) => {
+    if (address.includes("broken")) throw new Error("no such picture");
+    return `drawn ${address}`;
+  });
+  // Nothing has a size here. As far as it matters, each picture is in the middle of its tile.
+  window.HTMLElement.prototype.getBoundingClientRect = function () {
+    const [left, side] = this.tagName === "IMG" ? [40, 80] : [0, 160];
+    return new window.DOMRect(left, left, side, side);
+  };
   const seconds = (n: number) => {
     for (let i = 0; i < n; i += 1) {
       t.mock.timers.tick(1000);
@@ -27,7 +40,14 @@ function bench(t: TestContext, options: MeetOptions = {}) {
     }
   };
   const take = (kind: FeedEvent["kind"]) => told.splice(0).filter((e) => e.kind === kind);
-  return { page, fake, document, call, told, seconds, take };
+  /** In the call, and recorded. */
+  const record = async () => {
+    call.connected = true;
+    fake.join();
+    page.begin();
+    await changes();
+  };
+  return { page, fake, document, call, told, portraits, seconds, take, record };
 }
 
 const changes = () => new Promise<void>((done) => setImmediate(done));
@@ -117,6 +137,72 @@ describe("the page", () => {
     }
   });
 
+  it("tells of a tile that went, once, and of who comes back", async (t) => {
+    const b = bench(t);
+    b.fake.addPerson(ANA);
+    b.fake.addPerson(BIA);
+    await b.record();
+    b.seconds(2);
+    b.take("tile");
+    const last = Date.now();
+    b.fake.removePerson(ANA.id);
+    b.seconds(4);
+    assert.deepEqual(b.take("tile_gone"), [], "Meet can be moving it");
+    b.seconds(20);
+    assert.deepEqual(b.take("tile_gone"), [{ kind: "tile_gone", t: last, participant: ANA.id }], "and it went when it was last seen");
+    b.fake.addPerson(ANA);
+    b.seconds(1);
+    assert.deepEqual(b.take("tile").map((e) => e.kind === "tile" && e.name), ["Ana Lima"]);
+    b.fake.removePerson(ANA.id);
+    b.seconds(3);
+    b.fake.addPerson(ANA);
+    b.seconds(20);
+    assert.deepEqual(b.told.filter((e) => e.kind.startsWith("tile")), [], "it was only moved");
+  });
+
+  it("says of nobody that they left when all the tiles are gone at once", async (t) => {
+    const b = bench(t);
+    b.fake.addPerson(ANA);
+    await b.record();
+    b.seconds(2);
+    const tiles = b.document.querySelector("main")!;
+    const all = [...tiles.children];
+    tiles.replaceChildren();
+    b.seconds(30);
+    tiles.append(all[0]!);
+    b.seconds(2);
+    tiles.append(...all);
+    b.seconds(10);
+    assert.deepEqual(b.take("tile_gone"), []);
+  });
+
+  it("gives the picture of who has no camera, once in each recording", async (t) => {
+    const b = bench(t);
+    const at = (name: string) => `https://lh3.googleusercontent.com/a/${name}=s96-c`;
+    b.fake.addPerson({ ...ANA, portrait: at("ana") });
+    b.fake.addPerson({ ...BIA, portrait: at("broken") });
+    for (let recording = 0; recording < 2; recording += 1) {
+      await b.record();
+      assert.deepEqual(b.portraits, [], "it can still be of who sat there before");
+      b.seconds(5);
+      await changes();
+      assert.deepEqual(b.portraits.splice(0), [["Ana Lima", `drawn ${at("ana")}`]]);
+      assert.equal(b.told.splice(0).some((e) => e.kind === "problem"), false, "nothing is said of the other one");
+      await b.page.end();
+    }
+  });
+
+  it("does not give one's picture under the name of whoever sat there before", async (t) => {
+    const b = bench(t);
+    const at = (name: string) => `https://lh3.googleusercontent.com/a/${name}`;
+    b.fake.addPerson({ ...ANA, portrait: at("bia") });
+    await b.record();
+    b.document.querySelector("img")!.src = at("ana");
+    b.seconds(3);
+    await changes();
+    assert.deepEqual(b.portraits, [["Ana Lima", `drawn ${at("ana")}`]]);
+  });
+
   it("says that it cannot see the microphone's button while Meet hides its toolbar", async (t) => {
     const b = bench(t, { captionsOn: true });
     b.call.connected = true;
@@ -191,6 +277,13 @@ describe("the bridge", () => {
     assert.equal(asked.length, 3);
     assert.deepEqual(asked[2], ["feed_piece", { track: "sound", seq: 7, data: "AQID" }]);
     await assert.rejects(tauri({}).piece("sound", 0, new Uint8Array()));
+  });
+
+  it("gives a picture by itself, and not as an event", async () => {
+    const asked: unknown[] = [];
+    const invoke = async (...given: unknown[]) => void asked.push(given);
+    await tauri({ __TAURI_INTERNALS__: { invoke } }).portrait("Ana", "AQID");
+    assert.deepEqual(asked, [["feed_portrait", { name: "Ana", data: "AQID" }]]);
   });
 
   it("writes base64 for pieces longer than one call can spread", () => {

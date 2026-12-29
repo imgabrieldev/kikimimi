@@ -10,6 +10,8 @@ export type FeedEvent =
   | { kind: "captions_state"; t: number; on: boolean }
   | { kind: "caption_language"; t: number; language: string; set: boolean }
   | { kind: "tile"; t: number; participant: string; name: string; track?: string }
+  /** A tile that was told is not in the page any more. `t` is when it was last seen there. */
+  | { kind: "tile_gone"; t: number; participant: string }
   /** `null` when Meet's button is not in the page. */
   | { kind: "microphone"; t: number; muted: boolean | null }
   | { kind: "track_started"; t: number; track: string; media: Media; mime: string; width: number; height: number }
@@ -21,6 +23,8 @@ export type FeedEvent =
 export interface App {
   tell(event: FeedEvent): Promise<void>;
   piece(track: string, seq: number, bytes: Uint8Array): Promise<void>;
+  /** The picture of somebody without a camera, in base64. It is no event: what is told of a call is written in its log. */
+  portrait(name: string, data: string): Promise<void>;
 }
 
 type Invoke = (command: string, payload: unknown) => Promise<unknown>;
@@ -46,6 +50,9 @@ export function tauri(window: { __TAURI_INTERNALS__?: { invoke: Invoke } }): App
     },
     async piece(track, seq, bytes) {
       await invoke("feed_piece", { track, seq, data: base64(bytes) });
+    },
+    async portrait(name, data) {
+      await invoke("feed_portrait", { name, data });
     },
   };
 }

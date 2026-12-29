@@ -53,6 +53,8 @@ export interface MeetOptions {
 export interface Person {
   id: string;
   name: string;
+  /** Where their picture is, for who has one. */
+  portrait?: string;
 }
 
 export class FakeMeet {
@@ -127,13 +129,15 @@ export class FakeMeet {
   }
 
   addPerson(person: Person, stream: MediaStream | null = null): void {
-    const tile = this.#el("div", { "data-participant-id": person.id });
+    const tile = this.#el("div", { "data-participant-id": person.id, style: "position: relative; width: 320px; height: 240px" });
     const pin = this.#el("button");
     pin.append(this.#el("span", {}, this.words.pin(person.name)));
     const video = this.#el("video", { autoplay: "", playsinline: "" }) as HTMLVideoElement;
     // Never by its own sound: the call's sound has players of its own.
     video.muted = true;
     if (stream !== null) video.srcObject = stream;
+    const place = "position: absolute; left: 120px; top: 80px; width: 80px; height: 80px";
+    if (person.portrait) tile.append(this.#el("img", { src: person.portrait, style: place }));
     const shown = person.id === this.me.id ? this.words.you : person.name;
     // Every tile has a menu of its own, with the icon of the call's.
     tile.append(this.#iconButton("more_vert"), pin, video, this.#icon("keep"), this.#el("span", {}, shown), this.#el("div"));

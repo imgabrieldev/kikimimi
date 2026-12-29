@@ -3,7 +3,7 @@
  * side in a frame of its own, where the recorder's script does not run. Nothing leaves the computer.
  */
 import { FakeMeet, type Language } from "./meet.ts";
-import { ANA, BIA, CAIO, FLASH_EVERY_MS, FLASH_MS, LOOKS, ME, STEPS, type Step } from "./script.ts";
+import { ANA, BIA, CAIO, DUDA, FLASH_EVERY_MS, FLASH_MS, LOOKS, ME, STEPS, type Step } from "./script.ts";
 
 interface Far {
   answer(offer: RTCSessionDescriptionInit): Promise<{ answer: RTCSessionDescriptionInit; mids: Record<string, string> }>;
@@ -152,6 +152,7 @@ async function nearSide(query: URLSearchParams): Promise<void> {
   while (connection.connectionState !== "connected") await sleep(50);
   fake.addPerson(ANA, pictures.get(ANA.id));
   fake.addPerson(BIA, pictures.get(BIA.id));
+  fake.addPerson(DUDA);
   fake.setPicture(fake.me.id, new MediaStream([mine]));
   fake.join();
   window.simJoinedAt = Date.now();
@@ -161,6 +162,7 @@ async function nearSide(query: URLSearchParams): Promise<void> {
     else if (step.do === "drop") fake.dropRow(step.row);
     else if (step.do === "redraw") fake.redraw();
     else if (step.do === "toolbar") fake.setToolbar(step.shown);
+    else if (step.do === "gone") fake.removePerson(step.who.id);
     else if (step.do === "seat") {
       far.wear(BIA.id, CAIO.id);
       fake.removePerson(BIA.id);
