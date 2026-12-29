@@ -7,6 +7,7 @@ pub mod caption;
 pub mod civil;
 pub mod echo;
 pub mod export;
+pub mod faces;
 pub mod feed;
 pub mod fragments;
 pub mod huddle;
