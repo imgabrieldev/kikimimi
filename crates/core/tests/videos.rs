@@ -9,6 +9,7 @@ use recorder_core::adapters::driven::downloads::MemoryDownloads;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::videos::{Videos, VideosPorts};
+use recorder_core::domain::faces::faces;
 use recorder_core::domain::feed::FeedEvent;
 use recorder_core::domain::huddle::{Sighting, Tile, Window};
 use recorder_core::domain::language::Language::Portuguese;
@@ -228,6 +229,9 @@ fn the_user_is_silent_in_it_while_nobody_heard_them() {
     let voice = |id| b.maker.made.lock().unwrap()[id].own_voice.clone();
     assert_eq!(voice(&call.id), [Stretch { from: 5 * MINUTE - 800, to: 15 * MINUTE }]);
     assert_eq!(voice(&huddle.id), [Stretch { from: 9500, to: 12_300 }], "to the end of what was heard");
+    let heard = Transcript { lines: vec![own(10_000, 12_300)] };
+    let seen = faces(&b.kept(&huddle), &b.store.events(&huddle.id).unwrap(), &heard, "Davi");
+    assert_eq!(b.maker.made.lock().unwrap()[&huddle.id].faces, seen, "nor is it shown that they spoke");
 }
 
 #[test]

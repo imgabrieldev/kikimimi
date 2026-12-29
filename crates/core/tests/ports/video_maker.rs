@@ -5,6 +5,7 @@ use std::process::Command;
 
 use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
+use recorder_core::domain::faces::Face;
 use recorder_core::domain::feed::TrackMedia;
 use recorder_core::domain::outbox::Trouble;
 use recorder_core::domain::recording::{Recording, Track};
@@ -31,21 +32,36 @@ fn call() -> Recording {
     call.duration = LENGTH;
     call.tracks = vec![track("sound"), camera("camera-00", 0, LENGTH), camera("camera-01", 2000, 5000)];
     call.name_tile(0, "camera-00", "Ana");
+    call.name_tile(2500, "camera-01", "Bia");
     call
 }
 
+/// Somebody who is there all along.
+fn face(name: &str, speaks: &[(i64, i64)]) -> Face {
+    let speaks = speaks.iter().map(|(from, to)| Stretch { from: *from, to: *to }).collect();
+    Face {
+        name: name.into(),
+        is_user: name == "Davi",
+        here: vec![Stretch { from: 0, to: LENGTH }],
+        speaks,
+        picture: None,
+    }
+}
+
 fn order<'a>(call: &'a Recording, plan: &'a Plan, own_voice: &'a [Stretch]) -> VideoOrder<'a> {
-    VideoOrder { recording: call, own_name: "Davi", when: "Friday, 11:30", own_voice, plan }
+    VideoOrder { recording: call, own_name: "Davi", faces: &[], when: "Friday, 11:30", own_voice, plan }
 }
 
 fn contract(maker: &dyn VideoMaker) {
     assert!(maker.can_make());
+    let people = [face("Ana", &[(1000, 2000)]), face("Bia", &[(3000, 6000)]), face("Davi", &[])];
+    let order = |call, plan| VideoOrder { faces: &people, ..order(call, plan, &[]) };
     let (call, whole) = (call(), Stretch { from: 0, to: LENGTH });
     let mut plan = plan(whole, MIB);
     plan.parts = vec![Stretch { from: 0, to: 4000 }, Stretch { from: 4000, to: LENGTH }];
     let heard = std::cell::RefCell::new(Vec::new());
     let made = maker
-        .make(&order(&call, &plan, &[]), &|share| {
+        .make(&order(&call, &plan), &|share| {
             heard.borrow_mut().push(share);
             true
         })
@@ -61,7 +77,7 @@ fn contract(maker: &dyn VideoMaker) {
     other.id = recording("bbb-bbbb-bbb", 0).id;
     for stop_at in [0, 1] {
         let count = std::cell::Cell::new(0);
-        let stopped = maker.make(&order(&other, &plan, &[]), &|_| {
+        let stopped = maker.make(&order(&other, &plan), &|_| {
             count.set(count.get() + 1);
             count.get() <= stop_at
         });
@@ -114,7 +130,16 @@ impl Bench {
     }
 
     fn make(&self, call: &Recording, plan: &Plan, own_voice: &[Stretch]) -> Vec<PathBuf> {
-        let made = self.maker.make(&order(call, plan, own_voice), &|_| true).unwrap();
+        self.made(&order(call, plan, own_voice))
+    }
+
+    /// The whole call in one file, with these people.
+    fn with_faces(&self, call: &Recording, faces: &[Face]) -> PathBuf {
+        self.made(&VideoOrder { faces, ..order(call, &whole(), &[]) }).remove(0)
+    }
+
+    fn made(&self, order: &VideoOrder) -> Vec<PathBuf> {
+        let made = self.maker.make(order, &|_| true).unwrap();
         let on_disk = |content| match content {
             Content::OnDisk(path) => path,
             Content::Here(_) => panic!("a video is not held in memory"),
@@ -156,6 +181,27 @@ fn colour(video: &Path, seconds: f64, x: f64, y: f64) -> &'static str {
     }
 }
 
+/// The red, green and blue of one dot of a picture that is 1280 wide.
+struct Still(Vec<u8>);
+
+impl Still {
+    fn of(video: &Path, seconds: f64) -> Self {
+        let (file, at) = (video.to_str().unwrap(), seconds.to_string());
+        Self(ffmpeg(&["-ss", &at, "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]))
+    }
+
+    fn is(&self, x: usize, y: usize, colour: [u8; 3]) -> bool {
+        let dot = &self.0[(y * 1280 + x) * 3..][..3];
+        dot.iter().zip(colour).all(|(is, should)| is.abs_diff(should) < 24)
+    }
+}
+
+/// The app's accent, and what is behind a face.
+const ACCENT: [u8; 3] = [177, 176, 255];
+const TILE: [u8; 3] = [36, 35, 60];
+/// The circles of the first three.
+const ROUNDS: [[u8; 3]; 3] = [[252, 158, 180], [131, 195, 255], [233, 179, 100]];
+
 /// How loud a tone is from one second of a video to another.
 fn loudness(video: &Path, tone: f64, from: f64, to: f64) -> f64 {
     let raw = ffmpeg(&["-i", video.to_str().unwrap(), "-ac", "1", "-ar", "8000", "-f", "f32le", "-"]);
@@ -189,6 +235,52 @@ fn the_cameras_that_are_on_share_the_picture() {
         assert_eq!([colour(video, both, 0.25, 0.4), colour(video, both, 0.75, 0.4)], ["Ana", "Bia"], "{both}");
         assert_eq!(colour(video, both, 0.5, 0.05), "nobody");
     }
+}
+
+#[test]
+fn who_has_no_camera_is_a_face_where_it_was_and_who_speaks_has_a_border() {
+    let bench = Bench::new();
+    let faces = [face("Ana", &[(1000, 3000)]), face("Bia", &[(4000, 6000)])];
+    let video = &bench.with_faces(&call(), &faces);
+    assert!((length(video) - 8.0).abs() < 0.1, "{}", length(video));
+    // Bia is the tile at the right, 634 by 356 at 642,182. Her circle is as high as the tile's middle.
+    for (at, is_face) in [(1.5, true), (1.9, true), (2.1, false), (4.9, false), (5.1, true), (7.8, true)] {
+        let still = Still::of(video, at);
+        assert_eq!(still.is(959 - 60, 360, ROUNDS[1]), is_face, "{at}");
+        assert_eq!(still.is(680, 220, TILE), is_face, "{at}");
+        assert_eq!(still.is(959 - 60, 360, [0, 0, 254]), !is_face, "her camera is on: {at}");
+        assert!(still.is(321, 360, [254, 0, 0]), "Ana is all along where she was: {at}");
+    }
+    let border = |at: f64, x: usize| Still::of(video, at).is(x, 360, ACCENT);
+    let [ana, bia] = [6, 644];
+    assert_eq!([0.8, 1.4, 2.5, 3.4].map(|at| border(at, ana)), [false, true, true, false], "on a camera");
+    assert_eq!([3.8, 4.4, 5.5, 6.4].map(|at| border(at, bia)), [false, true, true, false], "a camera, then a face");
+    assert!(!border(2.5, bia) && !border(5.5, ana), "and only whoever speaks has one");
+}
+
+#[test]
+fn a_call_without_a_camera_has_everybodys_face() {
+    let bench = Bench::new();
+    let mut call = call();
+    call.tracks.truncate(1);
+    let picture = |name: &str| Some(name.to_string());
+    let people = [
+        Face { picture: picture("ana.jpg"), ..face("Ana", &[(1000, 7000)]) },
+        Face { picture: picture("bia.png"), ..face("Bia", &[]) },
+        Face { picture: picture("gone.png"), ..face("Caio", &[]) },
+    ];
+    let size = ["-f", "lavfi", "-i", "color=0x20A040:s=96x96", "-frames:v", "1"];
+    ffmpeg(&[&size[..], &[bench.file("ana.jpg").to_str().unwrap()]].concat());
+    std::fs::write(bench.file("bia.png"), b"not a picture").unwrap();
+    let video = &bench.with_faces(&call, &people);
+    let still = Still::of(video, 4.0);
+    // Three tiles of 634 by 354: two above, and one in the middle under them. A circle is 154 wide.
+    let rounds = [(321, 181), (959, 181), (640, 539)];
+    let round = |i: usize, colour| still.is(rounds[i].0 - 60, rounds[i].1, colour);
+    assert!(round(0, [32, 160, 64]), "Ana's own picture");
+    assert!(round(1, ROUNDS[1]) && round(2, ROUNDS[2]), "and initials for one that cannot be read, or is not there");
+    assert!(still.is(6, 181, ACCENT) && !Still::of(video, 7.5).is(6, 181, ACCENT));
+    assert!(Still::of(video, 7.5).is(6, 181, TILE), "nothing of the border is left on a picture that stands still");
 }
 
 #[test]

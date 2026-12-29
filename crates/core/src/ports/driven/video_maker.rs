@@ -1,4 +1,5 @@
 use super::Content;
+use crate::domain::faces::Face;
 use crate::domain::outbox::Trouble;
 use crate::domain::recording::{Recording, RecordingId};
 use crate::domain::video::{Plan, Stretch};
@@ -8,7 +9,9 @@ pub struct VideoOrder<'a> {
     pub recording: &'a Recording,
     /// What the user's own tile is called.
     pub own_name: &'a str,
-    /// When the call was. It stands where no camera is on.
+    /// Who was there and when they spoke. It is who is in sight without a camera, and whose tile has the border.
+    pub faces: &'a [Face],
+    /// When the call was. It stands where nobody is in sight.
     pub when: &'a str,
     /// When their microphone may be heard. It is silent the rest of the time.
     pub own_voice: &'a [Stretch],
@@ -22,7 +25,7 @@ pub enum VideoError {
     Stopped,
 }
 
-/// Makes one video of a recording's sound and cameras.
+/// Makes one video of a recording's sound, its cameras and the faces of who has none.
 pub trait VideoMaker: Send + Sync {
     /// Whether this computer has what it takes.
     fn can_make(&self) -> bool;

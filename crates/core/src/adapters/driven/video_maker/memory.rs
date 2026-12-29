@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use crate::domain::faces::Face;
 use crate::domain::outbox::Trouble;
 use crate::domain::recording::RecordingId;
 use crate::domain::video::{Plan, Stretch};
@@ -24,6 +25,7 @@ pub struct MemoryVideoMaker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     pub plan: Plan,
+    pub faces: Vec<Face>,
     pub own_voice: Vec<Stretch>,
     pub when: String,
 }
@@ -59,8 +61,9 @@ impl VideoMaker for MemoryVideoMaker {
             return Err(VideoError::Failed(why));
         }
         let mut made = self.made.lock().expect("the videos' lock");
-        let VideoOrder { recording, own_voice, when, plan, .. } = order;
-        let asked = Made { plan: (*plan).clone(), own_voice: own_voice.to_vec(), when: when.to_string() };
+        let VideoOrder { recording, faces, own_voice, when, plan, .. } = order;
+        let (faces, own_voice) = (faces.to_vec(), own_voice.to_vec());
+        let asked = Made { plan: (*plan).clone(), faces, own_voice, when: when.to_string() };
         made.insert(recording.id.clone(), asked);
         let size = order.plan.limit.min(MOST_BYTES) as usize;
         Ok(order.plan.parts.iter().map(|_| Content::Here(vec![0; size])).collect())

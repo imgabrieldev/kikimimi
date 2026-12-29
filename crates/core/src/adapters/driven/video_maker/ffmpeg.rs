@@ -1,12 +1,13 @@
 //! One video out of a recording's files, made by `ffmpeg`:
 //!
 //! ```text
-//! sound files ─ ffmpeg ─ voice.flac ───────────────────────────────┐
-//! the cameras of a shot ─ ffmpeg ─ pictures ─ with names ─ ffmpeg ─┴─ one file of the video
+//! sound files ─ ffmpeg ─ voice.flac ──────────────────────────────────────────────────┐
+//! the cameras of a shot ─ ffmpeg ─ pictures ─ with faces, names and borders ─ ffmpeg ─┴─ one file of the video
 //! ```
 //!
 //! What is in the picture, and when, is the domain's. Each shot has a process of its own, so a camera that comes or goes
 //! upsets nothing else, and every picture is counted here on its way: the count is what keeps it in step with the sound.
+//! What stands still in a shot is drawn once. Only the borders are drawn on each picture.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -20,11 +21,14 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::borders::{strength, Border};
+use super::faces::{self, Portrait, PORTRAIT};
 use super::labels::{self, Stamp};
+use super::paint::Patch;
 use crate::adapters::driven::ffmpeg::{other, seconds, Ffmpeg, Tools};
 use crate::adapters::driven::recording_store::folder::only_for_the_owner;
 use crate::domain::feed::TrackMedia;
-use crate::domain::mosaic::{shots, Look, Picture, Shot};
+use crate::domain::mosaic::{shots, Look, Place, Shot, Shows, Tile};
 use crate::domain::outbox::Trouble;
 use crate::domain::recording::{RecordingId, Track};
 use crate::domain::video::{Size, Stretch, AHEAD_SECONDS, PICTURES_A_SECOND, SOUND_BITS};
@@ -37,7 +41,7 @@ const PICTURE: &str = "v:0";
 const SOUND: &str = "a:0";
 const VOICE: &str = "voice.flac";
 
-/// How dark it is where there is no camera, as the light of a dot and as a colour.
+/// How dark it is where there is nobody, as the light of a dot and as a colour.
 const GROUND_LIGHT: u8 = 26;
 const GROUND: &str = "0x0C0C0C";
 const NO_COLOUR: u8 = 128;
@@ -111,6 +115,19 @@ impl Tools {
         let quiet = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         quiet.status().is_ok_and(|status| status.success())
     }
+
+    /// Somebody's picture, whatever its size and format are. `None` for one that cannot be read.
+    fn portrait(&self, path: &Path) -> Option<Portrait> {
+        let mut command = self.ffmpeg();
+        let filter = format!(
+            "scale={PORTRAIT}:{PORTRAIT}:force_original_aspect_ratio=increase:out_color_matrix=bt709:out_range=tv,\
+             crop={PORTRAIT}:{PORTRAIT}"
+        );
+        command.arg("-i").arg(path).args(["-frames:v", "1", "-vf", &filter]);
+        command.args(["-f", "rawvideo", "-pix_fmt", "yuv444p", "pipe:1"]);
+        let made = command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        Portrait::of(made.stdout).filter(|_| made.status.success())
+    }
 }
 
 fn read_probe(said: &Value) -> Option<Probed> {
@@ -140,6 +157,8 @@ struct Job<'a> {
     shots: Vec<Shot>,
     /// Where each camera's file begins, by its name.
     starts: BTreeMap<String, OffsetMs>,
+    /// The pictures of those who are in sight without a camera, by their place among the faces.
+    portraits: BTreeMap<usize, Portrait>,
     go_on: &'a dyn Fn(u32) -> bool,
     /// Pictures written so far, of all the files.
     done: Cell<u64>,
@@ -171,9 +190,18 @@ impl<'a> Job<'a> {
             looks.insert(track.name.clone(), Look::of(probed.size, length, &probed.pictures));
             starts.insert(track.file_name(), probed.start);
         }
-        let shots = shots(order.recording, &looks, order.own_name, order.plan.frame);
+        let shots = shots(order.recording, &looks, order.faces, order.own_name, order.plan.frame);
+        let mut portraits = BTreeMap::new();
+        for (who, face) in order.faces.iter().enumerate() {
+            let is_theirs = |tile: &Tile| tile.shows == Shows::Face && tile.who == Some(who);
+            let picture = face.picture.as_ref().filter(|_| shots.iter().any(|shot| shot.tiles.iter().any(is_theirs)));
+            if !go_on(0) {
+                return Err(VideoError::Stopped);
+            }
+            portraits.extend(picture.and_then(|picture| tools.portrait(&recording.join(picture))).map(|it| (who, it)));
+        }
         let all = order.plan.parts.iter().map(|part| count(*part)).sum();
-        Ok(Self { tools, order, recording, work, shots, starts, go_on, done: Cell::new(0), all })
+        Ok(Self { tools, order, recording, work, shots, starts, portraits, go_on, done: Cell::new(0), all })
     }
 
     fn run(&self) -> Result<Vec<Content>, VideoError> {
@@ -281,26 +309,29 @@ impl<'a> Job<'a> {
         command
     }
 
-    /// The pictures of one shot, each with its names, into the file that is being made.
+    /// The pictures of one shot, each with its faces, names and borders, into the file that is being made.
     fn shoot(&self, shot: &Shot, pictures: Range<u64>, encoder: &mut Ffmpeg) -> Result<(), VideoError> {
         let frame = self.order.plan.frame;
-        let stamps = self.stamps(shot);
-        let stamped = |picture: &mut [u8]| stamps.iter().for_each(|(stamp, x, y)| stamp.put(picture, frame, *x, *y));
-        let mut cameras = if shot.pictures.is_empty() {
+        let (faces, stamps, borders) = (self.faces(shot), self.stamps(shot), self.borders(shot));
+        let dressed = |picture: &mut [u8]| {
+            faces.iter().for_each(|(face, place)| face.put(picture, frame, place.x as usize, place.y as usize));
+            stamps.iter().for_each(|(stamp, x, y)| stamp.put(picture, frame, *x, *y));
+        };
+        let mut cameras = if films(shot).next().is_none() {
             None
         } else {
             let mut command = self.cameras(shot, &pictures);
             Some(Ffmpeg::start(command.stdin(Stdio::null()).stdout(Stdio::piped())).map_err(broken)?)
         };
         let mut picture = ground(frame);
-        stamped(&mut picture);
-        let mut next = vec![0; picture.len()];
-        for _ in pictures {
+        dressed(&mut picture);
+        let (mut next, mut lit) = (vec![0; picture.len()], vec![0; picture.len()]);
+        for number in pictures {
             if let Some(ffmpeg) = &mut cameras {
                 let process = &mut ffmpeg.running.0;
                 if process.stdout.as_mut().expect("it was asked for").read_exact(&mut next).is_ok() {
                     std::mem::swap(&mut picture, &mut next);
-                    stamped(&mut picture);
+                    dressed(&mut picture);
                 } else if process.wait().map_err(broken)?.success() {
                     // It had a little less than it said. The last picture stays.
                     cameras = None;
@@ -308,8 +339,19 @@ impl<'a> Job<'a> {
                     return Err(VideoError::Failed(ffmpeg.why()));
                 }
             }
+            let at = moment_of(number);
+            let lights = borders.iter().map(|(border, speaks)| (border, strength(speaks, at)));
+            let lights: Vec<_> = lights.filter(|(_, strength)| *strength > 0).collect();
+            let shown = if lights.is_empty() {
+                &picture
+            } else {
+                // On a copy: the picture may be the last one, and then it stays for the next too.
+                lit.copy_from_slice(&picture);
+                lights.iter().for_each(|(border, strength)| border.put(&mut lit, *strength));
+                &lit
+            };
             let into = encoder.running.0.stdin.as_mut().expect("it was asked for");
-            into.write_all(&picture).map_err(|_| VideoError::Failed(encoder.why()))?;
+            into.write_all(shown).map_err(|_| VideoError::Failed(encoder.why()))?;
             self.done.set(self.done.get() + 1);
             if self.done.get().is_multiple_of(u64::from(PICTURES_A_SECOND)) {
                 self.may_go_on()?;
@@ -320,10 +362,10 @@ impl<'a> Job<'a> {
 
     /// The cameras of a shot in their places, one raw picture after another.
     fn cameras(&self, shot: &Shot, pictures: &Range<u64>) -> Command {
-        let begin = (pictures.start * 1000 / u64::from(PICTURES_A_SECOND)) as OffsetMs;
+        let begin = moment_of(pictures.start);
         let mut command = self.tools.ffmpeg();
-        for picture in &shot.pictures {
-            let at = picture.at + begin - shot.from - self.starts[&picture.file];
+        for (file, at, _) in films(shot) {
+            let at = at + begin - shot.from - self.starts[file];
             if at > 0 {
                 // From the whole picture before it, and not only from there: a shared screen where nothing moves can go
                 // long without another, and the one it had is still what it shows.
@@ -331,7 +373,7 @@ impl<'a> Job<'a> {
             } else {
                 command.args(["-itsoffset", &seconds(-at)]);
             }
-            command.args(["-threads", "1", "-reinit_filter", "0", "-i"]).arg(self.recording.join(&picture.file));
+            command.args(["-threads", "1", "-reinit_filter", "0", "-i"]).arg(self.recording.join(file));
         }
         command.args(["-filter_complex", &cameras_graph(shot, self.order.plan.frame), "-map", "[out]"]);
         command.args(["-frames:v", &(pictures.end - pictures.start).to_string()]);
@@ -339,11 +381,39 @@ impl<'a> Job<'a> {
         command
     }
 
-    /// Whose each picture is, and when the call was where there is none.
+    /// The tiles without a camera, whole and with their names.
+    fn faces<'s>(&self, shot: &'s Shot) -> Vec<(Patch, &'s Place)> {
+        let drawn = |tile: &'s Tile| {
+            let place = &tile.place;
+            let size = Size { width: place.width, height: place.height };
+            let label = self.label(tile);
+            let below = label.as_ref().map_or(0, |(_, _, y)| (place.y + place.height) as usize - y);
+            let mut patch = match (&tile.shows, tile.who) {
+                (Shows::Face, Some(who)) => faces::face(size, below, who, &tile.name, self.portraits.get(&who)),
+                (Shows::More(count), _) => faces::more(size, *count),
+                _ => return None,
+            };
+            if let Some((name, x, y)) = label {
+                name.put(&mut patch.dots, size, x - place.x as usize, y - place.y as usize);
+            }
+            Some((patch, place))
+        };
+        shot.tiles.iter().filter_map(drawn).collect()
+    }
+
+    /// Of everybody who is in sight and known, with when they speak.
+    fn borders(&self, shot: &Shot) -> Vec<(Border, &'a [Stretch])> {
+        let of = |tile: &Tile| {
+            Some((Border::of(tile.place, self.order.plan.frame), &self.order.faces.get(tile.who?)?.speaks[..]))
+        };
+        shot.tiles.iter().filter_map(of).collect()
+    }
+
+    /// Whose each camera is, and when the call was where nobody is in sight.
     fn stamps(&self, shot: &Shot) -> Vec<(Stamp, usize, usize)> {
         let Size { width, height } = self.order.plan.frame;
         let (width, height) = (width as usize, height as usize);
-        if shot.pictures.is_empty() {
+        if shot.tiles.is_empty() {
             let middle = |all: usize, own: usize| (all - own) / 4 * 2;
             let when = labels::line(self.order.when, height as f32 / 16.0, width * 3 / 4);
             let placed = |line: Stamp| {
@@ -352,16 +422,19 @@ impl<'a> Job<'a> {
             };
             return when.into_iter().map(placed).collect();
         }
+        shot.tiles.iter().filter(|tile| film(tile).is_some()).filter_map(|tile| self.label(tile)).collect()
+    }
+
+    /// The name of a tile, and where it is in the picture.
+    fn label(&self, tile: &Tile) -> Option<(Stamp, usize, usize)> {
+        let (place, height) = (tile.place, self.order.plan.frame.height as usize);
         let letters = (height as f32 / 34.0).max(14.0);
-        let margin = height / 180 * 2;
-        let named = |picture: &Picture| {
-            let place = picture.place;
-            let name = labels::name(&picture.name, letters, (place.width as usize).checked_sub(2 * margin)?)?;
-            let y = (place.y + place.height) as usize;
-            let y = y.checked_sub(name.height + margin).filter(|y| *y >= place.y as usize)?;
-            Some((name, place.x as usize + margin, y))
-        };
-        shot.pictures.iter().filter_map(named).collect()
+        // Clear of the border.
+        let margin = height / 120 * 2;
+        let name = labels::name(&tile.name, letters, (place.width as usize).checked_sub(2 * margin)?)?;
+        let y = (place.y + place.height) as usize;
+        let y = y.checked_sub(name.height + margin).filter(|y| *y >= place.y as usize)?;
+        Some((name, place.x as usize + margin, y))
     }
 
     /// Until it ends by itself, or nobody wants it any more.
@@ -391,6 +464,10 @@ fn broken(error: io::Error) -> VideoError {
 /// Which picture of the whole call is in sight at a moment of it.
 fn picture_at(at: OffsetMs) -> u64 {
     (at.max(0) as u64 * u64::from(PICTURES_A_SECOND) + 500) / 1000
+}
+
+fn moment_of(picture: u64) -> OffsetMs {
+    (picture * 1000 / u64::from(PICTURES_A_SECOND)) as OffsetMs
 }
 
 fn count(part: Stretch) -> u64 {
@@ -448,11 +525,22 @@ fn sum(terms: &[String]) -> String {
     }
 }
 
+/// The file of a tile's camera, the moment of it that the shot begins at, and its place.
+fn film(tile: &Tile) -> Option<(&String, OffsetMs, Place)> {
+    match &tile.shows {
+        Shows::Camera { file, at } => Some((file, *at, tile.place)),
+        Shows::Face | Shows::More(_) => None,
+    }
+}
+
+fn films(shot: &Shot) -> impl Iterator<Item = (&String, OffsetMs, Place)> {
+    shot.tiles.iter().filter_map(film)
+}
+
 fn cameras_graph(shot: &Shot, frame: Size) -> String {
     let mut graph =
         format!("color=c={GROUND}:s={}x{}:r={PICTURES_A_SECOND},format=yuv420p[on0]", frame.width, frame.height);
-    for (i, picture) in shot.pictures.iter().enumerate() {
-        let place = picture.place;
+    for (i, (_, _, place)) in films(shot).enumerate() {
         // With an opacity, though all of it is opaque: a phone that is turned gives another shape in the middle of a file,
         // and without one `ffmpeg` stretches it to the first.
         graph.push_str(&format!(

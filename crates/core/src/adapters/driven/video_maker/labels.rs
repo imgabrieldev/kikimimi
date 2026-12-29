@@ -1,7 +1,7 @@
 //! Names on the pictures, and a line where there is none. Drawn here, since not every build of `ffmpeg` can write.
 //! They go straight into the planes of a picture, whose colours have half the resolution of its light.
 
-use ab_glyph::{point, Font, FontRef, GlyphId, PxScale, ScaleFont};
+use ab_glyph::{point, Font, FontRef, GlyphId, PxScale, PxScaleFont, ScaleFont};
 
 use crate::domain::video::Size;
 
@@ -32,18 +32,54 @@ pub fn line(text: &str, letters: f32, widest: usize) -> Option<Stamp> {
     drawn(text, letters, 0.0, widest, 0.0)
 }
 
-fn drawn(text: &str, letters: f32, margin: f32, widest: usize, behind: f32) -> Option<Stamp> {
+/// A few letters in the middle of a square: how much of each dot they cover. Smaller where they would not fit.
+pub fn in_the_middle(text: &str, letters: f32, side: usize) -> Option<Vec<f32>> {
+    let fits = side as f32 * 0.8 / length(&font(letters), &fit(&font(letters), text, f32::INFINITY)?);
+    let font = font(letters * fits.min(1.0));
+    let glyphs = fit(&font, text, f32::INFINITY)?;
+    // In the middle by a capital, which nothing hangs from.
+    let capital = font.outline_glyph(font.glyph_id('H').with_scale(font.scale))?.px_bounds().height();
+    let corner = ((side as f32 - length(&font, &glyphs)) / 2.0, (side as f32 + capital) / 2.0);
+    Some(ink(&font, &glyphs, side, side, corner))
+}
+
+/// Whether the font has a letter for it.
+pub fn can_write(letter: char) -> bool {
+    font(1.0).glyph_id(letter).0 != 0
+}
+
+fn font(letters: f32) -> PxScaleFont<FontRef<'static>> {
     let font = FontRef::try_from_slice(FONT).expect("the font is part of the program");
-    let font = font.as_scaled(PxScale::from(letters));
+    font.into_scaled(PxScale::from(letters))
+}
+
+fn drawn(text: &str, letters: f32, margin: f32, widest: usize, behind: f32) -> Option<Stamp> {
+    let font = font(letters);
     let glyphs = fit(&font, text, widest as f32 - 2.0 * margin)?;
     let even = |n: f32| (n / 2.0).ceil() as usize * 2;
     let (width, height) = (even(length(&font, &glyphs) + 2.0 * margin), even(letters * 1.4));
     if width > widest {
         return None;
     }
+    let ink = ink(&font, &glyphs, width, height, (margin, (height as f32 + font.ascent() + font.descent()) / 2.0));
+    let mut stamp = Stamp { width, height, stays: Vec::new(), light: Vec::new() };
+    for (i, ink) in ink.into_iter().enumerate() {
+        let ground = behind * rounded(i % width, i / width, width, height, letters * 0.35);
+        stamp.stays.push(((1.0 - ground) * (1.0 - ink) * 255.0).round() as u8);
+        stamp.light.push((BLACK * ground * (1.0 - ink) + WHITE * ink).round() as u8);
+    }
+    Some(stamp)
+}
+
+/// How much of each dot of a rectangle the letters cover, from where their line begins.
+fn ink<F: Font>(
+    font: &PxScaleFont<F>,
+    glyphs: &[GlyphId],
+    width: usize,
+    height: usize,
+    (mut x, baseline): (f32, f32),
+) -> Vec<f32> {
     let mut ink = vec![0.0_f32; width * height];
-    let baseline = (height as f32 + font.ascent() + font.descent()) / 2.0;
-    let mut x = margin;
     for id in glyphs {
         if let Some(outline) = font.outline_glyph(id.with_scale_and_position(font.scale, point(x, baseline))) {
             let corner = outline.px_bounds().min;
@@ -55,24 +91,17 @@ fn drawn(text: &str, letters: f32, margin: f32, widest: usize, behind: f32) -> O
                 }
             });
         }
-        x += font.h_advance(id);
+        x += font.h_advance(*id);
     }
-    let mut stamp = Stamp { width, height, stays: Vec::new(), light: Vec::new() };
-    for (i, ink) in ink.into_iter().enumerate() {
-        let ground = behind * rounded(i % width, i / width, width, height, letters * 0.35);
-        stamp.stays.push(((1.0 - ground) * (1.0 - ink) * 255.0).round() as u8);
-        stamp.light.push((BLACK * ground * (1.0 - ink) + WHITE * ink).round() as u8);
-    }
-    Some(stamp)
+    ink
 }
 
 /// The letters that fit, with an ellipsis for the ones that do not.
-fn fit<F: Font>(font: &ab_glyph::PxScaleFont<F>, text: &str, widest: f32) -> Option<Vec<GlyphId>> {
+fn fit<F: Font>(font: &PxScaleFont<F>, text: &str, widest: f32) -> Option<Vec<GlyphId>> {
     let mut glyphs: Vec<GlyphId> = text.chars().map(|c| font.glyph_id(c)).filter(|id| id.0 != 0).collect();
     let blank = font.glyph_id(' ');
-    if glyphs.iter().all(|id| *id == blank) {
-        return None;
-    }
+    // What stood after it may be gone.
+    glyphs.truncate(glyphs.iter().rposition(|id| *id != blank)? + 1);
     if length(font, &glyphs) > widest {
         let more = font.glyph_id('…');
         while !glyphs.is_empty() && length(font, &glyphs) + font.h_advance(more) > widest {
@@ -83,7 +112,7 @@ fn fit<F: Font>(font: &ab_glyph::PxScaleFont<F>, text: &str, widest: f32) -> Opt
     Some(glyphs)
 }
 
-fn length<F: Font>(font: &ab_glyph::PxScaleFont<F>, glyphs: &[GlyphId]) -> f32 {
+fn length<F: Font>(font: &PxScaleFont<F>, glyphs: &[GlyphId]) -> f32 {
     glyphs.iter().map(|id| font.h_advance(*id)).sum()
 }
 
@@ -166,7 +195,7 @@ mod tests {
         for unknown in ["", "  ", "山田", "🎉"] {
             assert!(name(unknown, 14.0, 200).is_none(), "{unknown}");
         }
-        let (plain, party) = (name("Ana", 14.0, 200).unwrap(), name("Ana🎉", 14.0, 200).unwrap());
+        let (plain, party) = (name("Ana", 14.0, 200).unwrap(), name("Ana 🎉", 14.0, 200).unwrap());
         assert_eq!(plain.width, party.width);
         for known in ["João", "Žaneta", "Ολγα", "Юлия"] {
             assert!(name(known, 14.0, 200).unwrap().width > 30, "{known}");
