@@ -9,6 +9,7 @@ import { many, speak, t } from './language.js';
 import { Mosaic } from './mosaic.js';
 import { redraw, toSettings, write } from './parts.js';
 import { closePost, doingNow, hearPost, openPost, readSending } from './sending.js';
+import { tellUnsaved } from './unsaved.js';
 import { readUpdates, showUpdates, updates, whatCame } from './updates.js';
 import { drawFilm, fill, filming, hearVideo, paintTake, remember, take, tryAgain } from './video.js';
 import { $, av, avs, cap, clock, dayName, dayOf, el, hour, hue, ICON, inWords, isMe, listNames, longDay, low, ME, number, paintText, segs, span, weight } from './words.js';
@@ -450,8 +451,10 @@ function drawList() {
   $('no-hit').hidden = !(state.items.length > 0 && drawn === 0);
   $('lib-sum').textContent = state.items.length ? t('{recordings}, {length} in all', { recordings: howMany(state.items.length), length: span(total) }) : t('Nothing recorded yet');
 }
+/** An app that closes for a newer version opens it again. */
+const tellShown = () => { ask('showing', { id: state.current?.id ?? null }).catch(() => {}); };
 async function openRec(item, hit) {
-  state.current = item; state.view = 'rec'; state.opened = null;
+  state.current = item; tellShown(); state.view = 'rec'; state.opened = null;
   $('lib-list').hidden = true; $('lib-rec').hidden = false; $('main').scrollTop = 0;
   $('find').value = ''; calm();
   drawFilm(item);
@@ -481,7 +484,7 @@ function drawFaces(item) {
   none?.querySelector('.avs')?.remove();
   none?.prepend(avs(talk(item).people.map((p) => p.name), 6));
 }
-function closeRec() { player.close(); closePost(); state.view = 'list'; state.current = null; $('lib-rec').hidden = true; $('lib-list').hidden = false; }
+function closeRec() { player.close(); closePost(); state.view = 'list'; state.current = null; tellShown(); $('lib-rec').hidden = true; $('lib-list').hidden = false; }
 $('back').addEventListener('click', closeRec);
 function drawBackup() {
   const { backup, bytes } = state.current, size = { size: weight(bytes) };
@@ -712,6 +715,7 @@ async function drawSettings() {
   $('tongue').value = state.settings.language ?? '';
   $('own-name').value = state.settings.own_name;
   $('backup').value = state.settings.backup_folder;
+  tellUnsaved();
   const drives = await ask('drives').catch(() => []);
   $('drives').replaceChildren(...drives.filter((d) => d !== state.settings.backup_folder).map((folder) => {
     const b = el('button', 'gbtn', t('Use {folder}', { folder: folder.split('/').slice(-2).join(' › ') }));
@@ -755,6 +759,7 @@ state.settings = settings;
 shape(windowState.wide, windowState.pad, windowState.seq);
 drawNow(desk.now);
 show(windowState.tab, true);
+if (windowState.tab === 'library' && windowState.recording) see(windowState.recording);
 readSending();
 readHuddles();
 readUpdates().then(tellWhatCame);

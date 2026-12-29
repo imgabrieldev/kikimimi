@@ -1,11 +1,11 @@
 use std::fs;
 use std::path::Path;
 
-use recorder_core::domain::update::{Fault, Release};
+use recorder_core::domain::update::{Fault, May, Release};
 use recorder_core::ports::driven::updates::{UpdateError, Updates};
 
 use super::bench::{address, Bench, Made, Mood, LASTING};
-use super::version;
+use super::{in_front, version};
 
 const PART: usize = 3000;
 
@@ -186,6 +186,16 @@ fn what_an_update_before_this_one_left_is_erased_and_its_notes_stay() {
 }
 
 #[test]
+fn the_only_app_there_is_left_is_not_erased() {
+    let (bench, release) = ready();
+    let before = bench.home.join("before/Kikimimi.app");
+    fs::create_dir_all(before.parent().unwrap()).unwrap();
+    fs::rename(bench.app_folder(), &before).unwrap();
+    let _ = fetch(&bench, &release);
+    assert!(before.join("Contents/MacOS/Kikimimi").exists());
+}
+
+#[test]
 fn an_archive_with_anything_but_the_promised_app_in_it_is_refused() {
     let app = |change: &dyn Fn(&Bench, &mut Made)| {
         let bench = Bench::new();
@@ -231,7 +241,7 @@ fn an_archive_with_anything_but_the_promised_app_in_it_is_refused() {
     ] {
         assert_eq!(fetch(&bench, &release), failed(Fault::WrongFile), "{what}");
         assert!(!bench.home.join("new").exists(), "{what}");
-        assert!(bench.updates().put_in_place(&release, true).is_err(), "{what}");
+        assert!(bench.updates().put_in_place(&release, &in_front()).is_err(), "{what}");
     }
 }
 
@@ -289,14 +299,14 @@ fn an_app_that_is_not_installed_or_not_its_users_has_no_updates() {
     let (bench, release) = ready();
     let mut updates = bench.updates();
     updates.app = None;
-    assert!(!updates.can_update());
+    assert_eq!(updates.may(), May::Nothing);
     assert_eq!(updates.mine(), version(env!("CARGO_PKG_VERSION")));
-    assert!(updates.put_in_place(&release, true).is_err());
+    assert!(updates.put_in_place(&release, &in_front()).is_err());
     let updates = bench.updates();
-    assert!(updates.can_update());
+    assert_eq!(updates.may(), May::Replace);
     for folder in [bench.programs(), bench.app_folder()] {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
-        assert!(!updates.can_update(), "{folder:?}");
+        assert_eq!(updates.may(), May::Tell, "{folder:?}");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

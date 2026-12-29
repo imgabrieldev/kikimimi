@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Installs the app on a Mac with scripts/get-mac.sh and has it update itself, from a server on that Mac which answers as
 # GitHub does. The next version has to come by itself, one that does not start has to give way to the one before it and
-# not be tried again, and the one after that has to come all the same. At the end it is installed once more without the
-# tools of Apple's that few people have.
+# not be tried again, and the one after that has to come all the same. It comes back as it was: in front, behind another
+# app, or without its window. At the end it is installed once more without the tools of Apple's that few people have.
 #   scripts/mac-update.sh <folder for what came of it>
 # ⚠️ For a Mac that nobody uses, such as the ones that GitHub lends. It puts the app in /Applications, and a recording
 # where the user's are.
@@ -100,6 +100,13 @@ has_come() { [[ $(version) == "$1" ]] && has_started_again; }
 has_windows() {
   [[ $(osascript -e 'tell application "System Events" to tell process "Kikimimi" to count windows' 2>/dev/null) == "$1" ]]
 }
+in_front() { osascript -e 'tell application "System Events" to name of first process whose frontmost is true' || true; }
+is_in_front() { [[ $(in_front) == "$1" ]]; }
+# Where its window is, and how large.
+frame() {
+  osascript -e 'tell application "System Events" to tell process "Kikimimi" to get {position, size} of window 1' || true
+}
+has_said_that_it_opened() { [[ $(cat "$data/updates/opened" 2>/dev/null) == "$1" ]]; }
 # Every other copy of the app, and what it was unpacked from. Applications has several Xcodes, which take long to go
 # through.
 copies() {
@@ -122,10 +129,15 @@ within() {
   done
   echo "$what: after $((SECONDS - from)) s"
 }
+# What comes after the name goes to the app, which then is not to come to the front.
 start() {
   pkill -x Kikimimi || true
   sleep 3
-  open --stdout "$out/$1-app.txt" --stderr "$out/$1-app.txt" "$app"
+  if (($# > 1)); then
+    open -g --stdout "$out/$1-app.txt" --stderr "$out/$1-app.txt" "$app" --args "$2"
+  else
+    open --stdout "$out/$1-app.txt" --stderr "$out/$1-app.txt" "$app"
+  fi
   within 60 "$1: the app opens" is_running
   before=$(running)
   sleep 3
@@ -173,6 +185,7 @@ recorded=$(recording)
 release 0.3.0 starts
 start 0.3.0
 within 400 "0.3.0: the app is the new one" has_come 0.3.0
+within 30 "0.3.0: it is in front, as it was" is_in_front Kikimimi
 check 0.3.0 0.3.0
 if get > "$out/get-while-open.txt" 2>&1; then wrong "get-mac.sh went on while the app was open"; fi
 grep -q "Kikimimi is open" "$out/get-while-open.txt" || wrong "get-mac.sh did not say that the app is open"
@@ -190,23 +203,47 @@ sleep 200
 is_running || wrong "the app did not stay open"
 check not-again 0.3.0
 
+# Somebody works in another app, and the window is there to be seen beside it.
 release 0.5.0 starts
-start 0.5.0
+open -a TextEdit
+within 30 "0.5.0: another app is in front" is_in_front TextEdit
+start 0.5.0 --behind
+is_in_front TextEdit || wrong "0.5.0: $(in_front) came to the front when the app opened behind"
+osascript -e 'tell application "System Events" to tell process "Kikimimi"
+  set position of window 1 to {60, 80}
+  set size of window 1 to {900, 600}
+end tell' || wrong "0.5.0: its window could not be moved"
+was=$(frame)
+echo "0.5.0: its window is at $was"
 within 400 "0.5.0: the app is the new one" has_come 0.5.0
+within 60 "0.5.0: its window is back" has_windows 1
+sleep 5
+is_in_front TextEdit || wrong "0.5.0: $(in_front) took the keyboard from the app in front"
+[[ $(frame) == "$was" ]] || wrong "0.5.0: its window is at $(frame), and was at $was"
 check 0.5.0 0.5.0
 
-# How the app opens itself again when its window was closed.
+# Without its window. First whether the screens ask their first question there: an app that does not is taken for one
+# that did not start.
 pkill -x Kikimimi || wrong "the app was not open any more"
 sleep 3
-open -g "$app" --args --out-of-sight
-within 60 "out of sight: the app opens" is_running
-sleep 10
+rm -f "$data/updates/opened"
+printf 0.5.0 > "$data/updates/update"
+start out-of-sight --out-of-sight
+within 60 "out of sight: it says that it has opened" has_said_that_it_opened 0.5.0
 has_windows 0 || wrong "out of sight: there is a window"
-front=$(osascript -e 'tell application "System Events" to name of first process whose frontmost is true')
-echo "out of sight: in front is $front"
-[[ $front != Kikimimi ]] || wrong "out of sight: the app came to the front"
+is_in_front TextEdit || wrong "out of sight: $(in_front) came to the front"
 open "$app"
 within 30 "out of sight: a click in the Dock brings the window" has_windows 1
+
+# And an update that comes meanwhile, after two minutes in which nobody touched the Mac.
+release 0.6.0 starts
+start 0.6.0 --out-of-sight
+within 400 "0.6.0: the app is the new one" has_come 0.6.0
+within 180 "0.6.0: it stays" has_no_copies
+has_windows 0 || wrong "0.6.0: there is a window"
+[[ $(in_front) != Kikimimi ]] || wrong "0.6.0: the app came to the front"
+open "$app"
+check 0.6.0 0.6.0
 pkill -x Kikimimi || wrong "the app was not open any more"
 sleep 3
 

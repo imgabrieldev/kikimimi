@@ -25,9 +25,9 @@ use crate::domain::feed::{FeedEvent, TrackMedia};
 use crate::domain::language::Language;
 use crate::domain::pages::{Landed, Page};
 use crate::domain::recording::{Recording, RecordingId};
-use crate::domain::schedule::ScheduledMeeting;
+use crate::domain::schedule::{is_one_near, ScheduledMeeting};
 use crate::domain::settings::{Look, Settings};
-use crate::domain::update::Moment;
+use crate::domain::update::{Moment, Scene};
 use crate::ports::driven::account_pages::AccountPages;
 use crate::ports::driven::account_store::AccountStore;
 use crate::ports::driven::backup::Backup;
@@ -75,8 +75,8 @@ pub struct DeskPorts {
     pub slack: Arc<dyn Messenger>,
     pub updates: Arc<dyn Updates>,
     pub idle: Arc<dyn IdleTime>,
-    /// Whether the app's window is there to be seen, or will be in a moment.
-    pub in_sight: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// How the app's window is, or will be in a moment.
+    pub scene: Arc<dyn Fn() -> Scene + Send + Sync>,
     /// Ends the app, after what is being recorded is whole on the disk.
     pub quit: Arc<dyn Fn() + Send + Sync>,
     /// The computer's own. The user may choose another.
@@ -109,6 +109,8 @@ pub struct Desk {
     in_hand: AtomicUsize,
     /// Somebody listens to a recording. They need not touch anything for that.
     is_playing: AtomicBool,
+    /// A field of the screens has something in it that is not saved.
+    is_typing: AtomicBool,
     /// Wakes the threads that make, send, fetch and update.
     bells: Mutex<Vec<Sender<()>>>,
 }
@@ -194,14 +196,22 @@ impl Desk {
         let updating = UpdatingPorts {
             updates: ports.updates.clone(),
             tell: ports.tell.clone(),
-            in_sight: ports.in_sight.clone(),
+            scene: ports.scene.clone(),
             quit: ports.quit.clone(),
         };
-        let quiet = Moment { now: ports.clock.now(), in_a_call: false, at_work: false, untouched: None };
+        let quiet = Moment {
+            now: ports.clock.now(),
+            in_a_call: false,
+            at_work: false,
+            is_typing: false,
+            is_meeting_near: None,
+            untouched: None,
+        };
         let desk = Arc::new(Self {
             updating: Updating::new(updating, settings.update_by_itself, quiet),
             in_hand: AtomicUsize::new(0),
             is_playing: AtomicBool::new(false),
+            is_typing: AtomicBool::new(false),
             recorder: Mutex::new(LiveRecorder::new(live, settings.clone())),
             reception: Reception::new(reception, &settings.own_name),
             huddles: Huddles::new(of_huddles, settings.clone()),
@@ -503,8 +513,28 @@ impl Desk {
                 || self.videos.is_at_work()
                 || self.words.is_at_work()
                 || self.sending.is_at_work(),
+            is_typing: self.is_typing.load(Ordering::Relaxed),
+            is_meeting_near: self.is_meeting_near(),
             untouched: if is_playing { Some(0) } else { self.ports.idle.untouched() },
         }
+    }
+
+    /// `None` while the day is being read for the first time.
+    fn is_meeting_near(&self) -> Option<bool> {
+        let is_near = is_one_near(self.recorder.lock().expect("the recorder's lock").agenda(), self.ports.clock.now());
+        let is_known = is_near || self.ports.schedule.connected() || self.reception.has_read_the_day();
+        is_known.then_some(is_near)
+    }
+
+    /// The app went on without its window, and somebody brought that back.
+    pub fn opens_again(&self) {
+        self.updating.opens_again(&self.moment());
+        self.ring();
+    }
+
+    /// How the app was when it closed for this version, once.
+    pub fn last_scene(&self) -> Option<Scene> {
+        self.ports.updates.take_scene()
     }
 
     /// The user starts or stops a recording: the one of the call, or the huddle's where there is none of a call.
@@ -631,6 +661,10 @@ impl Desk {
                 self.is_playing.store(data["on"] == true, Ordering::Relaxed);
                 Ok(Value::Null)
             }
+            "typing" => {
+                self.is_typing.store(data["on"] == true, Ordering::Relaxed);
+                Ok(Value::Null)
+            }
             "huddles" => {
                 let mut state = self.huddles.state();
                 state["words"] = self.words.state();
@@ -651,7 +685,7 @@ impl Desk {
                 if let Some(answer) = self.at_reception(what, data) {
                     return Some(answer);
                 }
-                if let Some(answer) = self.updating.ask(what, &*self.ports.show) {
+                if let Some(answer) = self.updating.ask(what, data, self.ports.clock.now(), &*self.ports.show) {
                     self.ring();
                     return Some(Ok(answer));
                 }

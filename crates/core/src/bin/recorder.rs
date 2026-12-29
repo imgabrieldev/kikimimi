@@ -21,6 +21,7 @@ use recorder_core::adapters::driving::cli;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::adapters::driving::feed::{self, StandIns};
 use recorder_core::domain::language::{spoken, Language};
+use recorder_core::domain::update::{Scene, Sight};
 use recorder_core::ports::driven::transcriber::Transcriber;
 use serde_json::json;
 
@@ -57,7 +58,7 @@ fn desk(folder: &Path, stand_ins: &StandIns) -> Result<Arc<Desk>, String> {
         slack: Arc::new(elsewhere("SLACK_API").map_or_else(Slack::default, Slack::at)),
         updates: stand_ins.updates.clone(),
         idle: Arc::new(MemoryIdle::default()),
-        in_sight: Arc::new(|| true),
+        scene: Arc::new(|| Scene { sight: Sight::InFront, ..Scene::default() }),
         quit: Arc::new(|| feed::print(&json!({ "quit": null }))),
         backup_into: Box::new(move |target| Box::new(FolderBackup::new(&recordings, target))),
         show: Box::new(|address| feed::print(&json!({ "show": address }))),

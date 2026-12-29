@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::domain::update::{Came, Moment, Release, Step, UpdatePlan};
+use crate::domain::update::{Came, May, Moment, Release, Scene, Sight, Step, UpdatePlan};
+use crate::domain::EpochMs;
 use crate::ports::driven::updates::{UpdateError, Updates};
 
 /// How often it is looked at whether anything is still in the way of one that is about to be put in place.
@@ -17,15 +18,15 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 pub struct UpdatingPorts {
     pub updates: Arc<dyn Updates>,
     pub tell: Arc<dyn Fn(Value) + Send + Sync>,
-    /// Whether the app's window is there to be seen.
-    pub in_sight: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// How the app's window is.
+    pub scene: Arc<dyn Fn() -> Scene + Send + Sync>,
     /// Ends the app, for the newer one to open.
     pub quit: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub struct Updating {
     ports: UpdatingPorts,
-    can: bool,
+    may: May,
     plan: Mutex<UpdatePlan>,
     /// Until the user was told.
     came: Mutex<Option<Came>>,
@@ -40,9 +41,11 @@ pub struct Updating {
 impl Updating {
     pub fn new(ports: UpdatingPorts, by_itself: bool, moment: Moment) -> Self {
         let updates = &ports.updates;
-        let plan = UpdatePlan::new(updates.mine(), updates.fell_back(), by_itself, (ports.in_sight)());
+        let (may, opened) = (updates.may(), ((ports.scene)().sight != Sight::Out).then_some(moment.now));
+        let plan = UpdatePlan::new(updates.mine(), updates.fell_back(), by_itself, opened);
+        let plan = if may == May::Tell { plan.that_only_tells() } else { plan };
         Self {
-            can: updates.can_update(),
+            may,
             plan: Mutex::new(plan),
             came: Mutex::new(updates.came_of_the_last()),
             has_opened: AtomicBool::new(false),
@@ -65,7 +68,7 @@ impl Updating {
 
     /// Does the next thing there is to do. `false` when there is none.
     pub fn turn(&self, look: &dyn Fn() -> Moment) -> bool {
-        if !self.can || !self.has_opened.load(Ordering::Relaxed) {
+        if self.may == May::Nothing || !self.has_opened.load(Ordering::Relaxed) {
             return false;
         }
         let moment = look();
@@ -119,7 +122,7 @@ impl Updating {
 
     /// `false` when the app is about to end: there is nothing more to do in it.
     fn put_in_place(&self, release: &Release) -> bool {
-        match self.ports.updates.put_in_place(release, (self.ports.in_sight)()) {
+        match self.ports.updates.put_in_place(release, &(self.ports.scene)()) {
             Ok(()) => (self.ports.quit)(),
             Err(why) => {
                 self.plan().not_placed(why);
@@ -148,7 +151,8 @@ impl Updating {
         let plan = self.plan();
         json!({
             "mine": plan.mine(),
-            "can": self.can,
+            "can": self.may != May::Nothing,
+            "only_tells": self.may == May::Tell,
             "newest": plan.newer(),
             "how": plan.how(&moment),
             "window": plan.has_a_window(),
@@ -163,14 +167,20 @@ impl Updating {
         self.tell_what_is_new();
     }
 
+    pub fn opens_again(&self, moment: &Moment) {
+        self.plan().opens_again(moment);
+        self.tell_what_is_new();
+    }
+
     /// Answers a screen. `None` for a question that is not of this place.
-    pub fn ask(&self, what: &str, show: &dyn Fn(&str)) -> Option<Value> {
+    pub fn ask(&self, what: &str, data: &Value, now: EpochMs, show: &dyn Fn(&str)) -> Option<Value> {
         let updates = &self.ports.updates;
         match what {
             "updates" => return Some(self.state()),
             "look-for-updates" => self.plan().look_now(),
             "update-now" => self.plan().update_now(),
             "not-now" => self.plan().not_now(),
+            "update-seen" => self.plan().window_is_seen(data["on"] == true, now),
             "what-is-new" => {
                 let version = self.plan().newer().unwrap_or_else(|| updates.mine());
                 show(&updates.page_of(version));

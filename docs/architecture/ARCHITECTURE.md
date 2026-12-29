@@ -368,20 +368,29 @@ any program in the app's place.
 - **Nothing is cut.** A call, one that is about to be joined, a huddle, a recording that is being completed, a video,
   words, something on its way to a channel: the update waits for each. The desk counts what is between a call and the
   work that comes of it, so that there is no moment in which a recording is in neither.
-- **By itself** it is put in place ten seconds after the window at the opening said so, or when nobody touched the Mac
-  for two minutes. "Not now" leaves only the second. Somebody who plays a recording is there, whatever they touch.
+- **By itself** it is put in place after the window at the opening was seen for ten seconds, or when nobody touched the
+  Mac for two minutes. "Not now" leaves only the second. Somebody who plays a recording is there, whatever they touch.
+  To bring back a window that was closed is to open the app, and it is asked again.
+- **Some things only the user may cut:** a text that is typed and not saved, and the five minutes before and after the
+  beginning of a meeting of the day. By itself the app waits for them, and until the day was read once. "Update" does
+  not.
 - **It is signed here (D23),** by the `sign-mac.sh` of the app that runs, before it takes its place. When the signature
   would not be the same to macOS, the app stays as it is: the user would have to allow everything again. An app that is
   signed for one build alone asks after each update as it is, and takes one that is signed the same way.
+- **The two apps change places in one step** (`renamex_np` with `RENAME_SWAP`). When macOS refuses that, nothing was
+  moved, and the app goes on.
 - **Somebody outside of both sees to it that one of them opens.** The app writes a small script and starts it before
   anything is moved. It waits for the app to end and opens the new one, which has a minute to say that its screens asked
   their first question. If it does not, the script ends it, puts the old one back, opens that, and notes which version
   it was. The app does not take that one by itself again.
-- **It opens as it was.** With `--out-of-sight` it has no window until somebody clicks on it in the Dock, and it does
-  not come to the front.
+- **It opens as it was:** the window's place and size, the tab, and the recording whose page was open. Only an app that
+  had the keyboard comes to the front. With `--behind` its window is there and the keyboard stays where it is, and with
+  `--out-of-sight` it has no window until somebody clicks on it in the Dock. A full screen comes back only in front.
+  Where a player stood and how far a list was scrolled are not kept.
 
-**Rules out** an update of an app that is not in a folder its user can write to, and of one that runs from anywhere but
-an app's bundle. They show which version they are, and nothing else.
+**Rules out** an update of an app that its user may not change. It looks for a newer version all the same, and says that
+somebody else has to put it in place. A program that runs from anywhere but an app's bundle shows which version it is,
+and nothing else.
 
 The checksum guards against a download that broke. **Whoever can publish a release can put a program on the computer of
 everybody who has the app**, with all that they allowed it.
@@ -441,12 +450,15 @@ The app is in daily use, on real calls. What was measured was measured in the si
       speaks, a third of those words stands as the user's.
 - [ ] **No update was seen on a real Mac.** The renames, the script and the way back run in the tests on Linux, with
       stand-ins for `ditto`, `codesign` and `open`. What was only read in the sources of Tauri and tao is whether an app
-      that opens out of sight leaves the keyboard to the one in front.
+      that opens behind another or out of sight leaves the keyboard to the one in front. `scripts/mac-update.sh` looks
+      at all of it on a Mac that GitHub lends.
 - [ ] macOS may not let the app change what is in Applications ("App Management"). The app then says so and has a button
       for the right place in System Settings. What macOS itself shows at that moment was not seen.
-- [ ] The two apps change places in two steps. When the computer loses its power between them, there is no app in
-      Applications, and the old one is in `updates/before`.
+- [ ] The way back depends on the script. When it is ended in the minute that it waits, as by a restart of the Mac, a
+      new version that does not start stays. It also moves the two apps in two steps: when it is ended between them,
+      there is no app in Applications, and the old one is in `updates/before`. `scripts/get-mac.sh` repairs both.
 - [ ] An app that says it has opened and breaks after that is not taken back.
+- [ ] A window of a sign-in that was forgotten open keeps an update waiting.
 - [ ] What the user plays in Slack during a huddle, a voice message or a clip, is on the others' side of the sound. Its
       words stand as said by them, and leave with what is sent.
 - [ ] Two huddles with less than five seconds between them are one recording, and with less than 15 where nobody was in

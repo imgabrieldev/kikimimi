@@ -1635,6 +1635,7 @@ name = "kikimimi"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
+ "objc2-app-kit",
  "recorder-core",
  "serde_json",
  "sys-locale",

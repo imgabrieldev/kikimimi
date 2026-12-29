@@ -49,6 +49,7 @@ fn answer(app: &AppHandle, what: &str, data: &Value) -> Result<Value, String> {
     match what {
         "window" => return Ok(shell.state()),
         "tab" => shell::set_tab(app, data["tab"].as_str().unwrap_or(""), false),
+        "showing" => shell.shows(data["id"].as_str()),
         "viewport" => shell.measured(data["seq"].as_u64().unwrap_or(0), data["h"].as_f64().unwrap_or(0.0)),
         "open" | "join" | "new-call" | "meet-page" => {
             desk.ask(what, data).ok_or("nobody answers")??;

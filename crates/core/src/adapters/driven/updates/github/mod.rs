@@ -6,13 +6,15 @@
 //! Kikimimi-0.3.0.zip           all of it, and the right one
 //! new/Kikimimi.app             out of the archive, looked at and signed
 //! before/Kikimimi.app          the one that was in place, until the new one has opened
-//! helper.sh, done, opened      who opens the new one, and what that one waits for
+//! helper.sh, opened            who opens the new one, and what that one waits for
+//! scene                        how the app was when it closed for the new one
 //! update, fell-back            which version was put in place last, and which one did not start
 //! ```
 
 mod bundle;
 mod download;
 mod place;
+mod swap;
 
 use std::fs;
 use std::io;
@@ -20,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::domain::update::{Came, Fault, Release, Version};
+use crate::domain::update::{Came, Fault, May, Release, Scene, Version};
 use crate::ports::driven::updates::{UpdateError, Updates};
 
 /// Where the releases are. It is fixed when the app is built: whoever could change it later could put any program here.
@@ -32,13 +34,16 @@ const RELEASES: &str = match option_env!("KIKIMIMI_RELEASES") {
 const LEAVE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles";
 /// Says to an app that it was without its window when it closed, and opens that way again.
 pub const OUT_OF_SIGHT: &str = "--out-of-sight";
+/// The same of one whose window was there while the keyboard was another app's.
+pub const BEHIND: &str = "--behind";
 const BUNDLE: &str = "Kikimimi.app";
 
 const UPDATE: &str = "update";
 const OPENED: &str = "opened";
 const FELL_BACK: &str = "fell-back";
+const SCENE: &str = "scene";
 
-/// The programs of the system that this needs. A test has others in their place.
+/// What this needs of the system. A test has something else in its place.
 #[derive(Debug, Clone)]
 pub struct Tools {
     pub ditto: PathBuf,
@@ -47,6 +52,8 @@ pub struct Tools {
     pub bash: PathBuf,
     pub open: PathBuf,
     pub pgrep: PathBuf,
+    /// Gives two folders each other's place, in one step or not at all.
+    pub swap: fn(&Path, &Path) -> io::Result<()>,
 }
 
 impl Default for Tools {
@@ -59,6 +66,7 @@ impl Default for Tools {
             bash: "/bin/bash".into(),
             open: "/usr/bin/open".into(),
             pgrep: "/usr/bin/pgrep".into(),
+            swap: swap::swap,
         }
     }
 }
@@ -116,8 +124,12 @@ impl Updates for GithubUpdates {
         of_the_bundle.or_else(|| Version::parse(env!("CARGO_PKG_VERSION"))).expect("the app has a version")
     }
 
-    fn can_update(&self) -> bool {
-        self.app.as_deref().is_some_and(bundle::can_be_replaced)
+    fn may(&self) -> May {
+        match self.app.as_deref() {
+            None => May::Nothing,
+            Some(app) if bundle::can_be_replaced(app) => May::Replace,
+            Some(_) => May::Tell,
+        }
     }
 
     fn newest(&self) -> Result<Option<Release>, Fault> {
@@ -133,8 +145,15 @@ impl Updates for GithubUpdates {
         self.make_ready(release).map_err(UpdateError::Failed)
     }
 
-    fn put_in_place(&self, release: &Release, in_sight: bool) -> Result<(), Fault> {
-        place::put_in_place(self, release, in_sight)
+    fn put_in_place(&self, release: &Release, scene: &Scene) -> Result<(), Fault> {
+        place::put_in_place(self, release, scene)
+    }
+
+    fn take_scene(&self) -> Option<Scene> {
+        let path = self.home.join(SCENE);
+        let scene = fs::read(&path).ok()?;
+        let _ = fs::remove_file(path);
+        serde_json::from_slice(&scene).ok()
     }
 
     fn has_opened(&self) {

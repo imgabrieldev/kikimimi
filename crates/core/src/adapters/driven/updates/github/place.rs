@@ -6,18 +6,16 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 use super::bundle::{can_be_replaced, clear};
-use super::{broken, run, GithubUpdates, BUNDLE, FELL_BACK, OPENED, OUT_OF_SIGHT, UPDATE};
-use crate::domain::update::{Fault, Release};
+use super::{broken, run, GithubUpdates, BEHIND, BUNDLE, FELL_BACK, OPENED, OUT_OF_SIGHT, SCENE, UPDATE};
+use crate::domain::update::{Fault, Release, Scene, Sight};
 
 const HELPER: &str = "helper.sh";
 /// The rest of it. What it has to know stands before that.
 const HELPS: &str = include_str!("helper.sh");
-/// Both apps are where they belong. Without it the helper takes the change for one that was cut.
-const DONE: &str = "done";
 /// How often the helper looks, in a second.
 const LOOKS: u128 = 5;
 
-pub(super) fn put_in_place(updates: &GithubUpdates, release: &Release, in_sight: bool) -> Result<(), Fault> {
+pub(super) fn put_in_place(updates: &GithubUpdates, release: &Release, scene: &Scene) -> Result<(), Fault> {
     let app = updates.app()?;
     let new = updates.is_ready(release)?;
     if !can_be_replaced(app) {
@@ -25,13 +23,12 @@ pub(super) fn put_in_place(updates: &GithubUpdates, release: &Release, in_sight:
     }
     let before = updates.home.join("before").join(BUNDLE);
     clear(&updates.home.join("before")).map_err(broken)?;
-    for note in [DONE, OPENED] {
-        let _ = fs::remove_file(updates.home.join(note));
-    }
-    updates.note(UPDATE, release.version).map_err(broken)?;
-    let done = change(updates, app, &new, &before, release, in_sight);
+    let _ = fs::remove_file(updates.home.join(OPENED));
+    let done = change(updates, app, &new, &before, release, scene);
     if done.is_err() {
-        updates.forget();
+        for note in [UPDATE, SCENE] {
+            let _ = fs::remove_file(updates.home.join(note));
+        }
     }
     done
 }
@@ -42,15 +39,18 @@ fn change(
     new: &Path,
     before: &Path,
     release: &Release,
-    in_sight: bool,
+    scene: &Scene,
 ) -> Result<(), Fault> {
-    // Before anything is moved: if this app ends in the middle of it, the helper puts back what was there.
-    let mut helper = updates.start_helper(app, before, release, in_sight).map_err(broken)?;
-    let done = updates.exchange(app, new, before).and_then(|()| fs::write(updates.home.join(DONE), "").map_err(broken));
+    updates.note(UPDATE, release.version).map_err(broken)?;
+    let told = serde_json::to_vec(scene).map_err(io::Error::from).map_err(broken)?;
+    fs::write(updates.home.join(SCENE), told).map_err(broken)?;
+    // Before anything is moved: if this app ends in the middle of it, the helper opens whichever is in its place.
+    let mut helper = updates.start_helper(app, before, release, scene.sight).map_err(broken)?;
+    let done = updates.exchange(app, new, before);
     if done.is_err() {
+        // The app is where it was, and goes on.
         let _ = helper.kill();
         let _ = helper.wait();
-        updates.put_back(app, new, before);
     }
     done
 }
@@ -64,56 +64,41 @@ fn refused(error: io::Error) -> Fault {
 }
 
 impl GithubUpdates {
-    fn forget(&self) {
-        let _ = fs::remove_file(self.home.join(UPDATE));
-    }
-
+    /// The new one goes where the old one is, and the old one where it can come back from. At every moment one of them
+    /// is in the app's place, whole.
     fn exchange(&self, app: &Path, new: &Path, before: &Path) -> Result<(), Fault> {
-        self.carry(app, before)?;
-        self.carry(new, app)
+        fs::rename(new, before).map_err(broken)?;
+        let Err(error) = (self.tools.swap)(before, app) else { return Ok(()) };
+        fs::rename(before, new).map_err(broken)?;
+        if error.kind() == io::ErrorKind::CrossesDevices {
+            return self.exchange_copies(app, new, before);
+        }
+        Err(refused(error))
     }
 
-    /// Undoes as much of it as was done.
-    fn put_back(&self, app: &Path, new: &Path, before: &Path) {
-        if !before.exists() {
-            return;
+    /// Nothing moves from one disk to another in one step. So both are copied first, the new one to beside the app.
+    fn exchange_copies(&self, app: &Path, new: &Path, before: &Path) -> Result<(), Fault> {
+        let beside = app.with_extension("partial");
+        let _ = fs::remove_dir_all(&beside);
+        let done = self
+            .copy(app, before)
+            .and_then(|()| self.copy(new, &beside))
+            .and_then(|()| (self.tools.swap)(&beside, app).map_err(refused));
+        let _ = fs::remove_dir_all(&beside);
+        if done.is_ok() {
+            let _ = fs::remove_dir_all(new);
         }
-        if app.exists() && self.carry(app, new).is_err() {
-            return;
-        }
-        let _ = self.carry(before, app);
-    }
-
-    /// Moves an app in one step. From one disk to another there is no such step: then it is copied, and has its name when
-    /// it is whole.
-    fn carry(&self, from: &Path, to: &Path) -> Result<(), Fault> {
-        match fs::rename(from, to) {
-            Err(error) if error.kind() == io::ErrorKind::CrossesDevices => self.copy(from, to),
-            moved => moved.map_err(refused),
-        }
+        done
     }
 
     fn copy(&self, from: &Path, to: &Path) -> Result<(), Fault> {
-        let partial = to.with_extension("partial");
-        let _ = fs::remove_dir_all(&partial);
-        let copied = run(Command::new(&self.tools.ditto).arg(from).arg(&partial))
-            .and_then(|_| fs::rename(&partial, to).map_err(refused));
-        if copied.is_err() {
-            let _ = fs::remove_dir_all(&partial);
-            return copied;
-        }
-        fs::remove_dir_all(from).map_err(|error| {
-            // Some of it may be gone. What is in the copy goes back into it.
-            let _ = run(Command::new(&self.tools.ditto).arg(to).arg(from));
-            let _ = fs::remove_dir_all(to);
-            refused(error)
-        })
+        run(Command::new(&self.tools.ditto).arg(from).arg(to)).map(drop)
     }
 
     /// ⚠️ In a group of its own: when an app ends, the system ends everything that is left in its group.
-    fn start_helper(&self, app: &Path, before: &Path, release: &Release, in_sight: bool) -> io::Result<Child> {
+    fn start_helper(&self, app: &Path, before: &Path, release: &Release, sight: Sight) -> io::Result<Child> {
         let script = self.home.join(HELPER);
-        fs::write(&script, self.helper(app, before, release, in_sight))?;
+        fs::write(&script, self.helper(app, before, release, sight))?;
         let log = fs::File::create(self.home.join("log"))?;
         let mut shell = Command::new("/bin/sh");
         shell.arg(&script).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
@@ -122,10 +107,15 @@ impl GithubUpdates {
         shell.spawn()
     }
 
-    fn helper(&self, app: &Path, before: &Path, release: &Release, in_sight: bool) -> String {
+    fn helper(&self, app: &Path, before: &Path, release: &Release, sight: Sight) -> String {
         let of = |path: &Path| quoted(&path.to_string_lossy());
         let looks = (self.patience.as_millis() * LOOKS / 1000).max(1);
         let programs = app.join("Contents/MacOS");
+        let as_it_was = match sight {
+            Sight::InFront => "",
+            Sight::Behind => BEHIND,
+            Sight::Out => OUT_OF_SIGHT,
+        };
         [
             format!("app={}", of(app)),
             format!("before={}", of(before)),
@@ -136,8 +126,8 @@ impl GithubUpdates {
             format!("programs={}", quoted(&format!("{}/", literally(&programs.to_string_lossy())))),
             format!("version={}", release.version),
             format!("old={}", self.process),
-            format!("in_sight={}", if in_sight { "yes" } else { "no" }),
-            format!("out_of_sight={OUT_OF_SIGHT}"),
+            format!("as_it_was={as_it_was}"),
+            format!("behind={BEHIND}"),
             format!("looks={looks}"),
             format!("fell_back={}", of(&self.home.join(FELL_BACK))),
             HELPS.to_string(),

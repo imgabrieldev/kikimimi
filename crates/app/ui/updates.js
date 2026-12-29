@@ -7,23 +7,36 @@ import { fill } from './video.js';
 import { $, inWords } from './words.js';
 
 /** What the app last said of it, and what the card asks of the settings: whether the app may do it by itself. */
-export const updates = { mine: '', can: false, newest: null, how: { is: 'unknown' }, window: false, asked: false, by_itself: false, came: null, wanted: () => true };
+export const updates = { mine: '', can: false, only_tells: false, newest: null, how: { is: 'unknown' }, window: false, asked: false, by_itself: false, came: null, wanted: () => true };
 const win = $('update');
 /** The user wants to see how it goes, or has read what the window says. */
 let looks = false, read = false;
+/** Whether the app was told that its window is seen. The time to say no counts from then. */
+let isSeen = false;
 
 export const readUpdates = inTurn(async () => {
+  const before = updates.window;
   Object.assign(updates, await ask('updates'));
+  // The app was opened once more since somebody read it.
+  if (updates.window && !before) read = false;
   showUpdates();
 });
 export function showUpdates() {
-  drawWindow(); drawLine(); drawCard();
+  drawWindow(); tellWhetherSeen(); drawLine(); drawCard();
 }
 
 // ---- in words
 const isOf = (what) => updates.how.is === what;
 const isHere = () => t('Kikimimi {version} is here', { version: updates.newest });
-function waits() { return updates.how.for_a_call ? t('It waits for the call or the huddle to end.') : t('It waits until your recordings are ready.'); }
+const WAITS = {
+  call: t('It waits for the call or the huddle to end.'),
+  recordings: t('It waits until your recordings are ready.'),
+  text: t('It waits until you have saved what you typed.'),
+  meeting: t('It waits, because a meeting is about to begin.'),
+};
+const waits = () => WAITS[updates.how.for];
+/** Whether it waits only for as long as the user does not ask for it. */
+const isTheirs = () => isOf('waiting') && (updates.how.for === 'text' || updates.how.for === 'meeting');
 /** Why it did not work, and what comes next. */
 const FAULTS = {
   offline: t('There is no connection.'),
@@ -42,28 +55,41 @@ function fault() {
   const goesOn = at === 'looking' || (at === 'fetching' && updates.by_itself);
   return (FAULTS[why.kind] ?? inWords(why)) + ' ' + (goesOn ? t('The app tries again by itself.') : t('Click Update to try again.'));
 }
+/** What is wrong, or nothing. */
+function trouble() {
+  if (isOf('failed')) return fault();
+  return updates.only_tells && updates.newest !== null ? t('Kikimimi cannot change what is in Applications. Ask whoever installed it to update it, or install it again as the guide says.') : '';
+}
 
 // ---- the window
-/** Whether there is something to say in front of everything else. Where Meet's page is, only a strip of these screens is left. */
+/** Whether there is something to say in front of everything else. Where Meet's page is, only a strip of these screens is left, and what the user has just opened is not covered. */
 function isToSee() {
   const { tab } = document.body.dataset, isBehindMeet = tab === 'call' && document.body.classList.contains('onpage');
-  return updates.newest !== null && ((updates.window && !read) || looks) && !isBehindMeet;
+  const isInTheWay = isBehindMeet || document.querySelector('dialog[open]:not(#update)') !== null;
+  return updates.newest !== null && ((updates.window && !read) || looks) && !isInTheWay;
+}
+document.addEventListener('close', ({ target }) => { if (target !== win) showUpdates(); }, true);
+function tellWhetherSeen() {
+  const on = win.open && updates.window;
+  if (on === isSeen) return;
+  isSeen = on;
+  ask('update-seen', { on }).catch(() => {});
 }
 function drawWindow() {
-  const { how, asked, by_itself } = updates, failed = isOf('failed');
+  const { how, asked, by_itself, only_tells } = updates, bad = trouble();
   if (!isToSee()) return win.close();
   write($('update-t'), isHere());
   const says = isOf('coming') ? t('Downloading it, {n}%.', { n: how.share }) : isOf('waiting') ? waits() : isOf('placing') || (isOf('ready') && (asked || by_itself)) ? t('Kikimimi closes in a moment and opens again.') : '';
   const goes = by_itself && !asked && !isOf('placing');
-  write($('update-says'), [goes && !failed ? t('It updates and opens again by itself.') : '', says].filter(Boolean).join(' ') || t('It takes a moment, and Kikimimi opens again by itself.'));
-  $('update-says').hidden = failed;
-  $('update-bad').hidden = !failed; write($('update-bad'), failed ? fault() : '');
+  write($('update-says'), [goes && !bad ? t('It updates and opens again by itself.') : '', says].filter(Boolean).join(' ') || t('It takes a moment, and Kikimimi opens again by itself.'));
+  $('update-says').hidden = bad !== '';
+  $('update-bad').hidden = !bad; write($('update-bad'), bad);
   fill($('update-bar'), isOf('coming') ? how.share : null);
-  $('update-allow').hidden = !failed || how.why.kind !== 'not_allowed';
-  $('update-do').hidden = asked || isOf('placing') || (by_itself && !failed);
+  $('update-allow').hidden = !isOf('failed') || how.why.kind !== 'not_allowed';
+  $('update-do').hidden = asked || only_tells || isOf('placing') || (by_itself && !bad && !isTheirs());
   // Nothing can be put off that is being done.
-  $('update-no').hidden = isOf('placing');
-  $('update-ok').hidden = !asked || !isOf('waiting');
+  $('update-no').hidden = only_tells || isOf('placing');
+  $('update-ok').hidden = !only_tells && (!asked || !isOf('waiting'));
   if (!win.open) win.showModal();
 }
 function now() {
@@ -105,13 +131,14 @@ function inCard() {
   }
 }
 function drawCard() {
-  const { mine, can, newest, asked } = updates, failed = isOf('failed');
+  const { mine, can, only_tells, newest, asked } = updates, bad = trouble();
   write($('updates-mine'), mine && t('This is Kikimimi {version}.', { version: mine }));
   $('updates-can').hidden = !can;
   write($('updates-says'), inCard());
-  $('updates-bad').hidden = !failed; write($('updates-bad'), failed ? fault() : '');
-  $('updates-allow').hidden = !failed || updates.how.why.kind !== 'not_allowed';
-  $('updates-do').hidden = newest === null || asked || isOf('placing');
+  $('updates-bad').hidden = !bad; write($('updates-bad'), bad);
+  $('updates-allow').hidden = !isOf('failed') || updates.how.why.kind !== 'not_allowed';
+  $('updates-do').hidden = newest === null || asked || only_tells || isOf('placing');
+  $('updates-on').hidden = $('updates-when').hidden = only_tells;
   $('updates-look').disabled = isOf('looking');
   $('updates-on').setAttribute('aria-checked', String(updates.wanted()));
 }

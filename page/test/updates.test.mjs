@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
 import { openScreens, UI } from "./ui.mjs";
 
-const NONE = { mine: "0.2.0", can: true, newest: null, how: { is: "newest" }, window: false, asked: false, by_itself: false, came: null };
+const NONE = { mine: "0.2.0", can: true, newest: null, how: { is: "newest" }, window: false, asked: false, by_itself: false, only_tells: false, came: null };
 const settings = { own_name: "", record_automatically: true, huddles: true, update_by_itself: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null };
 const HOME = { id: 1, service: "google", name: "Bia Souza", address: "bia@example.com", is: "connected", read_at: 0 };
 const book = (call = null) => ({ accounts: [HOME], signing_in: null, waits_for: null, call });
@@ -87,7 +87,7 @@ it("shows a window when the app opens, which goes on by itself", async () => {
   await shown({ ...NEWER, window: true, by_itself: true, how: { is: "ready" } });
   assert.match(text("#update-says"), /já vai fechar e abrir de novo\.$/);
   assert.ok(!isInSight("#update-bar"));
-  await shown({ ...NEWER, window: true, by_itself: true, how: { is: "waiting", for_a_call: false } });
+  await shown({ ...NEWER, window: true, by_itself: true, how: { is: "waiting", for: "recordings" } });
   assert.match(text("#update-says"), /espera suas gravações ficarem prontas\.$/);
   await shown({ ...NEWER, window: true, by_itself: true, how: { is: "placing" } });
   assert.deepEqual(buttons(), ["O que há de novo"], "it is being done");
@@ -122,13 +122,111 @@ it("asks when the app may not do it by itself, and is told no", async () => {
   assert.equal(count("not-now"), 1);
   assert.equal(text("#news"), "O Kikimimi 0.3.0 chegouAtualizar", "a line stays beside the screens");
   await shown({ ...NEWER, window: true });
-  assert.ok(!isOpen(), "whoever said no is not asked again");
+  assert.ok(isOpen(), "and when the app is opened once more, it asks once more");
+  await shown({});
+});
+
+it("does not cover what the user has just opened, and tells when it is seen", async () => {
+  const seen = () => asked.filter(([what]) => what === "update-seen").map(([, { on }]) => on);
+  $("#connect").showModal();
+  await shown({ ...NEWER, window: true, by_itself: true });
+  assert.ok(!isOpen());
+  assert.deepEqual(seen(), []);
+  $("#connect-no").click();
+  assert.ok(isOpen());
+  assert.deepEqual(seen(), [true]);
+  await tab("call");
+  answers.accounts = book({ account: 1, shown: true });
+  window.__shell.on({ kind: "accounts" });
+  await settled();
+  assert.deepEqual(seen(), [true, false], "Meet's page is there");
+  answers.accounts = book();
+  window.__shell.on({ kind: "accounts" });
+  await settled();
+  await tab("home");
+  assert.deepEqual(seen(), [true, false, true]);
+  await shown({});
+  await shown(NEWER);
+  await click("#news-do");
+  assert.deepEqual(seen(), [true, false, true, false], "one that the user opened is not the app's");
+  await click("#update-no");
+});
+
+it("says what it waits for, and that whoever wants it now can have it", async () => {
+  for (const [what, says] of [["text", /salvar o que digitou\.$/], ["meeting", /uma reunião está para começar\.$/]]) {
+    await shown({ ...NEWER, window: true, by_itself: true, how: { is: "waiting", for: what } });
+    assert.match(text("#update-says"), says);
+    assert.deepEqual(buttons(), ["O que há de novo", "Agora não", "Atualizar"]);
+  }
+  await shown({});
+});
+
+it("tells the app of a text that is not saved", async () => {
+  const told = () => asked.filter(([what]) => what === "typing").map(([, { on }]) => on);
+  const write = (selector, value) => {
+    const field = $(selector);
+    field.focus();
+    if (field.value === undefined) field.textContent = value;
+    else field.value = value;
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  };
+  await tab("settings");
+  write("#q-list", "deploy");
+  assert.deepEqual(told(), [], "what is looked for is not kept");
+  write("#own-name", "Bia");
+  write("#own-name", "Bia S");
+  write("#webhook", "https");
+  assert.deepEqual(told(), [true]);
+  $("#name-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await settled();
+  assert.deepEqual(told(), [true], "the other one is still there");
+  write("#webhook", "");
+  assert.deepEqual(told(), [true, false]);
+  write("#own-name", "Bia Souza");
+  await tab("home");
+  await tab("settings");
+  assert.deepEqual(told(), [true, false, true, false], "the app wrote its own over it");
+  asked.length = 0;
+  $("#own-name").blur();
+  const name = $("#own-name").value;
+  assert.ok(name !== "");
+  write("#own-name", "Bia So");
+  $("#own-name").blur();
+  write("#own-name", name);
+  assert.deepEqual(told(), [true, false], "it is again as it was");
+  write("#own-name", "Bia S");
+  assert.deepEqual(told(), [true, false, true], "what it had before the app wrote over it is not saved");
+  write("#own-name", "");
+  assert.deepEqual(told(), [true, false, true, false], "what is empty has nothing to lose");
+  asked.length = 0;
+  write("#rec-title", "Weekly");
+  $("#link").focus();
+  assert.deepEqual(told(), [true, false], "a title is saved when somebody leaves it");
+  answers.settings = settings;
+  await tab("home");
+});
+
+it("says that there is a newer one where only somebody else can put it in place", async () => {
+  await shown({ ...NEWER, only_tells: true });
+  assert.ok(!isOpen() && isInSight("#news-do"));
+  await click("#news-do");
+  assert.match(text("#update-bad"), /^O Kikimimi não pode mudar o que está em Aplicativos\./);
+  assert.deepEqual(buttons(), ["O que há de novo", "OK"]);
+  await click("#update-ok");
+  await tab("settings");
+  assert.equal(text("#updates-bad"), text("#update-bad"));
+  assert.ok(!isInSight("#updates-do") && !isInSight("#updates-on") && !isInSight("#updates-when") && isInSight("#updates-look"));
+  await shown({ only_tells: true });
+  assert.ok(!isInSight("#updates-bad"), "there is none");
+  await shown({ only_tells: true, how: failed("looking", "offline") });
+  assert.equal(text("#updates-bad"), "Sem conexão. O app tenta de novo sozinho.");
+  await tab("home");
 });
 
 it("follows what the user asked for, and waits for the call with them", async () => {
   await shown(NEWER);
   assert.ok(!isOpen() && isInSight("#news-do"));
-  answers.updates = { ...NONE, ...NEWER, asked: true, how: { is: "waiting", for_a_call: true } };
+  answers.updates = { ...NONE, ...NEWER, asked: true, how: { is: "waiting", for: "call" } };
   await click("#news-do");
   assert.equal(count("update-now"), 1);
   assert.ok(isOpen());

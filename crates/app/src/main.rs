@@ -33,10 +33,11 @@ use recorder_core::adapters::driven::recording_store::folder::FolderRecordingSto
 use recorder_core::adapters::driven::schedule::google::{Endpoints, GoogleSchedule};
 use recorder_core::adapters::driven::settings_store::FileSettings;
 use recorder_core::adapters::driven::transcriber::parakeet::{self, Parakeet};
-use recorder_core::adapters::driven::updates::github::{GithubUpdates, OUT_OF_SIGHT};
+use recorder_core::adapters::driven::updates::github::{GithubUpdates, BEHIND, OUT_OF_SIGHT};
 use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::language::{spoken, Language};
+use recorder_core::domain::update::{Scene, Sight};
 use recorder_core::ports::driven::huddle_feed::HuddleFeed;
 use recorder_core::ports::driven::idle_time::IdleTime;
 use tauri::{AppHandle, Manager};
@@ -64,7 +65,7 @@ fn idle() -> Arc<dyn IdleTime> {
     return Arc::new(MemoryIdle::default());
 }
 
-fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path, opens_in_sight: bool) -> Result<Arc<Desk>, String> {
+fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path, opens: Sight) -> Result<Arc<Desk>, String> {
     let recordings = data.join("recordings");
     let schedule = GoogleSchedule::new(
         data.join("google-client.json"),
@@ -97,7 +98,9 @@ fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path, opens_in_sig
         slack: Arc::new(Slack::default()),
         updates: Arc::new(GithubUpdates::new(data.join("updates"))),
         idle: idle(),
-        in_sight: Arc::new(move || shell::is_in_sight(&with_a_window).unwrap_or(opens_in_sight)),
+        scene: Arc::new(move || {
+            shell::scene(&with_a_window).unwrap_or_else(|| Scene { sight: opens, ..Scene::default() })
+        }),
         quit: Arc::new(move || shell::quit(&to_end)),
         backup_into: Box::new(move |target| Box::new(FolderBackup::new(&for_backup, target))),
         show: Box::new(screens::open_outside),
@@ -113,16 +116,16 @@ fn every(wait: Duration, act: impl Fn() + Send + 'static) {
     });
 }
 
-fn start(app: &AppHandle, in_sight: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn start(app: &AppHandle, opens: Sight) -> Result<(), Box<dyn std::error::Error>> {
     let data = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data)?;
     let pages = Arc::new(pages::WebPages::new(app.clone()));
-    let desk = desk(app, &pages, &data, in_sight)?;
+    let desk = desk(app, &pages, &data, opens)?;
     app.asset_protocol_scope().allow_directory(data.join("recordings"), true)?;
     app.manage(pages);
     app.manage(desk.clone());
     app.manage(inbox::Inbox::open(desk.clone()));
-    shell::open(app, in_sight)?;
+    shell::open(app, opens, desk.last_scene().unwrap_or_default())?;
     menu::set(app, desk.language())?;
     menu::listen(app);
     let (ticking, reading, copying) = (desk.clone(), desk.clone(), desk);
@@ -145,19 +148,26 @@ fn main() {
             return;
         }
     }
-    let in_sight = !args.iter().any(|arg| arg == OUT_OF_SIGHT);
+    let is_told = |what: &str| args.iter().any(|arg| arg == what);
+    let opens = match () {
+        () if is_told(OUT_OF_SIGHT) => Sight::Out,
+        () if is_told(BEHIND) => Sight::Behind,
+        () => Sight::InFront,
+    };
     let app = tauri::Builder::default();
-    // Whoever types in another app goes on typing there when this one comes back by itself without its window.
+    // Whoever types in another app goes on typing there when this one comes back by itself.
     #[cfg(target_os = "macos")]
-    let app = app.on_web_content_process_terminate(pages::lost).activate_ignoring_other_apps(in_sight);
+    let app = app.on_web_content_process_terminate(pages::lost).activate_ignoring_other_apps(opens == Sight::InFront);
     app.invoke_handler(tauri::generate_handler![inbox::feed_event, inbox::feed_piece, screens::ui])
-        .setup(move |app| start(app.handle(), in_sight))
+        .setup(move |app| start(app.handle(), opens))
         .build(tauri::generate_context!())
         .expect("the app could not start")
         .run(|_app, _event| {
             // A click on the app in the Dock, where it goes on without its window.
             #[cfg(target_os = "macos")]
-            if matches!(_event, tauri::RunEvent::Reopen { .. }) && shell::is_in_sight(_app) == Some(false) {
+            if matches!(_event, tauri::RunEvent::Reopen { .. })
+                && shell::scene(_app).is_some_and(|scene| scene.sight == Sight::Out)
+            {
                 shell::show(_app);
             }
         });

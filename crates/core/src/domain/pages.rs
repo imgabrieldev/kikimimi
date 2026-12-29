@@ -137,14 +137,16 @@ impl Stage {
         self.code.is_none() && self.place != Place::Home && now - self.since < ARRIVES_MS
     }
 
-    /// Whether a call may come of it, or is not surely over. `away` is somebody who looks at another tab.
-    fn is_of_a_call(&self, away: bool, now: EpochMs) -> bool {
+    /// Whether a call may come of it, or is not surely over. `away` is since when the user looks at another tab.
+    fn is_of_a_call(&self, away: Option<EpochMs>, now: EpochMs) -> bool {
         match (&self.code, self.part) {
             // From the service's own page they go to a call by themselves.
-            (None, _) if self.place == Place::Home => !away && now - self.since < LEFT_MS,
+            (None, _) if self.place == Place::Home => away.is_none() && now - self.since < LEFT_MS,
             (None, _) => self.is_on_its_way(now),
             (Some(_), Part::Left(at)) => now - at < OVER_MS,
-            (Some(_), _) => true,
+            // Nobody was there yet, and the user joined from a phone or not at all.
+            (Some(_), Part::NotYet) => !lasts(away, LEFT_MS, now),
+            (Some(_), Part::InIt) => true,
         }
     }
 
@@ -179,10 +181,10 @@ pub struct Pages {
     /// How many times in a row each gave no answer. That is no free day.
     unanswered: BTreeMap<AccountId, u32>,
     wanted: BTreeSet<AccountId>,
-    /// The call that waits for a sign-in.
-    pending: Option<(AccountId, Place)>,
-    /// The user looks at another tab than the call's.
-    away: bool,
+    /// The call that waits for a sign-in, and since when nobody does anything for it.
+    pending: Option<(AccountId, Place, EpochMs)>,
+    /// Since when the user looks at another tab than the call's.
+    away: Option<EpochMs>,
     /// A call was on, or its recording still got its last pieces, a second ago.
     busy: bool,
 }
@@ -230,12 +232,15 @@ impl Pages {
     /// Whether a call is open or may be in a moment, also one that waits for somebody to sign in.
     pub fn has_a_call_coming(&self, now: EpochMs) -> bool {
         let is_of_a_call = |stage: &Stage| stage.is_of_a_call(self.away, now);
-        self.pending.is_some() || self.signing_in.is_some() || self.stage.as_ref().is_some_and(is_of_a_call)
+        let is_waited_for = |(_, _, since): &(AccountId, Place, EpochMs)| now - since < LEFT_MS;
+        self.signing_in.is_some()
+            || self.pending.as_ref().is_some_and(is_waited_for)
+            || self.stage.as_ref().is_some_and(is_of_a_call)
     }
 
     /// The account that has to sign in before its call can open.
     pub fn pending(&self) -> Option<AccountId> {
-        self.pending.as_ref().map(|(id, _)| *id)
+        self.pending.as_ref().map(|(id, ..)| *id)
     }
 
     /// Reads these as soon as it can.
@@ -262,7 +267,7 @@ impl Pages {
 
     /// Opens a call, or the service's own page, in the call's tab, which the user goes to with it.
     pub fn open(&mut self, id: AccountId, place: Place, now: EpochMs) -> Vec<Act> {
-        (self.pending, self.away) = (None, false);
+        (self.pending, self.away) = (None, None);
         // To load the page of the call that the user is in is to hang up.
         if let Some(stage) = self.stage.as_ref().filter(|stage| stage.is_in(&place)) {
             return vec![Act::Show(Some(stage.id))];
@@ -384,13 +389,13 @@ impl Pages {
 
     /// Whether the user looks at the call's tab.
     pub fn look(&mut self, at_call: bool, now: EpochMs) {
-        let goes = !at_call && !self.away;
-        self.away = !at_call;
+        let goes = !at_call && self.away.is_none();
+        self.away = (!at_call).then(|| self.away.unwrap_or(now));
         if let Some(Part::Left(at)) = self.stage.as_mut().filter(|_| goes).map(|stage| &mut stage.part) {
             *at = now;
         }
         // Somebody who closed the sign-in and went on to something else does not wait for that call.
-        if self.away && self.signing_in.is_none() {
+        if self.away.is_some() && self.signing_in.is_none() {
             self.pending = None;
         }
     }
@@ -413,19 +418,20 @@ impl Pages {
         // Its meetings are read too: at once, or after that call.
         self.wanted.insert(id);
         self.unanswered.remove(&id);
-        if let Some((_, place)) = self.pending.take_if(|(waits, _)| *waits == id || Some(*waits) == before) {
+        if let Some((_, place, _)) = self.pending.take_if(|(waits, ..)| *waits == id || Some(*waits) == before) {
             acts.extend(self.open(id, place, now));
         }
         acts
     }
 
     /// The user closed the window of a sign-in.
-    pub fn sign_in_closed(&mut self, id: AccountId) {
-        let closed = self.signing_in.take_if(|window| window.id == id).is_some();
-        // The call that waited for it waits on only where the user sees that it does.
-        if closed && self.away {
-            self.pending = None;
+    pub fn sign_in_closed(&mut self, id: AccountId, now: EpochMs) {
+        if self.signing_in.take_if(|window| window.id == id).is_none() {
+            return;
         }
+        // The call that waited for it waits on only where the user sees that it does.
+        let is_seen = self.away.is_none();
+        self.pending = self.pending.take().filter(|_| is_seen).map(|(id, place, _)| (id, place, now));
     }
 
     /// Its page could not be opened.
@@ -439,7 +445,7 @@ impl Pages {
     /// The account is not one of ours any more. Its page goes with its session, which is not done here.
     pub fn forget(&mut self, id: AccountId) -> Vec<Act> {
         self.reading.take_if(|reading| reading.id == id);
-        self.pending.take_if(|(waits, _)| *waits == id);
+        self.pending.take_if(|(waits, ..)| *waits == id);
         self.there.remove(&id);
         self.wanted.remove(&id);
         self.last.remove(&id);
@@ -496,12 +502,12 @@ impl Pages {
             self.stage = None;
             let mut acts = vec![Act::Show(None), self.close(id), Act::Ended(id, End::SignedOut)];
             if waits {
-                self.pending = Some((id, place));
+                self.pending = Some((id, place, now));
                 acts.extend(self.sign_in(id));
             }
             return acts;
         }
-        if self.away && stage.is_over(busy, now) {
+        if self.away.is_some() && stage.is_over(busy, now) {
             self.stage = None;
             return vec![Act::Show(None), self.close(id)];
         }
@@ -798,11 +804,12 @@ mod tests {
         pages.open(ANA, call(), 0);
         pages.landed(Page::Own(ANA), Landed::Outside, 0);
         pages.tick(&BOTH, false, 2 * S);
-        pages.sign_in_closed(WORK);
+        pages.sign_in_closed(WORK, 3 * S);
         assert_eq!(pages.signing_in(), Some(ANA), "that was another window");
-        pages.sign_in_closed(ANA);
+        pages.sign_in_closed(ANA, 3 * S);
         assert_eq!((pages.signing_in(), pages.pending()), (None, Some(ANA)), "the user can still sign in");
-        assert!(pages.has_a_call_coming(9_000 * S));
+        let closed = 3 * S;
+        assert!(pages.has_a_call_coming(closed + LEFT_MS - 1) && !pages.has_a_call_coming(closed + LEFT_MS));
         let mut again = pages.clone();
         pages.look(false, 3 * S);
         assert_eq!(pages.pending(), None);
@@ -812,7 +819,7 @@ mod tests {
         again.sign_in(ANA);
         again.look(false, 3 * S);
         assert_eq!(again.pending(), Some(ANA), "the window is still there");
-        again.sign_in_closed(ANA);
+        again.sign_in_closed(ANA, 3 * S);
         assert_eq!(again.pending(), None);
     }
 
@@ -1079,6 +1086,16 @@ mod tests {
         assert!(pages.has_a_call_coming(ARRIVES_MS - 1) && !pages.has_a_call_coming(ARRIVES_MS), "it did not open");
         pages.stands(ANA, Some(&code()), false, S);
         assert!(pages.has_a_call_coming(9_000 * S), "somebody is at its door");
+        let mut elsewhere = pages.clone();
+        elsewhere.look(false, 5 * S);
+        elsewhere.look(false, 60 * S);
+        let given_up = 5 * S + LEFT_MS;
+        assert!(elsewhere.has_a_call_coming(given_up - 1) && !elsewhere.has_a_call_coming(given_up));
+        elsewhere.look(true, given_up);
+        assert!(elsewhere.has_a_call_coming(given_up), "they are at the door again");
+        elsewhere.stands(ANA, Some(&code()), true, given_up);
+        elsewhere.look(false, given_up);
+        assert!(elsewhere.has_a_call_coming(given_up + 9_000 * S), "and in the call, whatever else they look at");
         pages.stands(ANA, Some(&code()), true, 10 * S);
         pages.stands(ANA, Some(&code()), false, 20 * S);
         assert!(pages.has_a_call_coming(80 * S - 1) && !pages.has_a_call_coming(80 * S));

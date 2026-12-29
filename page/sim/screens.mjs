@@ -31,6 +31,7 @@ const windowAnswers = {
   window: () => ({ wide: true, pad: 0, seq: 1, tab: inFront }),
   tab: (to) => { inFront = to.tab; },
   viewport: () => null,
+  showing: () => null,
   reveal: () => null,
   "show-download": () => null,
   drives: () => ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
@@ -420,7 +421,7 @@ for (const name of TABS) {
 await page.emulateMedia({ colorScheme: "light" });
 
 // A newer version, in each of the moments that are over too soon to be seen otherwise.
-const NEWER = { mine: "0.2.0", can: true, newest: "0.3.0", how: { is: "found" }, window: false, asked: false, by_itself: false, came: null };
+const NEWER = { mine: "0.2.0", can: true, newest: "0.3.0", how: { is: "found" }, window: false, asked: false, by_itself: false, only_tells: false, came: null };
 const failedFor = (kind) => ({ is: "failed", at: "placing", why: { kind } });
 const updatesAre = async (more) => {
   windowAnswers.updates = () => ({ ...NEWER, ...more });
@@ -462,7 +463,7 @@ const newerVersion = async ({ here, coming, asks, updated }) => {
   await inWindowOf(1360, 860);
   await until("and a line beside them", async () => (await text("#news")).includes(here) && (await page.isVisible("#news-do")));
   await take("line");
-  await updatesAre({ asked: true, how: { is: "waiting", for_a_call: true } });
+  await updatesAre({ asked: true, how: { is: "waiting", for: "call" } });
   await take("line-waits");
   await updatesAre({ by_itself: true, how: { is: "ready" } });
   await tab("settings");
@@ -472,6 +473,10 @@ const newerVersion = async ({ here, coming, asks, updated }) => {
   await until("the settings say what is in the way", () => page.isVisible("#updates-allow"));
   await page.locator("#updates-card").scrollIntoViewIfNeeded();
   await take("card-refused");
+  await updatesAre({ only_tells: true });
+  await until("and that somebody else has to do it", async () => (await page.isVisible("#updates-bad")) && !(await page.isVisible("#updates-on")));
+  await page.locator("#updates-card").scrollIntoViewIfNeeded();
+  await take("card-tells");
   await tab("home");
   await updatesAre({ mine: "0.3.0", newest: null, how: { is: "newest" }, came: { is: "updated", version: "0.3.0" } });
   await until("and after it one line says so", async () => (await text("#lamp-b")) === updated);

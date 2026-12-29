@@ -191,16 +191,22 @@ Kikimimi looks for a newer version when it opens and every six hours, and update
 - soon after you open it, unless you click "Not now"
 - or when nobody has used the Mac for two minutes
 
-It never does that during a call or a huddle, nor while a video is being made or something is on its way to a channel. If
-the window was closed, it stays closed.
+It never does that during a call or a huddle, nor while a video is being made or something is on its way to a channel.
+By itself it also waits while a meeting is about to begin, and for what you typed and did not save yet.
+
+It comes back as it was: the same place on the screen, the same tab, the same recording. If you were working in another
+app, it stays behind that one. If its window was closed, it stays closed.
 
 Settings, under "Updates", says which version you have and has "Check for updates". With "Update by itself" turned off,
 the app asks each time it opens.
 
 - **A new version that does not start does not stay.** After a minute the one before it is back, and the app does not
-  try that version again by itself.
+  try that version again by itself. If you restart the Mac in that minute and Kikimimi does not open any more, install
+  it as [the first time](../README.md#install). Your recordings stay.
 - **When macOS does not let it change what is in Applications**, allow Kikimimi in System Settings, Privacy & Security,
   App Management. Then click "Update".
+- **When Kikimimi says that it cannot change what is in Applications**, your user of the Mac may not do that. Ask
+  whoever installed it to update it.
 - **When it could not be signed**, install the new version as [the first time](../README.md#install).
 
 The app asks GitHub for the newest version, and sends nothing about you or your recordings.

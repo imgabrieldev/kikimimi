@@ -2,11 +2,11 @@
 # this file when it updates itself, with what it has to know at the top, and ends right after that.
 rest() { sleep 0.2; }
 
-# As it was: in sight, or without its window and behind whatever is in front.
+# As it was. One that had the keyboard is opened plainly, and any other is not to take it from whoever types elsewhere.
 start() {
   tries=0
   # The system can still take an app for open that has just ended.
-  until if [ "$in_sight" = yes ]; then "$open" "$app"; else "$open" -g "$app" --args "$out_of_sight"; fi; do
+  until if [ -z "$as_it_was" ]; then "$open" "$app"; else "$open" -g "$app" --args "$as_it_was"; fi; do
     tries=$((tries + 1))
     [ "$tries" -lt 5 ] || return 0
     sleep 1
@@ -32,13 +32,9 @@ while kill -0 "$old"; do
   rest
 done
 
-if [ ! -e "$home/done" ]; then
-  put_back
-  start
-  exit
-fi
-
 start
+# The app ended before the two changed places, so the old one is open again.
+grep -q "<string>$version</string>" "$app/Contents/Info.plist" || exit
 look=0
 until [ "$(cat "$home/opened" 2> /dev/null)" = "$version" ]; do
   look=$((look + 1))
@@ -50,6 +46,8 @@ until [ "$(cat "$home/opened" 2> /dev/null)" = "$version" ]; do
     for _ in 1 2 3 4 5 6 7 8 9 10; do running || break; rest; done
     for process in $(running); do kill -9 "$process"; done
     put_back
+    # Somebody may be at something else by now.
+    as_it_was=${as_it_was:-$behind}
     start
     rm -rf "$home/new" "$home"/*.zip
     exit
@@ -58,4 +56,4 @@ until [ "$(cat "$home/opened" 2> /dev/null)" = "$version" ]; do
   if [ "$look" -eq $((looks / 6)) ] && ! running; then start; fi
   rest
 done
-rm -rf "$home/before" "$home/new" "$home"/*.zip "$home/done" "$home/opened" "$home/helper.sh"
+rm -rf "$home/before" "$home/new" "$home"/*.zip "$home/opened" "$home/helper.sh"

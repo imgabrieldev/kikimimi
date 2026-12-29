@@ -1,6 +1,6 @@
 use std::sync::{Mutex, MutexGuard};
 
-use crate::domain::update::{Came, Fault, Release, Version};
+use crate::domain::update::{Came, Fault, May, Release, Scene, Version};
 use crate::ports::driven::updates::{UpdateError, Updates};
 
 /// A version is out when it is told so, and in place as soon as it is wanted. The app that opens next is the same one.
@@ -10,7 +10,7 @@ type Act = Box<dyn FnOnce() + Send>;
 
 struct Shelf {
     mine: Version,
-    can: bool,
+    may: May,
     newest: Option<Release>,
     fetched: Option<Release>,
     came: Option<Came>,
@@ -23,8 +23,9 @@ struct Shelf {
     meanwhile: Option<Act>,
     asked_for_leave: usize,
     is_open: bool,
-    /// Whether each one that was put in place opens in sight.
-    placed: Vec<bool>,
+    /// How the app was when each one was put in place.
+    placed: Vec<Scene>,
+    scene: Option<Scene>,
 }
 
 impl Default for MemoryUpdates {
@@ -37,7 +38,7 @@ impl MemoryUpdates {
     pub fn at(mine: Version) -> Self {
         Self(Mutex::new(Shelf {
             mine,
-            can: true,
+            may: May::Replace,
             newest: None,
             fetched: None,
             came: None,
@@ -48,6 +49,7 @@ impl MemoryUpdates {
             asked_for_leave: 0,
             is_open: false,
             placed: Vec::new(),
+            scene: None,
         }))
     }
 
@@ -59,8 +61,8 @@ impl MemoryUpdates {
         self.shelf().newest = release;
     }
 
-    pub fn allow(&self, can: bool) {
-        self.shelf().can = can;
+    pub fn allow(&self, may: May) {
+        self.shelf().may = may;
     }
 
     pub fn fail_next(&self, why: Fault) {
@@ -79,7 +81,7 @@ impl MemoryUpdates {
         self.shelf().fetched.is_some()
     }
 
-    pub fn placed(&self) -> Vec<bool> {
+    pub fn placed(&self) -> Vec<Scene> {
         self.shelf().placed.clone()
     }
 
@@ -102,8 +104,8 @@ impl Updates for MemoryUpdates {
         self.shelf().mine
     }
 
-    fn can_update(&self) -> bool {
-        self.shelf().can
+    fn may(&self) -> May {
+        self.shelf().may
     }
 
     fn newest(&self) -> Result<Option<Release>, Fault> {
@@ -127,19 +129,24 @@ impl Updates for MemoryUpdates {
         Ok(())
     }
 
-    fn put_in_place(&self, release: &Release, in_sight: bool) -> Result<(), Fault> {
+    fn put_in_place(&self, release: &Release, scene: &Scene) -> Result<(), Fault> {
         let mut shelf = self.work()?;
         if shelf.fetched.take().as_ref() != Some(release) {
             return Err(Fault::Other { said: "it is not here".into() });
         }
         let version = release.version;
-        shelf.placed.push(in_sight);
+        shelf.placed.push(scene.clone());
+        shelf.scene = Some(scene.clone());
         if std::mem::take(&mut shelf.is_broken) {
             (shelf.came, shelf.fell_back) = (Some(Came::FellBack { version }), Some(version));
         } else {
             (shelf.came, shelf.mine) = (Some(Came::Updated { version }), version);
         }
         Ok(())
+    }
+
+    fn take_scene(&self) -> Option<Scene> {
+        self.shelf().scene.take()
     }
 
     fn has_opened(&self) {

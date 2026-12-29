@@ -30,9 +30,10 @@ use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::{Channel, ChannelId, Outbox, Secret, Service};
 use recorder_core::domain::pages::Page;
 use recorder_core::domain::recording::{Recording, RecordingId, RecordingState, Track};
+use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::settings::Settings;
 use recorder_core::domain::speech::Speech;
-use recorder_core::domain::update::{Fault, Release, Version};
+use recorder_core::domain::update::{Fault, May, Release, Scene, Sight, Version};
 use recorder_core::ports::driven::clock::Clock;
 use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
@@ -108,7 +109,8 @@ struct Found {
     files: Held,
     transcriber: Held,
     maker: Arc<dyn VideoMaker>,
-    in_sight: bool,
+    day: Vec<ScheduledMeeting>,
+    sight: Sight,
 }
 
 impl Default for Found {
@@ -120,7 +122,8 @@ impl Default for Found {
             files: Held::default(),
             transcriber: Held::default(),
             maker: Arc::new(MemoryVideoMaker::default()),
-            in_sight: true,
+            day: Vec::new(),
+            sight: Sight::InFront,
         }
     }
 }
@@ -144,15 +147,26 @@ fn release(text: &str) -> Release {
     Release { version: version(text), file: format!("Kikimimi-{text}.zip"), bytes: 9, sha256: "0".repeat(64) }
 }
 
+fn seen(sight: Sight) -> Scene {
+    Scene { sight, tab: "agenda".into(), ..Scene::default() }
+}
+
 impl Found {
-    /// With 0.3.0 out. The updates are left to the app or not.
+    /// With 0.3.0 out, and the day's meetings read. The updates are left to the app or not.
     fn open(self, by_itself: bool) -> Bench {
+        let bench = self.open_early(by_itself);
+        bench.desk.ask("connect-agenda", &Value::Null).unwrap().unwrap();
+        bench
+    }
+
+    /// Before anybody has read the day.
+    fn open_early(self, by_itself: bool) -> Bench {
         let (told, has_quit) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)));
         let (telling, showing, quitting) = (told.clone(), told.clone(), has_quit.clone());
         let (updates, idle) = (Arc::new(self.updates), Arc::new(MemoryIdle::default()));
         let (clock, huddles) = (Arc::new(ManualClock::at(T0)), Arc::new(MemoryHuddles::default()));
         let discord = Arc::new(MemoryMessenger::with("a webhook", vec![channel()]));
-        let (in_sight, settings) = (self.in_sight, MemorySettings::default());
+        let (scene, settings) = (seen(self.sight), MemorySettings::default());
         settings.save(&Settings { update_by_itself: by_itself, ..Settings::default() }).unwrap();
         if updates.newest() == Ok(None) {
             updates.publish(Some(release("0.3.0")));
@@ -163,7 +177,7 @@ impl Found {
             feed: Arc::new(MemoryFeed::default()),
             clock: clock.clone(),
             finisher: Arc::new(self.files),
-            schedule: Arc::new(MemorySchedule::default()),
+            schedule: Arc::new(MemorySchedule::with(self.day)),
             accounts: Arc::new(MemoryAccounts::default()),
             pages: Arc::new(MemoryPages::default()),
             settings: Arc::new(settings),
@@ -176,7 +190,7 @@ impl Found {
             slack: Arc::new(MemoryMessenger::default()),
             updates: updates.clone(),
             idle: idle.clone(),
-            in_sight: Arc::new(move || in_sight),
+            scene: Arc::new(move || scene.clone()),
             quit: Arc::new(move || quitting.store(true, Ordering::Relaxed)),
             language: Language::English,
             spoken: "en-US",
@@ -256,9 +270,14 @@ impl Bench {
         assert_eq!((self.updates.placed(), self.has_quit.load(Ordering::Relaxed)), (vec![], false), "{why}");
     }
 
+    /// The screens show the window.
+    fn sees_it(&self) {
+        self.ask("update-seen", json!({ "on": true }));
+    }
+
     fn until_it_ends(&self) {
         self.until("the app ends", || self.has_quit.load(Ordering::Relaxed));
-        assert_eq!(self.updates.placed(), [true]);
+        assert_eq!(self.updates.placed(), [seen(Sight::InFront)]);
         assert_eq!(self.is(), "placing", "there is nothing more to do in this one");
     }
 }
@@ -270,6 +289,9 @@ fn a_newer_version_comes_by_itself_and_takes_its_place_when_nobody_says_no() {
     let state = b.state();
     let told = json!([state["mine"], state["newest"], state["window"], state["asked"], state["by_itself"]]);
     assert_eq!(told, json!(["0.2.0", "0.3.0", true, false, true]));
+    b.time_goes_on(LONG_ENOUGH_TO_SAY_NO);
+    b.assert_it_waits("another window is in front of the one that says it");
+    b.sees_it();
     b.assert_it_waits("somebody may still say no");
     b.time_goes_on(LONG_ENOUGH_TO_SAY_NO);
     // Without a ring: it looks for that by itself, every second.
@@ -280,7 +302,7 @@ fn a_newer_version_comes_by_itself_and_takes_its_place_when_nobody_says_no() {
 
 #[test]
 fn nothing_begins_before_the_screens_are_there() {
-    let b = open(true);
+    let b = Found::default().open_early(true);
     thread::sleep(Duration::from_millis(60));
     assert!(!b.updates.is_open(), "a window that stays white is no app that has opened");
     assert!(!b.told.lock().unwrap().iter().any(|told| told["kind"] == "updates"));
@@ -330,10 +352,10 @@ fn whoever_turns_the_switch_on_does_not_have_to_ask_too() {
 }
 
 /// What is in the way, and how it is told meanwhile. It is asked for, so that nothing but this keeps it.
-fn is_kept(b: &Bench, for_a_call: bool, why: &str) {
+fn is_kept(b: &Bench, what: &str, why: &str) {
     b.until("it is found", || b.state()["newest"] == "0.3.0");
     b.ask("update-now", Value::Null);
-    b.until(why, || b.state()["how"] == json!({ "is": "waiting", "for_a_call": for_a_call }));
+    b.until(why, || b.state()["how"] == json!({ "is": "waiting", "for": what }));
     b.assert_it_waits(why);
 }
 
@@ -342,14 +364,14 @@ fn a_call_is_not_ended_for_it_and_neither_is_one_that_is_about_to_begin() {
     let b = open(false);
     b.until_it_is("found");
     b.ask("open", json!({ "link": "aaa-aaaa-aaa" }));
-    is_kept(&b, true, "its page is loading");
+    is_kept(&b, "call", "its page is loading");
     b.desk.page_came(AccountId::FIRST);
     b.stands(false);
-    is_kept(&b, true, "somebody is at its door");
+    is_kept(&b, "call", "somebody is at its door");
     b.stands(true);
-    is_kept(&b, true, "somebody is in it");
+    is_kept(&b, "call", "somebody is in it");
     b.stands(false);
-    is_kept(&b, true, "Meet says so too when a connection breaks");
+    is_kept(&b, "call", "Meet says so too when a connection breaks");
     b.desk.leave_call(Duration::ZERO);
     b.until_it_ends();
 }
@@ -362,7 +384,7 @@ fn a_huddle_is_not_ended_for_it() {
     let window = Window { title: "Huddle: #deploy - Acme".into(), tiles: vec![tile("Davi", true), tile("Bia", false)] };
     b.huddles.show(Sighting { microphone: true, playing: true, window: Some(window) });
     b.desk.look_at_slack();
-    is_kept(&b, true, "a huddle is on");
+    is_kept(&b, "call", "a huddle is on");
     b.huddles.show(Sighting::default());
     b.until("the huddle is over", || {
         b.time_goes_on(15_000);
@@ -400,7 +422,7 @@ fn a_recording_whose_files_are_being_rewritten_is_waited_for() {
     let recording = Recording { seekable: false, video_due: false, ..ended(daily()) };
     found.store.create(&recording).unwrap();
     let b = found.open(false);
-    is_kept(&b, false, "its files are being rewritten");
+    is_kept(&b, "recordings", "its files are being rewritten");
     drop(in_hand);
     b.until_it_ends();
 }
@@ -413,7 +435,7 @@ fn a_video_is_waited_for(b: &Bench, in_hand: MutexGuard<impl Sized>) {
     b.time_goes_on(15 * 60_000);
     b.desk.leave_call(Duration::ZERO);
     b.until("the recording is whole", || b.told.lock().unwrap().iter().any(|told| told["kind"] == "completed"));
-    is_kept(b, false, "a video is still to be made");
+    is_kept(b, "recordings", "a video is still to be made");
     drop(in_hand);
     b.until_it_ends();
 }
@@ -453,7 +475,7 @@ fn the_next_words_are_waited_for() {
     let in_hand = maker.made.lock().unwrap();
     drop(not_whole);
     b.until("the recording is whole", || b.told.lock().unwrap().iter().any(|told| told["kind"] == "completed"));
-    is_kept(&b, false, "the words of a huddle are the next");
+    is_kept(&b, "recordings", "the words of a huddle are the next");
     drop(in_hand);
     b.until_it_ends();
 }
@@ -464,7 +486,7 @@ fn the_next_sending_is_waited_for() {
     let b = with(&maker, with_something_to_send(Found::default(), T0 + 60_000));
     let in_hand = maker.made.lock().unwrap();
     b.passes(60_000);
-    is_kept(&b, false, "something is the next to be sent");
+    is_kept(&b, "recordings", "something is the next to be sent");
     drop(in_hand);
     b.until_it_ends();
 }
@@ -476,7 +498,7 @@ fn words_that_are_being_written_down_are_waited_for() {
     let found = Found { transcriber: transcriber.clone(), ..Found::default() };
     found.store.create(&Recording { video_due: false, ..ended(MeetingCode::huddle()) }).unwrap();
     let b = found.open(false);
-    is_kept(&b, false, "what was said is being written down");
+    is_kept(&b, "recordings", "what was said is being written down");
     drop(in_hand);
     b.until_it_ends();
 }
@@ -511,7 +533,7 @@ fn what_is_on_its_way_to_a_channel_is_waited_for() {
     b.until_it_is("found");
     let in_hand = b.discord.posted.lock().unwrap();
     b.passes(60_000);
-    is_kept(&b, false, "it is on its way to a channel");
+    is_kept(&b, "recordings", "it is on its way to a channel");
     let is_posting = |told: &Value| !told["deliveries"][0]["doing"].is_null();
     b.until("it is being posted", || b.told.lock().unwrap().iter().any(is_posting));
     b.ask("hold", json!({ "id": ended(daily()).id, "channel": "daily" }));
@@ -529,7 +551,7 @@ fn a_call_that_begins_stops_the_download_and_it_goes_on_after_the_call() {
         let begins = json!({ "kind": "presence", "t": T0, "code": "aaa-aaaa-aaa", "title": "Daily", "in_call": true });
         desk.event(Page::Own(AccountId::FIRST), serde_json::from_value(begins).unwrap());
     });
-    is_kept(&b, true, "the call has the network to itself");
+    is_kept(&b, "call", "the call has the network to itself");
     assert!(!b.updates.is_here(), "it was stopped before its end");
     b.desk.leave_call(Duration::ZERO);
     b.until_it_ends();
@@ -554,6 +576,7 @@ fn what_could_not_be_put_in_place_says_why_and_is_tried_again_only_when_asked() 
     let b = open(true);
     b.until_it_is("ready");
     b.updates.fail_next(Fault::NotAllowed);
+    b.sees_it();
     b.time_goes_on(LONG_ENOUGH_TO_SAY_NO);
     b.until_it_is("failed");
     assert_eq!(b.state()["how"], json!({ "is": "failed", "at": "placing", "why": { "kind": "not_allowed" } }));
@@ -593,8 +616,9 @@ fn what_came_of_the_last_one_is_told_once() {
             found.updates.break_next();
         }
         found.updates.fetch(&release("0.3.0"), &|_| true).unwrap();
-        found.updates.put_in_place(&release("0.3.0"), true).unwrap();
+        found.updates.put_in_place(&release("0.3.0"), &seen(Sight::Behind)).unwrap();
         let b = found.open(true);
+        assert_eq!((b.desk.last_scene(), b.desk.last_scene()), (Some(seen(Sight::Behind)), None));
         assert_eq!(b.state()["came"], json!({ "is": came, "version": "0.3.0" }));
         b.ask("seen-update", Value::Null);
         assert_eq!((b.state()["came"].clone(), b.updates.came_of_the_last()), (Value::Null, None));
@@ -606,7 +630,7 @@ fn what_came_of_the_last_one_is_told_once() {
 
 #[test]
 fn an_app_without_its_window_updates_without_showing_one() {
-    let b = Found { in_sight: false, ..Found::default() }.open(true);
+    let b = Found { sight: Sight::Out, ..Found::default() }.open(true);
     b.until_it_is("ready");
     assert_eq!(b.state()["window"], false);
     b.passes(LONG_ENOUGH_TO_SAY_NO);
@@ -614,7 +638,64 @@ fn an_app_without_its_window_updates_without_showing_one() {
     b.idle.set(Some(NOBODY_THERE));
     b.ring();
     b.until("the app ends", || b.has_quit.load(Ordering::Relaxed));
-    assert_eq!(b.updates.placed(), [false], "and the next one opens without its window too");
+    assert_eq!(b.updates.placed(), [seen(Sight::Out)], "and the next one opens without its window too");
+}
+
+#[test]
+fn whoever_brings_the_window_back_is_asked_again() {
+    let b = open(false);
+    b.until_it_is("found");
+    b.ask("not-now", Value::Null);
+    b.stands(true);
+    b.desk.opens_again();
+    assert_eq!(b.state()["window"], false, "not in the middle of a call");
+    b.desk.leave_call(Duration::ZERO);
+    b.desk.opens_again();
+    assert_eq!(b.state()["window"], true);
+}
+
+#[test]
+fn nobody_who_comes_for_a_meeting_finds_the_app_closing() {
+    let hour = 3_600_000;
+    let daily = ScheduledMeeting {
+        title: "Daily".into(),
+        start: T0 + hour,
+        end: T0 + 2 * hour,
+        code: Some(daily()),
+        people: vec![],
+        card: None,
+    };
+    let b = Found { day: vec![daily], ..Found::default() }.open(true);
+    b.until_it_is("ready");
+    b.time_goes_on(hour);
+    b.idle.set(Some(NOBODY_THERE));
+    b.assert_it_waits("the meeting begins, and they may only look at it");
+    assert_eq!(b.state()["how"], json!({ "is": "waiting", "for": "meeting" }));
+    b.ask("update-now", Value::Null);
+    b.until_it_ends();
+}
+
+#[test]
+fn before_the_day_is_read_nobody_knows_whether_they_came_for_a_meeting() {
+    let b = Found::default().open_early(true);
+    b.until_it_is("ready");
+    b.idle.set(Some(NOBODY_THERE));
+    b.assert_it_waits("the day is being read");
+    b.ask("connect-agenda", Value::Null);
+    b.ring();
+    b.until_it_ends();
+}
+
+#[test]
+fn what_is_typed_and_not_saved_is_not_lost() {
+    let b = open(true);
+    b.until_it_is("ready");
+    b.ask("typing", json!({ "on": true }));
+    b.idle.set(Some(NOBODY_THERE));
+    b.assert_it_waits("they went for a coffee in the middle of a word");
+    b.ask("typing", json!({ "on": false }));
+    b.ring();
+    b.until_it_ends();
 }
 
 #[test]
@@ -626,9 +707,23 @@ fn what_is_new_is_shown_in_the_browser() {
 }
 
 #[test]
-fn an_app_that_cannot_be_replaced_looks_for_nothing() {
+fn an_app_that_its_user_may_not_replace_says_that_there_is_a_newer_one() {
     let found = Found::default();
-    found.updates.allow(false);
+    found.updates.allow(May::Tell);
+    let b = found.open(true);
+    b.until_it_is("found");
+    b.ask("update-now", Value::Null);
+    b.idle.set(Some(NOBODY_THERE));
+    b.assert_it_waits("it could not be put in place");
+    let state = b.state();
+    let told = json!([state["can"], state["only_tells"], state["newest"], state["window"], state["how"]["is"]]);
+    assert_eq!(told, json!([true, true, "0.3.0", false, "found"]));
+}
+
+#[test]
+fn a_program_that_is_no_installed_app_looks_for_nothing() {
+    let found = Found::default();
+    found.updates.allow(May::Nothing);
     let b = found.open(true);
     b.ask("look-for-updates", Value::Null);
     b.assert_it_waits("there is nothing it could do with one");

@@ -227,6 +227,7 @@ impl Bench {
                 bash: "bash".into(),
                 open: tool("open"),
                 pgrep: if real.exists() { real.into() } else { tool("pgrep") },
+                ..Tools::default()
             },
             silence: Duration::from_secs(3),
             process,

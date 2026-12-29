@@ -18,6 +18,15 @@ pub struct ScheduledMeeting {
     pub card: Option<String>,
 }
 
+/// How long before a meeting its people come to join it, and how long after that the last of them do.
+const PEOPLE_JOIN_MS: i64 = 5 * 60_000;
+
+/// Whether a call of the day is about to begin, or has just begun. What has no call is joined nowhere.
+pub fn is_one_near(meetings: &[ScheduledMeeting], now: EpochMs) -> bool {
+    let has_a_call = |meeting: &&ScheduledMeeting| meeting.code.is_some() || meeting.card.is_some();
+    meetings.iter().filter(has_a_call).any(|meeting| (meeting.start - now).abs() <= PEOPLE_JOIN_MS)
+}
+
 /// The meeting a call belongs to. The link decides; of several with the same link, the nearest in time,
 /// because a series reuses its link.
 pub fn meeting_for<'a>(
@@ -52,6 +61,20 @@ mod tests {
         let code = MeetingCode::parse("bbb-bbbb-bbb").unwrap();
         assert_eq!(meeting_for(&day, &code, 50).unwrap().title, "Weekly");
         assert_eq!(meeting_for(&day, &MeetingCode::parse("ccc-cccc-ccc").unwrap(), 50), None);
+    }
+
+    #[test]
+    fn a_meeting_is_near_from_five_minutes_before_it_until_five_after_it_began() {
+        let hour = 3_600_000;
+        let near = |code: &str, card: Option<&str>, now: i64| {
+            let card = card.map(String::from);
+            is_one_near(&[ScheduledMeeting { card, ..meeting("Daily", hour, 2 * hour, code) }], now)
+        };
+        for (now, is_near) in [(-300_001, false), (-300_000, true), (0, true), (300_000, true), (300_001, false)] {
+            assert_eq!(near("aaa-aaaa-aaa", None, hour + now), is_near, "{now}");
+        }
+        assert!(near("", Some("Daily"), hour), "its code is known to its card alone");
+        assert!(!near("", None, hour), "an hour that somebody keeps for themselves");
     }
 
     #[test]

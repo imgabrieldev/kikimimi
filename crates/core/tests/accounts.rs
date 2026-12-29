@@ -25,6 +25,7 @@ use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::account::{AccountId, Accounts, Service};
 use recorder_core::domain::language::Language;
 use recorder_core::domain::pages::{Landed, Page};
+use recorder_core::domain::update::Scene;
 use recorder_core::ports::driven::account_store::AccountStore;
 use serde_json::{json, Value};
 
@@ -73,7 +74,7 @@ fn bench(accounts: Option<Accounts>) -> Bench {
         slack: Arc::new(MemoryMessenger::default()),
         updates: Arc::new(MemoryUpdates::default()),
         idle: Arc::new(MemoryIdle::default()),
-        in_sight: Arc::new(|| true),
+        scene: Arc::new(Scene::default),
         quit: Arc::new(|| {}),
         backup_into: Box::new(|_| Box::new(MemoryBackup::default())),
         show: Box::new(|_| {}),

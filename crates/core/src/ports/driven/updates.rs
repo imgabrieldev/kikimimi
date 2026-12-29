@@ -1,4 +1,4 @@
-use crate::domain::update::{Came, Fault, Release, Version};
+use crate::domain::update::{Came, Fault, May, Release, Scene, Version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateError {
@@ -11,8 +11,7 @@ pub enum UpdateError {
 pub trait Updates: Send + Sync {
     /// The version that runs.
     fn mine(&self) -> Version;
-    /// Whether it can be replaced at all. It cannot when it is no installed app, or its user may not change what is there.
-    fn can_update(&self) -> bool;
+    fn may(&self) -> May;
     /// The newest version that is out. `None` when none is yet.
     fn newest(&self) -> Result<Option<Release>, Fault>;
     /// Where a person reads what is new in a version.
@@ -20,9 +19,12 @@ pub trait Updates: Send + Sync {
     /// Brings it here, looks whether it is what was promised, and makes it ready. It goes on from where it was when it was
     /// stopped before. `go_on` hears how much is here, in hundredths, and its `false` ends the work.
     fn fetch(&self, release: &Release, go_on: &dyn Fn(u32) -> bool) -> Result<(), UpdateError>;
-    /// Puts the one that was fetched in this one's place, and has it open as soon as this app has ended, in sight or not.
-    /// When it does not open, this version comes back by itself. After a fault everything is as it was.
-    fn put_in_place(&self, release: &Release, in_sight: bool) -> Result<(), Fault>;
+    /// Puts the one that was fetched in this one's place, and has it open as soon as this app has ended, as this one
+    /// was. When it does not open, this version comes back by itself. After a fault everything is as it was.
+    fn put_in_place(&self, release: &Release, scene: &Scene) -> Result<(), Fault>;
+    /// How the app was when it closed for the last one that was put in place. It is told once: whoever opens the app
+    /// later opens it anew.
+    fn take_scene(&self) -> Option<Scene>;
     /// The app is open, and somebody could use it. Without this word it is taken for one that does not start.
     fn has_opened(&self);
     /// What came of the last one that was put in place, until it is forgotten.

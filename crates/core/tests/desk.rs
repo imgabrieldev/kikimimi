@@ -35,6 +35,7 @@ use recorder_core::domain::recording::{Recording, RecordingId, RecordingState, T
 use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::speech::{Speech, Word};
 use recorder_core::domain::transcript::{Line, Transcript};
+use recorder_core::domain::update::Scene;
 use recorder_core::ports::driven::huddle_feed::{Access, HuddleFeed, Leave, Need};
 use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
@@ -114,7 +115,7 @@ impl Found {
             slack: Arc::new(MemoryMessenger::default()),
             updates: Arc::new(MemoryUpdates::default()),
             idle: Arc::new(MemoryIdle::default()),
-            in_sight: Arc::new(|| true),
+            scene: Arc::new(Scene::default),
             quit: Arc::new(|| {}),
             backup_into: Box::new(|_| Box::new(MemoryBackup::default())),
             show: Box::new(move |page| showing.lock().unwrap().push(json!({ "shown": page }))),

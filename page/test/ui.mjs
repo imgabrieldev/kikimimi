@@ -20,7 +20,7 @@ export function openScreens(language, answers) {
   };
   window.HTMLElement.prototype.scrollIntoView = () => {};
   // Nor has it windows in front of others.
-  Object.assign(window.HTMLDialogElement.prototype, { showModal() { this.open = true; }, close() { this.open = false; } });
+  Object.assign(window.HTMLDialogElement.prototype, { showModal() { this.open = true; }, close() { if (this.open) { this.open = false; this.dispatchEvent(new Event("close")); } } });
   // What the screens do again and again must not keep a test open that is over.
   const every = globalThis.setInterval;
   globalThis.setInterval = (act, ms) => every(act, ms).unref();

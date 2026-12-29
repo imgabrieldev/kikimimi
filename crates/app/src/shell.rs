@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use recorder_core::adapters::driving::desk::Desk;
 use recorder_core::domain::settings::Look;
+use recorder_core::domain::update::{Frame, Scene, Sight};
 use serde_json::{json, Value};
 use tauri::webview::{Color, WebviewBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Theme, WebviewUrl, WindowEvent, Wry};
@@ -26,6 +27,7 @@ const SIDEBAR: f64 = 236.0;
 const TAB_BAR: f64 = 44.0;
 const WIDE: f64 = 960.0;
 const TITLE_BAR: f64 = 32.0;
+const SIZE: (f64, f64) = (1180.0, 780.0);
 /// How far to the left of the window a page nobody should see begins: further than any window is wide.
 const OUT_OF_SIGHT: f64 = 10_000.0;
 /// How long the last pieces and the transcript may take when the window is closed in the middle of a call.
@@ -76,8 +78,17 @@ fn layout(width: f64, height: f64, covered: f64, overlay: bool, on_call: bool) -
     Some(Layout { call, screens: if on_call { uncovered } else { (width, height) }, wide, pad })
 }
 
+/// Whether somebody can take hold of a window there, by the middle of its title bar. The screen it was on may be gone.
+fn is_in_reach(window: &Frame, screens: &[Frame]) -> bool {
+    let (x, y) = (window.x + window.width / 2.0, window.y + TITLE_BAR / 2.0);
+    let is_on = |s: &Frame| (s.x..s.x + s.width).contains(&x) && (s.y..s.y + s.height).contains(&y);
+    screens.iter().any(is_on)
+}
+
 pub struct Shell {
     tab: Mutex<String>,
+    /// The recording whose page is open.
+    recording: Mutex<Option<String>>,
     shape: Mutex<Shape>,
     covered: Mutex<f64>,
     again: Sender<bool>,
@@ -91,7 +102,13 @@ impl Shell {
         let _ = self.again.send(false);
         let shape = *self.shape.lock().expect("the shape's lock");
         let tab = self.tab.lock().expect("the tab's lock").clone();
-        json!({ "tab": tab, "wide": shape.wide, "pad": shape.pad, "seq": shape.seq })
+        let recording = self.recording.lock().expect("the recording's lock").clone();
+        json!({ "tab": tab, "recording": recording, "wide": shape.wide, "pad": shape.pad, "seq": shape.seq })
+    }
+
+    /// The screens opened the page of a recording, or closed it.
+    pub fn shows(&self, recording: Option<&str>) {
+        *self.recording.lock().expect("the recording's lock") = recording.map(String::from);
     }
 
     /// The screens say how high they find themselves for the layout `seq`. What is missing is under the title bar.
@@ -201,11 +218,24 @@ pub fn dress(app: &AppHandle, look: Look) {
     }
 }
 
-/// Opens the window. Out of sight, everything in it is there, and it comes when somebody clicks on the app.
-pub fn open(app: &AppHandle, in_sight: bool) -> tauri::Result<()> {
+fn screens_of(app: &AppHandle) -> Vec<Frame> {
+    let of = |screen: &tauri::Monitor| {
+        let scale = screen.scale_factor();
+        let (at, size) = (screen.position().to_logical::<f64>(scale), screen.size().to_logical::<f64>(scale));
+        Frame { x: at.x, y: at.y, width: size.width, height: size.height }
+    };
+    app.available_monitors().unwrap_or_default().iter().map(of).collect()
+}
+
+/// Opens the window as it was in the app that closed for this one, if any. Out of sight, everything in it is there, and
+/// it comes when somebody clicks on the app.
+pub fn open(app: &AppHandle, sight: Sight, was: Scene) -> tauri::Result<()> {
     let (again, asked) = channel::<bool>();
+    let is_in_front = sight == Sight::InFront;
+    let tab = if TABS.contains(&was.tab.as_str()) { was.tab } else { "home".into() };
     app.manage(Shell {
-        tab: Mutex::new("home".into()),
+        tab: Mutex::new(tab),
+        recording: Mutex::new(was.recording),
         shape: Mutex::default(),
         covered: Mutex::new(0.0),
         again: again.clone(),
@@ -214,18 +244,24 @@ pub fn open(app: &AppHandle, in_sight: bool) -> tauri::Result<()> {
     });
     let window = tauri::window::WindowBuilder::new(app, WINDOW)
         .title("Kikimimi")
-        .inner_size(1180.0, 780.0)
+        .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(380.0, 320.0)
-        .visible(in_sight)
-        .focused(in_sight)
+        .visible(sight != Sight::Out)
+        .focused(is_in_front)
         .background_color(ground(Theme::Light));
+    let window = match was.frame.filter(|frame| is_in_reach(frame, &screens_of(app))) {
+        // A full screen comes in front of whatever its user is at.
+        Some(at) if was.full_screen => window.position(at.x, at.y).fullscreen(is_in_front),
+        Some(at) => window.position(at.x, at.y).inner_size(at.width, at.height),
+        None => window,
+    };
     #[cfg(target_os = "macos")]
     let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     let window = window.build()?;
     dress(app, app.state::<Arc<Desk>>().look());
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let screens = format!("index.html?lang={}", app.state::<Arc<Desk>>().language().tag());
-    let screens = WebviewBuilder::new(SCREENS, WebviewUrl::App(screens.into())).focused(in_sight);
+    let screens = WebviewBuilder::new(SCREENS, WebviewUrl::App(screens.into())).focused(is_in_front);
     window.add_child(screens, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height))?;
 
     // Off the main thread, where the window's events arrive, and once for a burst of them.
@@ -238,7 +274,7 @@ pub fn open(app: &AppHandle, in_sight: bool) -> tauri::Result<()> {
             for_layout.state::<Shell>().lay_out(&for_layout, focus);
         }
     });
-    let _ = again.send(in_sight);
+    let _ = again.send(is_in_front);
     let (for_events, dressed) = (app.clone(), window.clone());
     window.on_window_event(move |event| match event {
         // The computer went from light to dark, or back.
@@ -287,16 +323,56 @@ fn hide(app: &AppHandle) {
     let _ = window.hide();
 }
 
-/// Whether the window is there to be seen, or `None` before there is one. Bringing it back then would lay it over the one
-/// that somebody signs in with.
-pub fn is_in_sight(app: &AppHandle) -> Option<bool> {
-    let of = |window: tauri::Window| Ok::<_, tauri::Error>(window.is_visible()? && !window.is_minimized()?);
-    app.get_window(WINDOW).map(|window| of(window).unwrap_or(false))
+/// Whether the keyboard is this app's. A window can be the first of an app that is itself behind another.
+#[cfg(target_os = "macos")]
+fn is_active() -> bool {
+    objc2_app_kit::NSRunningApplication::currentApplication().isActive()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_active() -> bool {
+    true
+}
+
+fn sight_of(window: &tauri::Window) -> tauri::Result<Sight> {
+    Ok(match () {
+        () if !window.is_visible()? || window.is_minimized()? => Sight::Out,
+        () if is_active() && window.is_focused()? => Sight::InFront,
+        () => Sight::Behind,
+    })
+}
+
+fn frame_of(window: &tauri::Window) -> tauri::Result<Frame> {
+    let scale = window.scale_factor()?;
+    let at = window.outer_position()?.to_logical::<f64>(scale);
+    let size = window.inner_size()?.to_logical::<f64>(scale);
+    Ok(Frame { x: at.x, y: at.y, width: size.width, height: size.height })
+}
+
+/// How the window is, or `None` before there is one. Bringing it back then would lay it over the one that somebody
+/// signs in with.
+pub fn scene(app: &AppHandle) -> Option<Scene> {
+    let (window, shell) = (app.get_window(WINDOW)?, app.try_state::<Shell>()?);
+    let scene = Scene {
+        sight: sight_of(&window).unwrap_or_default(),
+        frame: frame_of(&window).ok(),
+        full_screen: window.is_fullscreen().unwrap_or(false),
+        tab: shell.tab.lock().expect("the tab's lock").clone(),
+        recording: shell.recording.lock().expect("the recording's lock").clone(),
+    };
+    Some(scene)
 }
 
 /// Brings the window back, wherever it is.
 pub fn show(app: &AppHandle) {
     let Some(window) = app.get_window(WINDOW) else { return };
+    // One in the Dock was not closed.
+    let was_closed = !window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(true);
+    if was_closed {
+        let desk = app.state::<Arc<Desk>>().inner().clone();
+        // The desk may wait for a page, and that page for this thread.
+        thread::spawn(move || desk.opens_again());
+    }
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -345,6 +421,17 @@ mod tests {
             let to = layout(width, 780.0, 0.0, true, true).unwrap();
             assert_eq!(to.corner(true), (to.call.0, to.call.1));
             assert!(to.corner(false).0 + to.call.2 < 0.0, "{to:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_whose_screen_is_gone_does_not_open_there() {
+        let at = |x: f64, y: f64| Frame { x, y, width: 1180.0, height: 780.0 };
+        let (screen, on_the_left) = (at(0.0, 0.0), at(-1180.0, -200.0));
+        assert!(is_in_reach(&at(200.0, 100.0), &[screen]));
+        assert!(is_in_reach(&at(-900.0, 0.0), &[screen, on_the_left]));
+        for (x, y) in [(-900.0, 0.0), (0.0, -100.0), (1000.0, 0.0), (0.0, 780.0)] {
+            assert!(!is_in_reach(&at(x, y), &[screen]), "{x} {y}");
         }
     }
 

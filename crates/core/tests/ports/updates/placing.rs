@@ -1,13 +1,14 @@
 use std::fs::{self, Permissions};
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use recorder_core::domain::update::{Came, Fault, Release};
+use recorder_core::domain::update::{Came, Fault, Release, Sight};
 use recorder_core::ports::driven::updates::Updates;
 
 use super::bench::{Bench, Made};
-use super::{version, Computer};
+use super::{in_front, seen, version, Computer};
 
 /// With 0.3.0 fetched, looked at and signed.
 fn ready() -> (Bench, Release) {
@@ -36,24 +37,28 @@ fn mode(path: &Path, mode: u32) {
 #[test]
 fn the_new_one_opens_when_the_old_one_has_ended_and_not_before() {
     let (bench, release) = ready();
-    bench.updates().put_in_place(&release, true).unwrap();
+    bench.updates().put_in_place(&release, &in_front()).unwrap();
     assert_eq!(in_place(&bench), "0.3.0");
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(bench.opened(), [""; 0], "two of them would write to the same folder");
     bench.app();
     assert_eq!(bench.opened(), ["the app"]);
-    assert_eq!(bench.here(), ["log", "update"], "nothing else is needed any more");
+    assert_eq!(bench.here(), ["log", "scene", "update"], "nothing else is needed any more");
     // SAFETY: it has nothing to go wrong.
     let ours = unsafe { libc::getpgrp() };
     assert_ne!(bench.group_of_the_helper(), ours, "what is left in the group of an app ends with it");
 }
 
 #[test]
-fn an_app_that_was_out_of_sight_opens_out_of_sight() {
-    let (bench, release) = ready();
-    bench.updates().put_in_place(&release, false).unwrap();
-    bench.app();
-    assert_eq!(bench.opened(), ["-g the app --args --out-of-sight"]);
+fn only_an_app_that_had_the_keyboard_opens_in_front() {
+    for (sight, opened) in
+        [(Sight::Behind, "-g the app --args --behind"), (Sight::Out, "-g the app --args --out-of-sight")]
+    {
+        let (bench, release) = ready();
+        bench.updates().put_in_place(&release, &seen(sight)).unwrap();
+        bench.app();
+        assert_eq!(bench.opened(), [opened]);
+    }
 }
 
 /// The system takes an app for open that has just ended.
@@ -61,7 +66,7 @@ fn an_app_that_was_out_of_sight_opens_out_of_sight() {
 fn an_app_that_is_not_opened_at_once_is_opened_a_little_later() {
     let (bench, release) = ready();
     bench.refuses_to_open(3);
-    bench.updates().put_in_place(&release, true).unwrap();
+    bench.updates().put_in_place(&release, &in_front()).unwrap();
     bench.end_the_app();
     bench.until("it opens at the fourth time", || bench.opened().len() == 4);
     bench.updates().has_opened();
@@ -72,7 +77,7 @@ fn an_app_that_is_not_opened_at_once_is_opened_a_little_later() {
 #[test]
 fn an_app_that_does_not_end_is_ended() {
     let (bench, release) = ready();
-    bench.updates().put_in_place(&release, true).unwrap();
+    bench.updates().put_in_place(&release, &in_front()).unwrap();
     bench.until("the old one ends", || bench.has_the_app_ended());
     bench.until("the new one opens", || !bench.opened().is_empty());
 }
@@ -88,7 +93,7 @@ fn a_new_one_that_does_not_open_is_ended_and_the_old_one_comes_back() {
         let release = with(&bench, made);
         // Of another time.
         fs::write(bench.home.join("opened"), "0.3.0").unwrap();
-        bench.updates().put_in_place(&release, true).unwrap();
+        bench.updates().put_in_place(&release, &in_front()).unwrap();
         *bench.does_the_next_open.lock().unwrap() = false;
         bench.end_the_app();
         bench.until("the old one is back", || bench.home.join("fell-back").exists() && in_place_is(&bench, "0.2.0"));
@@ -96,6 +101,8 @@ fn a_new_one_that_does_not_open_is_ended_and_the_old_one_comes_back() {
         let times = if does == "exit 1" { 3 } else { 2 };
         bench.until("it opens", || bench.opened().len() >= times);
         assert_eq!(bench.opened().len(), times);
+        let last = bench.opened().pop();
+        assert_eq!(last.unwrap(), "-g the app --args --behind", "somebody may be at something else after a minute");
         bench.until("nothing of it is kept", || !bench.home.join("Kikimimi-0.3.0.zip").exists());
         let process = fs::read_to_string(process).unwrap();
         let is_there =
@@ -114,40 +121,39 @@ fn in_place_is(bench: &Bench, name: &str) -> bool {
 #[test]
 fn an_app_that_ends_in_the_middle_of_the_change_finds_the_old_one_in_its_place() {
     let (bench, release) = ready();
-    bench.updates().put_in_place(&release, true).unwrap();
-    // As it is when only the first of the two was moved.
-    fs::remove_file(bench.home.join("done")).unwrap();
-    fs::remove_dir_all(bench.app_folder()).unwrap();
+    let mut updates = bench.updates();
+    // As it is until the two change places.
+    updates.tools.swap = |_, _| Ok(());
+    updates.put_in_place(&release, &in_front()).unwrap();
     bench.end_the_app();
     bench.until("the old one opens", || !bench.opened().is_empty());
-    assert_eq!(in_place(&bench), "0.2.0");
+    std::thread::sleep(updates.patience + std::time::Duration::from_secs(1));
+    assert_eq!((bench.opened().len(), in_place(&bench)), (1, "0.2.0".into()), "it is not taken for the new one");
+    assert_eq!(updates.fell_back(), None);
     assert_eq!(bench.updates().came_of_the_last(), None, "nothing is known of the new one");
 }
 
 #[test]
-fn a_new_one_that_cannot_be_moved_leaves_the_old_one_where_it_was() {
+fn a_system_that_refuses_the_change_leaves_everything_where_it_was() {
     let (bench, release) = ready();
     // Of another time, when this version did not start.
-    for note in ["fell-back", "done"] {
-        fs::write(bench.home.join(note), "0.3.0").unwrap();
-    }
-    mode(&bench.home.join("new"), 0o555);
-    assert_eq!(bench.updates().put_in_place(&release, true), Err(Fault::NotAllowed));
-    mode(&bench.home.join("new"), 0o755);
+    fs::write(bench.home.join("fell-back"), "0.3.0").unwrap();
+    let mut updates = bench.updates();
+    updates.tools.swap = |_, _| Err(io::ErrorKind::PermissionDenied.into());
+    assert_eq!(updates.put_in_place(&release, &in_front()), Err(Fault::NotAllowed));
     assert_eq!(in_place(&bench), "0.2.0");
-    assert_eq!(bench.updates().came_of_the_last(), None, "nothing came of this one");
-    assert!(!bench.home.join("done").exists());
+    assert_eq!((updates.came_of_the_last(), updates.take_scene()), (None, None), "nothing came of this one");
     bench.end_the_app();
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(bench.opened(), [""; 0], "whoever would open it is gone too");
-    assert_eq!(bench.updates().put_in_place(&release, true), Ok(()), "it is still here for another time");
+    assert_eq!(bench.updates().put_in_place(&release, &in_front()), Ok(()), "it is still here for another time");
 }
 
 #[test]
 fn a_folder_that_the_user_may_not_change_is_left_alone() {
     let (bench, release) = ready();
     mode(&bench.programs(), 0o555);
-    assert_eq!(bench.updates().put_in_place(&release, true), Err(Fault::NotAllowed));
+    assert_eq!(bench.updates().put_in_place(&release, &in_front()), Err(Fault::NotAllowed));
     mode(&bench.programs(), 0o755);
     assert_eq!(in_place(&bench), "0.2.0");
     assert_eq!(bench.here(), ["Kikimimi-0.3.0.zip", "new"], "nothing was begun");
@@ -157,7 +163,7 @@ fn a_folder_that_the_user_may_not_change_is_left_alone() {
 fn only_the_version_that_was_fetched_is_put_in_place() {
     let (bench, release) = ready();
     let another = Release { version: version("0.4.0"), ..release };
-    assert!(bench.updates().put_in_place(&another, true).is_err());
+    assert!(bench.updates().put_in_place(&another, &in_front()).is_err());
     assert_eq!(in_place(&bench), "0.2.0");
 }
 
@@ -166,7 +172,7 @@ fn only_the_new_one_says_that_it_has_opened() {
     let (bench, release) = ready();
     bench.updates().has_opened();
     assert!(!bench.home.join("opened").exists(), "nobody waits for it");
-    bench.updates().put_in_place(&release, true).unwrap();
+    bench.updates().put_in_place(&release, &in_front()).unwrap();
     bench.updates().has_opened();
     assert_eq!(fs::read_to_string(bench.home.join("opened")).unwrap(), "0.3.0");
 }
@@ -187,7 +193,7 @@ mod from_another_disk {
     #[test]
     fn the_new_one_is_copied() {
         let (bench, release, _elsewhere) = ready();
-        bench.updates().put_in_place(&release, true).unwrap();
+        bench.updates().put_in_place(&release, &in_front()).unwrap();
         assert_eq!(in_place(&bench), "0.3.0");
         assert!(bench.home.join("before/Kikimimi.app").exists() && !bench.home.join("new/Kikimimi.app").exists());
         bench.app();
@@ -199,7 +205,7 @@ mod from_another_disk {
         let (bench, release, _elsewhere) = ready();
         let mut updates = bench.updates();
         updates.tools.ditto = "/bin/false".into();
-        assert!(updates.put_in_place(&release, true).is_err());
+        assert!(updates.put_in_place(&release, &in_front()).is_err());
         assert_eq!(in_place(&bench), "0.2.0");
     }
 }

@@ -107,6 +107,10 @@ impl LiveRecorder {
         }
     }
 
+    pub fn agenda(&self) -> &[ScheduledMeeting] {
+        &self.agenda
+    }
+
     pub fn set_agenda(&mut self, agenda: Vec<ScheduledMeeting>) {
         self.agenda = agenda;
     }

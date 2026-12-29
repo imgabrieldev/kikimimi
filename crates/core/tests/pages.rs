@@ -118,7 +118,7 @@ impl Walk {
             10..20 => return self.pages.look(false, self.now),
             20..23 => return self.pages.want(IDS),
             23..25 => self.pages.sign_in(id),
-            25..27 => return self.pages.sign_in_closed(id),
+            25..27 => return self.pages.sign_in_closed(id, self.now),
             27..29 => self.pages.signed_in(id, None, self.now),
             29..32 => {
                 // Leaves the call, and sometimes goes on to the first page from there.
@@ -212,7 +212,7 @@ fn whatever_the_user_does_no_call_is_hung_up_and_no_page_is_forgotten() {
             let acts = walk.pages.open(IDS[0], Place::Home, walk.now);
             walk.does(acts, true);
         }
-        IDS.into_iter().for_each(|id| walk.pages.sign_in_closed(id));
+        IDS.into_iter().for_each(|id| walk.pages.sign_in_closed(id, walk.now));
         walk.pages.look(false, walk.now);
         walk.read.clear();
         let mut free = 0;

@@ -13,8 +13,11 @@ const LOOK_EVERY_MS: i64 = 6 * 60 * MINUTE_MS;
 const AGAIN_AFTER_MS: i64 = 5 * MINUTE_MS;
 /// Nobody is at a computer that was not touched for so long.
 const UNTOUCHED_MS: i64 = 2 * MINUTE_MS;
-/// How long the window at the opening stands before the app closes, so that whoever is there can say no.
+/// How long the window at the opening is seen before the app closes, so that whoever is there can say no.
 const TIME_TO_SAY_NO_MS: i64 = 10_000;
+/// For how long after it came into sight the app still counts as just opened. The first look may fail, such as before
+/// the network is there, and the second comes five minutes later.
+const OPENS_MS: i64 = 10 * MINUTE_MS;
 /// The app has some thirty megabytes. More than this is something else.
 const LARGEST: u64 = 300_000_000;
 
@@ -123,6 +126,49 @@ pub enum Came {
     FellBack { version: Version },
 }
 
+/// What this app can do about a newer version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum May {
+    /// It is no installed app, so there is nothing to replace.
+    Nothing,
+    /// Its user may not change what is in the folder of the programs. Somebody else can.
+    Tell,
+    Replace,
+}
+
+/// Where the app's window is, for whoever is at the computer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sight {
+    /// It has the keyboard.
+    InFront,
+    /// There to be seen, while the keyboard is another app's.
+    Behind,
+    #[default]
+    Out,
+}
+
+/// The window's place on the screens, in points.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// How the app is when it closes for a newer one, which opens the same way.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scene {
+    pub sight: Sight,
+    pub frame: Option<Frame>,
+    pub full_screen: bool,
+    pub tab: String,
+    /// The one whose page is open.
+    pub recording: Option<String>,
+}
+
 /// What goes on at this moment, as far as it is in the way of an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Moment {
@@ -131,6 +177,10 @@ pub struct Moment {
     pub in_a_call: bool,
     /// Something is still being done with a recording.
     pub at_work: bool,
+    /// The user has typed something that is not saved.
+    pub is_typing: bool,
+    /// A meeting of the day is about to begin, or has just begun. `None` while nobody has read the day yet.
+    pub is_meeting_near: Option<bool>,
     /// For how long nobody touched the computer. `None` where nobody can tell.
     pub untouched: Option<i64>,
 }
@@ -139,6 +189,21 @@ impl Moment {
     fn is_quiet(&self) -> bool {
         !self.in_a_call && !self.at_work
     }
+
+    /// Whether the user has something in hand that only their own word may cut.
+    fn is_theirs(&self) -> bool {
+        self.is_typing || self.is_meeting_near == Some(true)
+    }
+}
+
+/// What an update that is wanted waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InTheWay {
+    Call,
+    Recordings,
+    Text,
+    Meeting,
 }
 
 /// The next thing to do.
@@ -173,9 +238,9 @@ pub enum How {
         share: u32,
     },
     Ready,
-    /// It is wanted now, and waits for a call, or for what is still being done with a recording.
+    /// It is wanted now, and something is in its way.
     Waiting {
-        for_a_call: bool,
+        r#for: InTheWay,
     },
     Placing,
     Failed {
@@ -210,10 +275,13 @@ impl Tries {
 /// The window that says it when the app opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Opening {
-    /// It is not known yet whether there is anything to say.
-    Looking,
-    /// It stands since then, and nobody said no.
-    Stands(EpochMs),
+    /// The app is open since then, and it is not known yet whether there is anything to say.
+    Looking(EpochMs),
+    /// Nobody said no yet. The time counts from when it is seen with nothing in the way: another window may be in
+    /// front of it.
+    Stands {
+        seen: Option<EpochMs>,
+    },
     Over,
 }
 
@@ -225,6 +293,8 @@ pub struct UpdatePlan {
     fell_back: Option<Version>,
     /// Whether the user leaves it to the app.
     by_itself: bool,
+    /// It cannot put anything in place, and says what there is.
+    only_tells: bool,
     opening: Opening,
     newer: Option<Release>,
     /// It is fetched, looked at and signed.
@@ -242,13 +312,14 @@ pub struct UpdatePlan {
 }
 
 impl UpdatePlan {
-    /// `in_sight` when the app opens with its window.
-    pub fn new(mine: Version, fell_back: Option<Version>, by_itself: bool, in_sight: bool) -> Self {
+    /// `opened` is when the app opened with its window. Without one, nobody is there to be told.
+    pub fn new(mine: Version, fell_back: Option<Version>, by_itself: bool, opened: Option<EpochMs>) -> Self {
         Self {
             mine,
             fell_back,
             by_itself,
-            opening: if in_sight { Opening::Looking } else { Opening::Over },
+            only_tells: false,
+            opening: opened.map_or(Opening::Over, Opening::Looking),
             newer: None,
             is_here: false,
             is_asked_for: false,
@@ -261,6 +332,10 @@ impl UpdatePlan {
             doing: None,
             share: 0,
         }
+    }
+
+    pub fn that_only_tells(self) -> Self {
+        Self { only_tells: true, ..self }
     }
 
     pub fn mine(&self) -> Version {
@@ -277,14 +352,38 @@ impl UpdatePlan {
 
     /// Whether the window of this opening says something, and nobody put it off.
     pub fn has_a_window(&self) -> bool {
-        matches!(self.opening, Opening::Stands(_))
+        matches!(self.opening, Opening::Stands { .. })
+    }
+
+    /// The screens show that window, or something else is in front of it.
+    pub fn window_is_seen(&mut self, is_seen: bool, now: EpochMs) {
+        if let Opening::Stands { seen } = &mut self.opening {
+            *seen = is_seen.then(|| seen.unwrap_or(now));
+        }
+    }
+
+    /// The app's window was closed while the app went on, and is back. To its user that is to open it.
+    pub fn opens_again(&mut self, moment: &Moment) {
+        if self.has_a_window() {
+            return;
+        }
+        self.opening = Opening::Looking(moment.now);
+        let is_known = self.looked && self.not_looked.is_none() && !self.looks.are_due(moment.now);
+        if is_known || self.newer.is_some() {
+            self.tell_whoever_opened(moment);
+        } else if self.doing.is_none() {
+            self.look_now = true;
+        }
     }
 
     /// Whether this version is taken without anybody asking. One that did not start would not start the next time either,
     /// and what could not be put in place would be refused again.
     pub fn is_taken_by_itself(&self) -> bool {
         let is_stuck = matches!(self.trouble, Some((Part::Placing, _)));
-        self.by_itself && !is_stuck && self.newer().is_some_and(|newer| self.fell_back != Some(newer))
+        self.by_itself
+            && !self.only_tells
+            && !is_stuck
+            && self.newer().is_some_and(|newer| self.fell_back != Some(newer))
     }
 
     /// Whether to go on with what is being fetched.
@@ -303,7 +402,7 @@ impl UpdatePlan {
 
     /// The user wants it.
     pub fn update_now(&mut self) {
-        if self.newer.is_none() {
+        if self.newer.is_none() || self.only_tells {
             return;
         }
         self.is_asked_for = true;
@@ -319,6 +418,9 @@ impl UpdatePlan {
 
     /// What to do now. Whoever asks does it, and says what came of it before asking again.
     pub fn next(&mut self, moment: &Moment) -> Option<Step> {
+        if !moment.is_quiet() || moment.is_theirs() {
+            self.gives_time_again(moment.now);
+        }
         if self.doing.is_some() {
             return None;
         }
@@ -341,13 +443,22 @@ impl UpdatePlan {
         })
     }
 
+    /// Whoever saw something else in its way did not see it coming.
+    fn gives_time_again(&mut self, now: EpochMs) {
+        if let Opening::Stands { seen: Some(since) } = &mut self.opening {
+            *since = now;
+        }
+    }
+
     fn can_be_put_in_place(&self, moment: &Moment) -> bool {
         let is_nobody_there = moment.untouched.is_some_and(|ms| ms >= UNTOUCHED_MS);
         let nobody_said_no = match self.opening {
-            Opening::Stands(since) => moment.now - since >= TIME_TO_SAY_NO_MS,
+            Opening::Stands { seen: Some(since) } => moment.now - since >= TIME_TO_SAY_NO_MS,
             _ => false,
         };
-        let by_itself = self.is_taken_by_itself() && (nobody_said_no || is_nobody_there);
+        // Somebody may have opened the app for a meeting that nobody here has read of yet.
+        let is_in_nobodys_way = !moment.is_theirs() && moment.is_meeting_near.is_some();
+        let by_itself = self.is_taken_by_itself() && is_in_nobodys_way && (nobody_said_no || is_nobody_there);
         moment.is_quiet() && (self.is_asked_for || by_itself)
     }
 
@@ -373,13 +484,18 @@ impl UpdatePlan {
             Err(why) => {
                 self.looks.went_wrong(moment.now);
                 self.not_looked = Some(why);
+                return;
             }
         }
-        if self.opening == Opening::Looking {
-            let is_news = self.newer.is_some() && self.newer() != self.fell_back;
-            // Whoever is in a call by now is not told in the middle of it, nor when they come out of it.
-            self.opening = if is_news && !moment.in_a_call { Opening::Stands(moment.now) } else { Opening::Over };
-        }
+        self.tell_whoever_opened(moment);
+    }
+
+    fn tell_whoever_opened(&mut self, moment: &Moment) {
+        let Opening::Looking(since) = self.opening else { return };
+        let is_news = self.newer.is_some() && self.newer() != self.fell_back && !self.only_tells;
+        // Whoever is in a call by now is not told in the middle of it, nor when they come out of it.
+        let is_time = moment.now - since < OPENS_MS && !moment.in_a_call;
+        self.opening = if is_news && is_time { Opening::Stands { seen: None } } else { Opening::Over };
     }
 
     fn found(&mut self, newer: Option<Release>) {
@@ -431,15 +547,28 @@ impl UpdatePlan {
                 None => How::Unknown,
             };
         }
-        let is_in_the_way = moment.in_a_call || (self.is_here && !moment.is_quiet());
+        let in_the_way = self.what_is_in_the_way(moment).filter(|_| self.is_wanted_now());
         match (&self.trouble, self.doing) {
             (_, Some(Part::Placing)) => How::Placing,
             (_, Some(Part::Fetching)) if !moment.in_a_call => How::Coming { share: self.share },
             (Some((at, why)), _) => How::Failed { at: *at, why: why.clone() },
-            (None, _) if self.is_wanted_now() && is_in_the_way => How::Waiting { for_a_call: moment.in_a_call },
-            (None, _) if self.is_here => How::Ready,
-            (None, _) => How::Found,
+            (None, _) => match in_the_way {
+                Some(what) => How::Waiting { r#for: what },
+                None if self.is_here => How::Ready,
+                None => How::Found,
+            },
         }
+    }
+
+    fn what_is_in_the_way(&self, moment: &Moment) -> Option<InTheWay> {
+        // Only to put it in place is there more to wait for than a call.
+        let placing = [
+            (moment.at_work, InTheWay::Recordings),
+            (moment.is_typing && !self.is_asked_for, InTheWay::Text),
+            (moment.is_meeting_near == Some(true) && !self.is_asked_for, InTheWay::Meeting),
+        ];
+        let placing = placing.into_iter().filter(|_| self.is_here);
+        std::iter::once((moment.in_a_call, InTheWay::Call)).chain(placing).find_map(|(is, what)| is.then_some(what))
     }
 }
 
@@ -460,7 +589,14 @@ mod tests {
 
     /// Nothing goes on, and somebody is at the computer.
     fn at(now: EpochMs) -> Moment {
-        Moment { now, in_a_call: false, at_work: false, untouched: Some(0) }
+        Moment {
+            now,
+            in_a_call: false,
+            at_work: false,
+            is_typing: false,
+            is_meeting_near: Some(false),
+            untouched: Some(0),
+        }
     }
 
     fn in_a_call(now: EpochMs) -> Moment {
@@ -472,7 +608,7 @@ mod tests {
     }
 
     fn opened(by_itself: bool) -> UpdatePlan {
-        UpdatePlan::new(version("0.2.0"), None, by_itself, true)
+        UpdatePlan::new(version("0.2.0"), None, by_itself, Some(T0))
     }
 
     /// One that has just opened and found a newer version.
@@ -480,6 +616,7 @@ mod tests {
         let mut plan = opened(by_itself);
         assert_eq!(plan.next(&at(T0)), Some(Step::Look));
         plan.looked(Ok(Some(release("0.3.0"))), &at(T0));
+        plan.window_is_seen(true, T0);
         plan
     }
 
@@ -627,9 +764,9 @@ mod tests {
         assert!(!plan.has_a_window(), "nobody is told in the middle of a call");
         plan.update_now();
         assert_eq!(plan.next(&in_a_call(T0)), None);
-        assert_eq!(plan.how(&in_a_call(T0)), How::Waiting { for_a_call: true });
+        assert_eq!(plan.how(&in_a_call(T0)), How::Waiting { r#for: InTheWay::Call });
         assert_eq!(plan.next(&at(T0)), Some(Step::Fetch(release("0.3.0"))));
-        assert_eq!(plan.how(&in_a_call(T0)), How::Waiting { for_a_call: true }, "it is about to stop");
+        assert_eq!(plan.how(&in_a_call(T0)), How::Waiting { r#for: InTheWay::Call }, "it is about to stop");
         plan.stopped();
         assert_eq!(plan.next(&at(T0)), Some(Step::Fetch(release("0.3.0"))), "and goes on after it");
     }
@@ -681,14 +818,132 @@ mod tests {
             if wanted {
                 plan.update_now();
             }
-            let (now, untouched) = (T0 + HOUR_MS, Some(HOUR_MS));
+            let now = T0 + HOUR_MS;
             for (in_a_call, at_work) in [(true, false), (false, true), (true, true)] {
-                let moment = Moment { now, in_a_call, at_work, untouched };
+                let moment = Moment { in_a_call, at_work, ..left_alone(now) };
                 assert_eq!(plan.next(&moment), None);
-                assert_eq!(plan.how(&moment), How::Waiting { for_a_call: in_a_call });
+                let r#for = if in_a_call { InTheWay::Call } else { InTheWay::Recordings };
+                assert_eq!(plan.how(&moment), How::Waiting { r#for });
             }
-            assert_eq!(plan.next(&at(now)), placing());
+            if !wanted {
+                assert_eq!(plan.next(&at(now + TIME_TO_SAY_NO_MS - 1)), None, "it is said once more that it comes");
+            }
+            assert_eq!(plan.next(&at(now + TIME_TO_SAY_NO_MS)), placing());
         }
+    }
+
+    #[test]
+    fn what_the_user_has_in_hand_is_cut_only_by_their_own_word() {
+        let typing = |now| Moment { is_typing: true, ..left_alone(now) };
+        let before_a_meeting = |now| Moment { is_meeting_near: Some(true), ..left_alone(now) };
+        let now = T0 + HOUR_MS;
+        for (moment, r#for) in [(typing(now), InTheWay::Text), (before_a_meeting(now), InTheWay::Meeting)] {
+            let mut plan = ready(true);
+            assert_eq!(plan.next(&moment), None);
+            assert_eq!(plan.how(&moment), How::Waiting { r#for });
+            assert_eq!(plan.next(&at(now + TIME_TO_SAY_NO_MS - 1)), None, "it is said once more that it comes");
+            plan.update_now();
+            assert_eq!(plan.how(&moment), How::Ready, "whoever wants it now has it now");
+            assert_eq!(plan.next(&moment), placing());
+        }
+        let nobody_has_read_the_day = Moment { is_meeting_near: None, ..left_alone(now) };
+        let mut plan = ready(true);
+        assert_eq!((plan.next(&nobody_has_read_the_day), plan.how(&nobody_has_read_the_day)), (None, How::Ready));
+        assert_eq!(plan.next(&at(now)), placing(), "the window was seen all the while");
+        let mut fetching = with_a_newer_one(true);
+        assert!(fetching.next(&typing(T0)).is_some(), "to fetch it is in nobody's way");
+        assert_eq!(fetching.how(&typing(T0)), How::Coming { share: 0 });
+        fetching.stopped();
+        assert_eq!(fetching.how(&typing(T0)), How::Found, "and it does not wait for them");
+        plan = ready(true);
+        plan.not_now();
+        assert_eq!(plan.how(&in_a_call(now)), How::Ready, "nobody waits for what comes when nobody is there");
+    }
+
+    #[test]
+    fn the_seconds_to_say_no_count_from_when_the_window_is_seen() {
+        let mut plan = ready(true);
+        plan.window_is_seen(false, T0 + 9_000);
+        assert_eq!(plan.next(&at(T0 + HOUR_MS)), None, "another window is in front of it");
+        plan.window_is_seen(true, T0 + HOUR_MS);
+        plan.window_is_seen(true, T0 + HOUR_MS + 5_000);
+        assert_eq!(plan.next(&at(T0 + HOUR_MS + TIME_TO_SAY_NO_MS - 1)), None);
+        assert_eq!(plan.next(&at(T0 + HOUR_MS + TIME_TO_SAY_NO_MS)), placing());
+        let mut refused = ready(true);
+        refused.not_now();
+        refused.window_is_seen(true, T0);
+        assert!(!refused.has_a_window());
+    }
+
+    #[test]
+    fn the_window_comes_each_time_the_app_does() {
+        let day = T0 + 24 * HOUR_MS;
+        let mut plan = with_a_newer_one(false);
+        plan.not_now();
+        plan.opens_again(&in_a_call(day));
+        assert!(!plan.has_a_window(), "not in the middle of a call");
+        plan.opens_again(&at(day));
+        assert!(plan.has_a_window());
+        plan.window_is_seen(true, day);
+        plan.leave_it_to_the_app(true);
+        plan.fetched();
+        plan.look_now();
+        plan.next(&at(day));
+        plan.looked(Ok(Some(release("0.3.0"))), &at(day));
+        plan.opens_again(&at(day + 9_000));
+        assert_eq!(plan.next(&at(day + TIME_TO_SAY_NO_MS)), placing(), "it is still the same window");
+
+        let mut newest = opened(true);
+        newest.next(&at(T0));
+        newest.looked(Ok(None), &at(T0));
+        newest.opens_again(&at(T0 + HOUR_MS));
+        assert_eq!(newest.next(&at(T0 + HOUR_MS)), None, "it was looked at an hour ago");
+        newest.opens_again(&at(day));
+        assert_eq!(newest.next(&at(day)), Some(Step::Look));
+        newest.opens_again(&at(day));
+        newest.looked(Ok(Some(release("0.3.0"))), &at(day));
+        assert!(newest.has_a_window());
+        assert_eq!(newest.next(&at(day)), Some(Step::Fetch(release("0.3.0"))), "it was looked for once");
+    }
+
+    #[test]
+    fn an_app_that_opens_before_the_network_is_there_says_it_a_little_later() {
+        let not_yet = || {
+            let mut plan = opened(true);
+            plan.next(&at(T0));
+            plan.looked(Err(Fault::Offline), &at(T0));
+            plan
+        };
+        let finds_it = |mut plan: UpdatePlan, now: EpochMs| {
+            assert_eq!(plan.next(&at(now)), Some(Step::Look));
+            plan.looked(Ok(Some(release("0.3.0"))), &at(now));
+            plan.has_a_window()
+        };
+        assert!(finds_it(not_yet(), T0 + 5 * MINUTE_MS));
+        assert!(!finds_it(not_yet(), T0 + 10 * MINUTE_MS), "whoever opened it is long at something else");
+        let mut again = not_yet();
+        again.opens_again(&at(T0 + MINUTE_MS));
+        assert!(finds_it(again, T0 + MINUTE_MS), "whoever opens it again does not wait for the next time");
+        let mut lost = opened(true);
+        for found in [Ok(None), Err(Fault::Offline)] {
+            lost.look_now();
+            lost.next(&at(T0));
+            lost.looked(found, &at(T0));
+        }
+        lost.opens_again(&at(T0 + MINUTE_MS));
+        assert!(finds_it(lost, T0 + MINUTE_MS), "nor when it was the last look that failed");
+    }
+
+    #[test]
+    fn an_app_that_cannot_be_replaced_says_what_there_is_and_no_more() {
+        let mut plan = opened(true).that_only_tells();
+        assert_eq!(plan.next(&at(T0)), Some(Step::Look));
+        plan.looked(Ok(Some(release("0.3.0"))), &at(T0));
+        assert!(!plan.has_a_window(), "it would ask for what nobody there can say yes to");
+        plan.update_now();
+        assert!(!plan.is_asked_for() && !plan.is_taken_by_itself());
+        assert_eq!((plan.next(&left_alone(T0 + HOUR_MS)), plan.how(&at(T0))), (None, How::Found));
+        assert_eq!(plan.next(&at(T0 + 6 * HOUR_MS)), Some(Step::Look));
     }
 
     #[test]
@@ -705,7 +960,7 @@ mod tests {
         let mut later = opened(true);
         later.next(&at(T0));
         later.looked(Ok(None), &at(T0));
-        let mut unseen = UpdatePlan::new(version("0.2.0"), None, true, false);
+        let mut unseen = UpdatePlan::new(version("0.2.0"), None, true, None);
         for plan in [&mut later, &mut unseen] {
             plan.look_now();
             assert_eq!(plan.next(&at(T0)), Some(Step::Look));
@@ -721,7 +976,7 @@ mod tests {
 
     #[test]
     fn one_that_did_not_start_is_taken_again_only_when_the_user_asks() {
-        let mut plan = UpdatePlan::new(version("0.2.0"), Some(version("0.3.0")), true, true);
+        let mut plan = UpdatePlan::new(version("0.2.0"), Some(version("0.3.0")), true, Some(T0));
         plan.next(&at(T0));
         plan.looked(Ok(Some(release("0.3.0"))), &at(T0));
         assert!(!plan.has_a_window() && !plan.is_taken_by_itself());

@@ -46,7 +46,13 @@ pub(super) fn fetch(
     fs::create_dir_all(home).map_err(failed)?;
     let archive = home.join(&release.file);
     let partial = home.join(format!("{}.partial", release.file));
-    tidy(home, &[&archive, &partial]);
+    let before = home.join("before");
+    let mut keep = vec![&archive, &partial];
+    if updates.app.as_ref().is_some_and(|app| !app.exists()) {
+        // Without an app in its place, this is the only one there is.
+        keep.push(&before);
+    }
+    tidy(home, &keep);
     // Its name says that it was the right one. A disk can still lose some of it.
     if length(&archive) == release.bytes {
         let _ = fs::rename(&archive, &partial);

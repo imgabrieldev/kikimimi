@@ -89,7 +89,7 @@ impl Reception {
                 Act::Show(id) => self.ports.pages.show(id),
                 Act::SignIn(id) => {
                     if self.ports.pages.sign_in(id).is_err() {
-                        book.pages.sign_in_closed(id);
+                        book.pages.sign_in_closed(id, now);
                     }
                 }
                 Act::EndSignIn(id) => self.ports.pages.end_sign_in(id),
@@ -185,8 +185,8 @@ impl Reception {
 
     /// The user closed the window of a sign-in.
     pub fn sign_in_closed(&self, id: AccountId) {
-        self.change(|book, _| {
-            book.pages.sign_in_closed(id);
+        self.change(|book, now| {
+            book.pages.sign_in_closed(id, now);
             Vec::new()
         });
     }
@@ -247,6 +247,11 @@ impl Reception {
     /// Whether a call is open or may be in a moment, also one that waits for somebody to sign in.
     pub fn has_a_call_coming(&self) -> bool {
         self.book().pages.has_a_call_coming(self.ports.clock.now())
+    }
+
+    /// Whether there is nothing to wait for before the day's meetings are known.
+    pub fn has_read_the_day(&self) -> bool {
+        self.agenda()["state"] != "reading"
     }
 
     /// In the order of the accounts. What a page showed on another day says nothing of this one.
