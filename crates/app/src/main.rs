@@ -32,7 +32,7 @@ use recorder_core::adapters::driven::outbox_store::FileOutbox;
 use recorder_core::adapters::driven::recording_store::folder::FolderRecordingStore;
 use recorder_core::adapters::driven::schedule::google::{Endpoints, GoogleSchedule};
 use recorder_core::adapters::driven::settings_store::FileSettings;
-use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
+use recorder_core::adapters::driven::transcriber::apple::Apple;
 use recorder_core::adapters::driven::transcriber::parakeet::{self, Parakeet};
 use recorder_core::adapters::driven::updates::github::{GithubUpdates, BEHIND, OUT_OF_SIGHT};
 use recorder_core::adapters::driven::video_maker::ffmpeg::FfmpegVideoMaker;
@@ -41,7 +41,6 @@ use recorder_core::domain::language::{spoken, Language};
 use recorder_core::domain::update::{Scene, Sight};
 use recorder_core::ports::driven::huddle_feed::HuddleFeed;
 use recorder_core::ports::driven::idle_time::IdleTime;
-use recorder_core::ports::driven::transcriber::Obstacle;
 use tauri::{AppHandle, Manager};
 
 const AGENDA_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -93,7 +92,7 @@ fn desk(app: &AppHandle, pages: &Arc<pages::WebPages>, data: &Path, opens: Sight
         maker: Arc::new(FfmpegVideoMaker::new(&recordings, data.join("sending"))),
         downloads: Arc::new(FolderDownloads::new(app.path().download_dir().map_err(|e| e.to_string())?)),
         huddles: slack(data),
-        apple: Arc::new(MemoryTranscriber::that_cannot(Obstacle::System)),
+        apple: Arc::new(Apple::new(&recordings, data.join("speech"))),
         parakeet: Arc::new(Parakeet::new(&recordings, data.join("speech"))),
         language: Language::first_of(read.iter().map(String::as_str)),
         spoken: spoken(read.iter().map(String::as_str)),

@@ -163,11 +163,11 @@ impl Apple {
                         (here, since) = (more, Instant::now());
                     }
                 }
-                Err(RecvTimeoutError::Timeout) if since.elapsed() < self.silence => {}
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(TranscriberError::Failed(program.gave_up("macOS did not get any further with it")));
-                }
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if since.elapsed() >= self.silence {
+                return Err(TranscriberError::Failed(program.gave_up("macOS did not get any further with it")));
             }
         }
         Err(TranscriberError::Failed(match program.code() {
@@ -229,5 +229,21 @@ impl Transcriber for Apple {
             self.ask_again(spoken);
         }
         heard
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_says_what_is_understood_here() {
+        let program = include_str!("speech.swift");
+        for its in [format!("let offline: Int32 = {OFFLINE}\n"), format!("let diskFull: Int32 = {DISK_FULL}\n")] {
+            assert!(program.contains(&its), "{its}");
+        }
+        for word in ["ready", "lacks", "system", "computer", "language"] {
+            assert!(program.contains(&format!("return \"{word}\"")), "{word}");
+        }
     }
 }

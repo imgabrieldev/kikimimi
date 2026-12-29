@@ -45,6 +45,10 @@ app=$folder/$name.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/icon.iconset"
 cp "$program" "$app/Contents/MacOS/$name"
+scripts/speech-mac.sh "$app/Contents/MacOS/kikimimi-speech" || {
+  (( $? == 2 )) || exit 1
+  echo "the app is made without what asks macOS for its own transcription" >&2
+}
 # Whoever has only the app signs it with this: after a download, and when it updates itself.
 install -m 755 scripts/sign-mac.sh "$app/Contents/Resources/sign-mac.sh"
 for size in 16 32 128 256 512; do
@@ -73,6 +77,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSCameraUsageDescription</key><string>Meet uses the camera in your calls, and Kikimimi records the call on this Mac.</string>
   <key>NSMicrophoneUsageDescription</key><string>Meet uses the microphone in your calls. Kikimimi records you in them and in your Slack huddles, on this Mac.</string>
   <key>NSAudioCaptureUsageDescription</key><string>In a Slack huddle, Kikimimi records what Slack plays, which is the other people. It hears nothing else of this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>macOS writes down what was said in your recordings, for Kikimimi. The sound stays on this Mac.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Kikimimi saves the video of a recording there when you click Download.</string>
 </dict>
 </plist>
@@ -83,6 +88,7 @@ cat > "$portuguese/InfoPlist.strings" <<STRINGS
 NSCameraUsageDescription = "O Meet usa a câmera nas suas chamadas, e o Kikimimi grava a chamada neste Mac.";
 NSMicrophoneUsageDescription = "O Meet usa o microfone nas suas chamadas. O Kikimimi grava você nelas e nos seus huddles do Slack, neste Mac.";
 NSAudioCaptureUsageDescription = "Num huddle do Slack, o Kikimimi grava o que o Slack toca, que são as outras pessoas. Ele não ouve mais nada deste Mac.";
+NSSpeechRecognitionUsageDescription = "O macOS escreve o que foi dito nas suas gravações, para o Kikimimi. O som não sai deste Mac.";
 NSDownloadsFolderUsageDescription = "O Kikimimi salva o vídeo de uma gravação ali quando você clica em Baixar.";
 STRINGS
 plutil -lint "$app/Contents/Info.plist" "$portuguese/InfoPlist.strings"

@@ -145,7 +145,7 @@ start() {
 }
 check_signer() {
   local found
-  codesign --verify --strict "$app" || wrong "$1: the signature does not hold"
+  codesign --verify --strict --deep "$app" || wrong "$1: the signature does not hold"
   found=$(signer)
   if [[ $found == "$signed" ]]; then echo "$1: signed by the same"; else wrong "$1: signed by another, $found"; fi
 }

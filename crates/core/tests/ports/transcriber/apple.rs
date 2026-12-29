@@ -196,8 +196,8 @@ fn an_answer_that_comes_when_it_was_asked_again_does_not_count() {
           about)
             if mkdir "$1/first" 2>/dev/null; then
               while [ ! -e "$1/go" ]; do sleep 0.02; done
-              echo lacks
               touch "$1/came"
+              echo lacks
             else
               echo ready
             fi ;;
@@ -212,7 +212,7 @@ fn an_answer_that_comes_when_it_was_asked_again_does_not_count() {
     bench.apple.hesitation = Duration::from_secs(30);
     assert_eq!(bench.apple.readiness("pt-BR"), Readiness::Ready);
     bench.says("go", "");
-    until("the first one answered", || bench.dir.path().join("came").exists());
+    until("the first one answers", || bench.dir.path().join("came").exists());
     sleep(Duration::from_millis(100));
     assert_eq!(bench.apple.readiness("pt-BR"), Readiness::Ready);
 }

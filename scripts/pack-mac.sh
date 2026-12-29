@@ -9,12 +9,12 @@ file=Kikimimi-$version.zip
 mkdir -p "$folder"
 ditto -c -k --keepParent "$app" "$folder/$file"
 
-# What comes out of it has to be the app that went in, and both of these have to start there.
+# What comes out of it has to be the app that went in, and each of these has to be a program there.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 ditto -x -k "$folder/$file" "$work"
 diff -r "$app" "$work/Kikimimi.app"
-for program in MacOS/Kikimimi Resources/sign-mac.sh; do
+for program in MacOS/Kikimimi MacOS/kikimimi-speech Resources/sign-mac.sh; do
   [[ -x $work/Kikimimi.app/Contents/$program ]] || { echo "$file has no program in $program" >&2; exit 1; }
 done
 

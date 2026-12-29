@@ -19,6 +19,7 @@ jobs:
       # The tests make sounds and videos with it too.
       - run: brew install --quiet ffmpeg
       - run: cargo test -p recorder-core
+      - run: scripts/speech-mac.sh --test
       - run: scripts/mac-huddle.sh "$RUNNER_TEMP/huddles"
       - if: always()
         uses: actions/upload-artifact@v4
