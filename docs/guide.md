@@ -44,6 +44,8 @@ shows the day's meetings of all of them in one list.
 A Meet call that you take inside the app is recorded with:
 
 - the sound, and each camera in a file of its own
+- who was there and who spoke when. Whoever has no camera on is in the player with the picture they have in Meet, or
+  with their initials, and whoever speaks has a border
 - a transcript with everyone's name, read from Meet's captions
 - one `.mp4` with everybody in it, which the app makes after the call
 
@@ -208,6 +210,7 @@ The folder of a recording has:
 | `video.mp4` | the one video of everybody |
 | `sound.mp4` | the sound |
 | `camera-NN.mp4` | each camera |
+| `face-NN.jpg` | the picture in Meet of who had no camera on |
 | `transcript.md`, `transcript.json` | the transcript |
 | `events.jsonl` | the log that the transcript is made from |
 | `pieces.jsonl` | when each piece arrived |

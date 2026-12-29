@@ -7,7 +7,7 @@ what is still wrong.
 
 ```
 page/src/        in Meet's page: reads the toolbar and the captions, records each camera and the sound
-   | feed_event, feed_piece (Tauri commands, Meet's pages only)
+   | feed_event, feed_piece, feed_portrait (Tauri commands, Meet's pages only)
 crates/app/      the window, the menu, the queue between the page and the core. Composition root
    |
 crates/core/
@@ -354,6 +354,34 @@ itself with it, and would have what they allowed this one: the camera, the micro
 Accessibility, which reads the windows of every app and can press what is in them. Whoever copies the app's folder
 copies that too.
 
+### D25: everybody who was there is in the picture, and whoever speaks is marked
+
+One place says who was in a call, from when to when, and when each of them spoke: `domain/faces.rs`. It works that out
+from the log each time, so a recording of last week has faces too, and nothing about them is kept that could be wrong
+later. The player draws what it says: a camera, or else a face at the same place.
+
+- **Who is there** is who has a tile on Meet's page, or who stood in Slack's window. The page says when a tile went,
+  once it was away for five seconds. When all of them are away at once nobody left: the page shows something else. In a
+  log from before that, everybody stays to the end. Whoever only spoke is there from their first line to their last. The
+  user is there the whole time, also while Meet hides them from themselves.
+- **By name they are one**, with a phone and a computer too, as in the transcript.
+- **Who speaks** is who the transcript says. A caption shows up to two seconds after its first word, and mostly about
+  one, so a border begins one second before it. In D13 the same delay counts whole: there a word that is missed is lost,
+  and here a border that is early is only wrong. A silence of less than a second does not end it, and it stays for half
+  a second at the least. In a huddle the times are those of the words, and Slack's own sign says it for a side that has
+  none.
+- **Whoever has no name in a huddle** has a face only while nobody else with a name is there. Beside one it would be
+  one person more than there were.
+- **A shared screen is nobody**, and is told from a camera by its size, by the same rule as in the video.
+
+The picture of who has no camera is Google's, and its server lets Meet's page read it. The page looks for a square
+picture in the middle of a tile without a camera, draws it at 256 pixels once for each name, and hands it over with a
+command of its own, `feed_portrait`. It is no event, because an event is a line of the log. The core takes a hundred of
+them, of 200 KB each, and only what begins as a JPEG or a PNG does. They lie beside the cameras as `face-00.jpg`, are
+copied and deleted with them, and are in no list. When one cannot be had there are initials, and nothing is said.
+
+**Rules out** faces for whoever Meet has no tile for and who never speaks, as in a call too large for one page.
+
 ## Divergences from the house style
 
 | what | house style says | here | why |
@@ -378,8 +406,14 @@ The app is in daily use, on real calls. What was measured was measured in the si
 - [ ] One language for each call. A call in two languages has a transcript that is right in one of them.
 - [ ] A shared screen is recorded like one more camera, and was not tried. In a video that is sent it gets most of the
       picture, and is told from a camera by its size alone.
-- [ ] Where a camera gave no pictures for some seconds, the video that is sent leaves that person out. The app's own
-      player still shows their last picture, standing still.
+- [ ] The file of a camera that was turned off goes on without pictures. The player has the person's face in its place
+      three seconds after the last one, and does not know it sooner.
+- [ ] Whether a real call has the pictures of who has no camera where the page looks for them, nobody has tried. Without
+      them there are initials. Google has a letter of its own for who never chose a picture, and that is kept as one.
+- [ ] Meet takes people off its page in a large call, and brings them back when they speak. Those have a face only
+      while they are on it, or speak.
+- [ ] The border begins one second before the caption, whatever the delay of that caption was. In a line with a long
+      pause in it, it stays on through the pause.
 - [ ] A camera's recorder that dies is replaced after about 14 s, and those seconds of that camera are lost.
 - [ ] The sound and the user's camera go on for the 20 s it takes to be sure the user left. The player stops where
       the call ended, and the files hold the rest.
