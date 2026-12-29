@@ -14,7 +14,7 @@ crates/core/
   domain/        the call's rules, the transcript, the recording, the calendar's match. Pure
   ports/driven/  what the core asks of the world
   application/   recording a call and a huddle, recovery, finishing, library, completing (one sound, rewrite and
-                 backup), the words of a huddle, the one video, sending to a channel
+                 backup), the words of a recording, the one video, sending to a channel
   adapters/driven/    one directory per port, the in-memory one beside the real one
   adapters/driving/   desk (what any window asks), accounts, videos, sending, huddles, words and updates (its parts about
                       each), feed (the desk over stdin and stdout), cli (replay)
@@ -22,8 +22,8 @@ crates/core/
 
 The desk is the one entrance for a window. The app, the simulated call and the tests of the screens go through it.
 
-The app is one program, which starts itself a second time to write a huddle down (D21), and `ffmpeg` for what is made
-of a recording (D11).
+The app is one program, and starts another for a single task: `ffmpeg` for what is made of a recording (D11), itself
+once more for Parakeet (D21), and for Apple's recogniser a small one in Swift that lies beside it (D27).
 
 ## Ports
 
@@ -43,7 +43,7 @@ of a recording (D11).
 | `Messenger` | opens channels with a key, and posts to one | Discord, Slack, memory |
 | `OutboxStore` | the channels, which meeting goes to which, how each sending went | file, memory |
 | `HuddleFeed` | Slack's app from the outside: what it does, who is in its window, both sides of the sound, and a film of the window | macOS, memory |
-| `Transcriber` | writes down every word of a sound, and fetches what it needs for that | Parakeet, memory |
+| `Transcriber` | says whether it can begin, fetches what it lacks, and writes down every word of a sound | Apple's, Parakeet, memory |
 | `Updates` | which version is out, brings it here, puts it in place, and says what came of the last one | GitHub's releases, memory |
 | `IdleTime` | for how long nobody touched the computer | macOS, memory |
 | `Clock` | now, and how far the user's own time is from UTC | system, by hand |
@@ -67,6 +67,9 @@ and then left alone for 800 ms.
 
 Meet rewrites a row while a person speaks, and two rows grow at once when two people speak. Following only the
 newest row loses words. Every change goes to `events.jsonl`, and the transcript is made from it, the same each time.
+
+What is heard in the sound after the call goes there too. Then the words are from the sound, and the captions say whose
+they are (D27).
 
 ### D4: a call is told by what the toolbar has, not by its words or class names
 
@@ -102,6 +105,9 @@ interface can be in any language. When it cannot, it says so and goes on recordi
 Until somebody chooses, it is what is spoken where the computer is: `pt-BR` for a computer in English in Brazil. When
 the captions have no language of that place, it is the one the computer is in, and else Meet's own choice is left alone.
 That is a guess, and Settings show it.
+
+The captions are on in every call, whatever writes it down in the end, because they say who speaks (D27). Apple's
+recogniser is told the same language, and the guess where somebody leaves Meet's choice alone.
 
 ### D9: the day's meetings come from Meet's own first page
 
@@ -139,9 +145,9 @@ of it. So who speaks starts no process and costs no more than the copy.
 Each process takes a moment to start, and in a call of many somebody always comes or goes. So a face that comes or goes
 less than five seconds after another change waits for those five seconds. A camera never waits.
 
-**Rules out** a video without `ffmpeg`. A Mac without it records, plays and copies a call as before. A huddle's two
-sides are made one sound by it too, and wait until it is there: until then the huddle has no sound to play, no words
-and no copy.
+**Rules out** a video without `ffmpeg`. A Mac without it records, plays and copies a call as before, with Meet's
+captions for a transcript. A huddle's two sides are made one sound by it too, and wait until it is there: until then the
+huddle has no sound to play, no words and no copy.
 
 ### D12: a series is a Meet code recorded on two days
 
@@ -159,6 +165,11 @@ only what Meet wrote down as said by the user is left in, from two seconds befor
 Meet writes nothing of somebody who is muted. A word that got no caption is lost from the video, and not from the
 recording. When the toolbar left with the button on muted, a caption of the first two seconds after the user muted is of
 what they said before, and opens nothing.
+
+A transcript out of the sound (D27) can have what the user said while they were muted. So a line of theirs is in what is
+sent or copied as text only where the button or a caption says that the others heard it, by the same measure as in a
+huddle (D20). That there are words in the sound says nothing of that. What Meet wrote down they all heard, so a
+transcript of captions goes as it is.
 
 A guest can type any name, and "You" is what Meet calls the user. When that name stood under the camera of somebody
 else, what is captioned under it is nobody's: it keeps the name Meet wrote, and opens nothing.
@@ -191,25 +202,25 @@ holds the two together.
 
 Whoever downloads a recording should not have to wait for it. So one video of everybody is made after every call, by the
 user's own `ffmpeg` (D11), and lies beside the tracks as `video.mp4`. One is made at a time, at a low priority, and the
-call that ended last goes first. A huddle's comes after those of the calls, since nothing sends it by itself, and waits
-for its words when they are on their way: they say where the user's voice may be in it (D20). A recording without one
-gets it when somebody asks for it.
+call that ended last goes first. A huddle's comes after those of the calls, since nothing sends it by itself. A video
+waits for the words of its recording when they are on their way: they say who speaks when, and in a huddle where the
+user's voice may be in it (D20). A recording without one gets it when somebody asks for it.
 
 No video is made during a call, not even one for a channel: on a disk that is nearly full it would take the room that
 the recording needs. One that a call finds half made stays where it is, and goes on after the call.
 
 It leaves the computer as it is, so it has the user's microphone only while the others could hear it (D13). A channel
-gets that same file when it takes one that large, so what is sent waits for it. Others are made only when the channel
-takes less.
+gets that same file when it takes one that large, so what is sent waits for it, and for the words. Others are made only
+when the channel takes less.
 
 The tracks are the truth (D6): the player plays them, and a video that was thrown away is made again. That is why
 the copy in Drive does not have it.
 
 In a video everybody who is there has a tile, their camera or their face, sixteen at the most and six beside a shared
 screen. A tile keeps its place when its camera goes on or off, and the last one says how many more people there are. It
-shows somebody speaking only where the others heard them: in a huddle, what the user said while they were muted is in
-the transcript, and marks nobody in the video. The day stands in the picture only while nobody at all is known to be
-there.
+shows somebody speaking only where the others heard them: what the user said while they were muted can be in the
+transcript (D20, D27), and marks nobody in the video. The day stands in the picture only while nobody at all is known to
+be there.
 
 Whoever makes the video reads when each picture of each camera is. So that is when it is noted in the recording when a
 camera was off, for the player to have a face there too.
@@ -321,10 +332,14 @@ A huddle goes to a channel by hand alone. Nothing in Slack's window tells the te
 
 ### D21: what was said in a huddle is written down on this computer
 
+**Superseded in part by D27:** Apple's recogniser comes before the model that is described here, and both write calls
+down too. When they work, which pieces they get, and who said a word in a huddle is the same for both.
+
 Slack's window has no text of what is said, as Meet's page does. So a speech model listens to the recording after the
 huddle: NVIDIA's Parakeet v3, which knows Portuguese, English and 23 more languages, run by Microsoft's ONNX Runtime.
-Both are free, and come over the network once, about 670 MB, as soon as Slack's app is on the computer and huddles are
-wanted. Each file is held against its checksum. The sound itself goes nowhere.
+Both are free, and come over the network once, about 670 MB, as soon as they are needed: for calls when the user chose
+Parakeet, and for huddles when those are wanted, Slack's app is on the computer, and Apple's does not write them down.
+Each file is held against its checksum. The sound itself goes nowhere.
 
 It never works during a call or a huddle, which would share the processor and the network with it. It is a process of
 its own, the same program with another task, so that the memory it takes is free again afterwards and a fault in it ends
@@ -345,8 +360,10 @@ Without headphones the microphone hears the others too, and the user would say a
 where the others said the same at that moment and Slack does not show the user speaking (`domain/echo.rs`). The words go
 into the recording's log, and the transcript is made from it, as with a call (D3, D6).
 
-Of 554 words in 24 Portuguese sentences, read aloud by several people, 5 in 100 came out wrong. The model takes the
-language from the sound, and nobody can tell it which one it is: Portuguese with an accent can come out as English.
+In 386 recordings of Portuguese sentences that are read aloud (the set `dev` of Google's FLEURS), 4.8 in 100 of the
+8,444 words came out wrong. A number that is only written another way counts as wrong there. On the processor of a
+laptop it took about a fifth of the time that they last. The model takes the language from the sound, and nobody can
+tell it which one it is: Portuguese with an accent can come out as English.
 
 **Rules out** the words while the huddle goes on.
 
@@ -388,9 +405,11 @@ any program in the app's place.
 - **Some things only the user may cut:** a text that is typed and not saved, and the five minutes before and after the
   beginning of a meeting of the day. By itself the app waits for them, and until the day was read once. "Update" does
   not.
-- **It is signed here (D23),** by the `sign-mac.sh` of the app that runs, before it takes its place. When the signature
-  would not be the same to macOS, the app stays as it is: the user would have to allow everything again. An app that is
-  signed for one build alone asks after each update as it is, and takes one that is signed the same way.
+- **It is signed here (D23),** by the `sign-mac.sh` of the app that runs, before it takes its place. That one signs the
+  app and nothing in it, which macOS refuses while a program in it has no signature. So what lies beside the app's own
+  program comes signed, in nobody's name (D27). When the signature would not be the same to macOS, the app stays as it
+  is: the user would have to allow everything again. An app that is signed for one build alone asks after each update as
+  it is, and takes one that is signed the same way.
 - **The two apps change places in one step** (`renamex_np` with `RENAME_SWAP`). When macOS refuses that, nothing was
   moved, and the app goes on.
 - **Somebody outside of both sees to it that one of them opens.** The app writes a small script and starts it before
@@ -425,14 +444,14 @@ later. The player draws what it says: a camera, or else a face at the same place
   was in it last is there until it is back and says who is.
 - **By name they are one**, with a phone and a computer too, as in the transcript. The user goes by the name in the
   settings, by that of the account the call was taken with, and by Meet's own word for them on their own tile.
-- **Who speaks** is who the transcript says. A caption shows up to two seconds after its first word, and mostly about
-  one, so a border begins one second before it. In D13 the same delay counts whole: there a word that is missed is lost,
-  and here a border that is early is only wrong. A short caption comes whole, and has no length of its own: the border
-  stays for as long as its words take, and at least half a second into the line, where a click on it leads. A silence of
-  less than a second does not end it. In a huddle the times are those of the words, and Slack's own sign says it for a
-  side that has none.
-- **Whoever has no name in a huddle** has a face only while nobody else with a name is there. Beside one it would be
-  one person more than there were.
+- **Who speaks** is who the transcript says. When that is out of the sound (D21, D27) the times are those of the words,
+  and in a huddle Slack's own sign says it for a side that has none. A caption shows up to two seconds after its first
+  word, and mostly about one, so where a call has only captions a border begins one second before them. In D13 the same
+  delay counts whole: there a word that is missed is lost, and here a border that is early is only wrong. A short
+  caption comes whole, and has no length of its own: the border stays for as long as its words take, and at least half a
+  second into the line, where a click on it leads. A silence of less than a second does not end it.
+- **Whoever has no name**, in a huddle or in a call whose words are out of its sound (D27), has a face only while nobody
+  else with a name is there. Beside one it would be one person more than there were.
 - **A shared screen is nobody**, and is told from a camera by its size, by the same rule as in the video.
 
 The picture of who has no camera is Google's, and its server lets Meet's page read it. The page looks for a square
@@ -481,6 +500,57 @@ The app never asks for it by itself: during a huddle macOS's answer would be to 
 **Rules out** a file for each camera, a film of the whole screen, moving the user's windows, and starting Slack in a way
 that keeps it drawing.
 
+### D27: the user chooses who writes a recording down, and Apple's recogniser comes first
+
+Meet writes its captions while people speak, and they are often wrong. So a call is written down from its sound once it
+is over, as a huddle is, and on this computer alone. Settings have one choice for all recordings:
+
+- **Apple's**, the `SpeechTranscriber` of macOS 26. It is the default, also where a settings file says nothing of it,
+  because it comes with the Mac and needs no model of the app's. macOS fetches its language once and keeps it for every
+  app. When it has thrown it away, it is fetched again before anything is listened to.
+- **Parakeet** (D21), for Macs without Apple's and for whoever likes it better.
+- **Meet's captions**, as the call left them. A huddle has none, and is written down by Parakeet.
+
+**Apple's needs macOS 26 and, by all that is known, an Apple chip.** That is not enough to go by: two Macs with macOS
+26.7.3 that GitHub lends say that it is not available, and one of them has an Apple chip. Both are virtual, and others
+use it on real ones. So the app asks the system itself. macOS's recogniser for dictation, `DictationTranscriber`, does
+not take its place: the one with an Intel chip lists Portuguese for it, and could not fetch that.
+
+**Where Apple's cannot listen, it is as if the captions had been chosen:** nobody gets Parakeet's 670 MB for their calls
+without asking for them. The same holds while macOS does not get the language. Only a missing network and a full disk
+are waited for. When Apple's goes wrong with a single recording, Parakeet writes that one down, if its model is on the
+computer already.
+
+**It can only be used from Swift.** So it is a small program beside the app (`adapters/driven/transcriber/apple/`),
+which is given the sound of a piece and answers with its words, by the same protocol as the engine for Parakeet. It also
+says whether this computer can, and has macOS fetch the language. A fault in it ends nothing else, and the app still
+opens on macOS 14. It cannot be tried without a Mac (D11), so it does only what the core cannot. It is compiled with the
+SDK of macOS 26, and for Apple chips alone. Where it does not start, or is missing because the app was built without
+that SDK, the app says that this computer cannot.
+
+**The port says how a transcriber stands** (`readiness`): it is ready, it lacks something that comes over the network
+once, or it cannot, because of the system, the computer or the language. The screens say which, and what writes in its
+place.
+
+**In a call the words are from the sound, and the names from the captions.** The sound has the user on one side and
+everybody else on the other. A caption has a name, comes up to two seconds late, and often has another word. So the two
+are held against each other word by word and by time (`domain/call.rs`). With a single other person every word on that
+side is theirs. Of several, each word goes to whoever has a like one in their captions at about that moment, and else to
+whoever spoke then. The rest is as in a huddle (D21): a change of speaker is likelier in a pause and after the end of a
+sentence, whoever cannot be told is "Others", and what the user's microphone heard of the others is taken out. What Meet
+wrote down where nothing was heard stays as Meet wrote it. In a huddle the names are from Slack's window, whoever writes
+it down.
+
+**The captions stand until the words are there,** and stay when nobody can write them down. Captions and words are both
+in the log (D3), and of several listenings the last one counts. Nothing is written down again by itself, neither what an
+older version of the app recorded nor what was written down before the user chose otherwise. The user asks for it, one
+recording at a time.
+
+What the user said while they were muted can be in the transcript, as it can be in the sound, and the copy in Drive has
+both. It is in nothing that is sent, downloaded or copied as text (D13).
+
+**Rules out** a server that listens, words out of the sound while the call goes on, and a choice for each recording.
+
 ## Divergences from the house style
 
 | what | house style says | here | why |
@@ -502,7 +572,15 @@ The app is in daily use, on real calls. What was measured was measured in the si
       of them. Whether the engine of the Mac erases a removed account's session at once was read in the sources of
       Tauri and wry.
 - [ ] One browser session at Google can hold several people. The app takes each session for one, the first it saw there.
-- [ ] One language for each call. A call in two languages has a transcript that is right in one of them.
+- [ ] Meet's captions and Apple's recogniser listen for one language, the one in Settings. A call in two has a
+      transcript that is right in one of them. Only Parakeet goes by what it hears.
+- [ ] **The app was not seen at work with Apple's recogniser.** The Macs that it was tried on are borrowed and virtual,
+      and none of them has it, not even the one with an Apple chip. Whether macOS asks the user something before it
+      listens, and how well it writes a real call in Portuguese, is not known. Parakeet was measured on sentences that
+      are read aloud (D21), and Meet's captions not at all.
+- [ ] Where neither Meet's button nor its captions were read in a call, nobody knows what the others heard of the user.
+      What is sent then has nothing of theirs, neither the voice nor the words.
+- [ ] Whoever had Parakeet and changes to Apple's keeps its 670 MB on the disk. The app does not take them away.
 - [ ] A shared screen is recorded like one more camera, and was not tried. In a video that is sent it gets most of the
       picture, and is told from a camera by its size alone.
 - [ ] Where a camera gave no pictures for ten seconds, its person has a face in its place, or no tile where nobody knows
@@ -513,8 +591,8 @@ The app is in daily use, on real calls. What was measured was measured in the si
       them there are initials. Google has a letter of its own for who never chose a picture, and that is kept as one.
 - [ ] Meet takes people off its page in a large call. Whoever comes back or speaks later was there all the time between,
       also when they had really left. Whoever does neither is gone from when they were last on it.
-- [ ] The border begins one second before the caption, whatever the delay of that caption was. In a line with a long
-      pause in it, it stays on through the pause.
+- [ ] In a call that has only its captions the border begins one second before the caption, whatever the delay of that
+      caption was. In a line with a long pause in it, it stays on through the pause.
 - [ ] While Slack's window is closed or on another desktop, nobody knows who comes to a huddle or leaves it, nor which
       of several people speaks. Those who were in it stay in the picture until the window is back.
 - [ ] A name in a script that the video's typeface does not have, Japanese for one, is not in the video: that tile has a
@@ -526,8 +604,9 @@ The app is in daily use, on real calls. What was measured was measured in the si
 - [ ] The sound and the user's camera go on for the 20 s it takes to be sure the user left. The player stops where
       the call ended, and the files hold the rest.
 - [ ] A guest without a camera who typed "You" as their name is taken for the user. What they say stands under the
-      user's name, and while Meet's buttons are out of sight it lets the user's microphone into the video that is sent.
-      Two tiles with that name do not tell: nobody has seen yet what Meet writes on the user's own shared screen.
+      user's name, and in a transcript out of the sound a second time, under another's name or nobody's. While Meet's
+      buttons are out of sight it lets the user's microphone into the video that is sent. Two tiles with that name do
+      not tell: nobody has seen yet what Meet writes on the user's own shared screen.
 - [ ] The adapters for Discord and Slack are tested against servers that answer as their documentation says, and not
       against the services themselves.
 - [ ] **The cameras and the shared screens of a huddle are one film of its window**, and none of them has a file of its

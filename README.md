@@ -37,7 +37,8 @@ curl -fsSL https://raw.githubusercontent.com/imgabrieldev/kikimimi/main/scripts/
 
 This puts the newest version of `Kikimimi.app` in `/Applications`. It needs:
 
-- macOS 14 or newer, and 14.2 for huddles
+- macOS 14 or newer, and 14.2 for huddles. Apple's transcription needs macOS 26 and an Apple chip, and
+  [on other Macs](docs/guide.md#the-transcript) the transcripts are made in another way
 - `ffmpeg`, which makes the videos and the sound of huddles ([without it](docs/guide.md#without-ffmpeg)):
   `brew install ffmpeg`
 
@@ -67,7 +68,7 @@ Google or Slack changes them.
 [MIT](LICENSE). Parts of what reads Meet's page come from meeting-assistant, by
 [Lucas Henrique Diniz](https://github.com/LucasHenriqueDiniz), with permission, and from
 [MeetCat](https://github.com/onevcat/MeetCat), by Wei Wang. How a huddle is heard and its window read was learned from
-[hex](https://github.com/anomalyco/hex), by Christopher Langton. The speech model is NVIDIA's
+[hex](https://github.com/anomalyco/hex), by Christopher Langton. The speech model that the app fetches is NVIDIA's
 [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). The names in the videos are written in Inter.
 [NOTICE](NOTICE) has the terms of each.
 

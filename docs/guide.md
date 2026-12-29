@@ -4,6 +4,7 @@ What to know after [installing Kikimimi](../README.md#install).
 
 - [Accounts](#accounts)
 - [A recording](#a-recording)
+- [The transcript](#the-transcript)
 - [Your microphone while you are muted](#your-microphone-while-you-are-muted)
 - [Without ffmpeg](#without-ffmpeg)
 - [Sending to Discord or Slack](#sending-to-discord-or-slack)
@@ -46,7 +47,7 @@ A Meet call that you take inside the app is recorded with:
 - the sound, and each camera in a file of its own
 - who was there and who spoke when. Whoever has no camera on is in the player with the picture they have in Meet, or
   with their initials, and whoever speaks has a border
-- a transcript with everyone's name, read from Meet's captions
+- [a transcript](#the-transcript) with everyone's name
 - one `.mp4` with everybody in it, which the app makes after the call
 
 The app shows how far that video is. It stops making it during another call, and goes on after it. Whoever
@@ -56,17 +57,45 @@ in Downloads.
 **A recording is kept until you delete it.** The app never does that by itself. An hour of call takes up to about 560 MB
 for the video alone.
 
+## The transcript
+
+What was said is written down after the call or the huddle ends, on your Mac, and the video waits for that. Nothing of a
+recording goes to Apple or to anybody else for it. In Settings, under "Transcription", you choose who does it:
+
+| | what it needs |
+|---|---|
+| **Apple's transcription**, unless you choose another | macOS 26 and an Apple chip. macOS fetches the language once |
+| **Kikimimi's own**, which is NVIDIA's Parakeet | about 670 MB, which the app fetches once |
+| **Meet's captions** | nothing. A huddle has none, so Kikimimi's own writes that down |
+
+**Apple's does not work with an Intel chip or with an older macOS,** nor in a language that it does not know or that
+macOS cannot fetch. Calls keep Meet's captions then, and Kikimimi's own writes the huddles down. Settings say so, and
+you can choose Kikimimi's own for the calls too. When Apple's works and goes wrong with a single recording, Kikimimi's
+own writes that one down, if the app has fetched it already.
+
+**Choose the language people speak,** in the same place. Meet's captions and Apple's listen for that one, and with
+another the transcript comes out wrong. Kikimimi's own tells by itself what it hears. It knows Portuguese, English and
+23 more languages, and Portuguese with an accent can come out as English.
+
+**In every call the app turns Meet's captions on,** because they say who is speaking. They are also the transcript until
+the call is written down, and stay there when that goes wrong.
+
+**To have a recording written down again,** open it and press "Write it down again" below the transcript. It is done by
+what you have chosen in Settings at that moment. If that is Meet's captions, a call goes back to them. Older recordings
+stay as they are until you do this.
+
 ## Your microphone while you are muted
 
-While Meet has you muted, your microphone is silent in the video. **`sound.mp4` may still have what you said while
-muted.**
+While Meet has you muted, your microphone is silent in the video, and what you say is not in the text that you send or
+copy. **`sound.mp4` may still have it, and so may the transcript on your Mac.** Both are in
+[the copy in Google Drive](#a-copy-in-google-drive) too.
 
-Two things to know about the video:
+Two things to know about the video and that text:
 
 - Meet hides its buttons when the pointer rests, and the app cannot see then whether you are muted. Of those moments
-  the video has only what you said that got a caption.
-- A guest who types "You" as their name and has no camera on is taken for you. Their words stand under your name, and in
-  those moments they let your microphone in.
+  they have only what you said that got a caption.
+- A guest who types "You" as their name and has no camera on is taken for you. Their words can stand under your name,
+  and in those moments they let your microphone in.
 
 For huddles, see [what has your voice](#what-has-your-voice).
 
@@ -77,7 +106,7 @@ For huddles, see [what has your voice](#what-has-your-voice).
 
 Until it is there:
 
-- A call is recorded and plays the same, and has nothing to download or to send.
+- A call is recorded and plays the same, and has nothing to download or to send. Its transcript is Meet's captions.
 - A huddle has no sound, no words and no copy in Drive. It goes on taking the 700 MB an hour that it is recorded in.
 - A huddle has no pictures, and those do not come later.
 
@@ -89,8 +118,8 @@ Until it is there:
 </picture>
 
 **By itself.** A meeting that was recorded on two days shows up in Meetings, under "Meetings that repeat". Pick a
-channel there. From then on the video of each recording of it is posted when the call ends, with the transcript if you
-turn it on. A call shorter than a minute, or that nobody else joined, is not posted automatically.
+channel there. From then on the video of each recording of it is posted once it is made, after the call, with the
+transcript if you turn it on. A call shorter than a minute, or that nobody else joined, is not posted automatically.
 
 **By hand.** Any recording can be sent from its own page.
 
@@ -168,11 +197,8 @@ pictures of it, and nothing says who speaks. The recording shows everybody's fac
 
 ### The words
 
-The words come after the huddle, from a speech model on your Mac. It is fetched once, by itself, when you have Slack's
-app: about 670 MB.
-
-It knows Portuguese, English and 23 more languages, and tells by itself which one it hears. Portuguese with an accent
-can come out as English.
+The words come after the huddle. What you chose for [the transcripts](#the-transcript) writes them down, on your Mac, or
+Kikimimi's own where that one cannot. The app fetches its own only when it is needed: once, about 670 MB.
 
 ### What has your voice
 
@@ -245,10 +271,10 @@ In `~/Library/Application Support/dev.imgabriel.meeting-recorder/`:
 |---|---|
 | `recordings/<when>-<code>/` | one folder a call, with the files below |
 | `catalog.db` | the index of the list and the search. Deleting it is safe: it is made again from the folders |
-| `settings.json` | what is chosen in Settings: the name, the languages, light or dark, the backup folder, whether the app updates by itself |
+| `settings.json` | what is chosen in Settings: the name, who writes the transcripts, the languages, light or dark, the backup folder, whether the app updates by itself |
 | `accounts.json` | the number, the name and the address of each account |
 | `sending.json` | the channels, which meeting goes to which, and how each sending went. **It has the keys of the channels**, and only you can read it |
-| `speech/` | the speech model that writes [huddles](#the-words) down. When it is deleted it is fetched again |
+| `speech/` | the speech model of Kikimimi's own [transcription](#the-transcript). It stays when you change to Apple's. When it is deleted, it is fetched again only if it is needed |
 | `sending/` | the videos that are being made or are on their way to a channel. None stays there |
 | `updates/` | a newer version on its way, and the one before it until the new one has opened. Leave it alone while the app is closing or opening |
 | `google-client.json` | put there by hand, for [the calendar](#the-calendar) |
