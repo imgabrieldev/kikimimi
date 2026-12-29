@@ -28,6 +28,11 @@ impl Area {
         Self { x, y, width, height }
     }
 
+    /// Whether nothing of the other one is outside of it.
+    pub fn covers(self, other: Self) -> bool {
+        other.within(self) == other
+    }
+
     /// What of it is in the other one.
     fn within(self, other: Self) -> Self {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
@@ -56,7 +61,7 @@ pub struct Scene {
     /// macOS's number for the window.
     pub window: u32,
     /// Where on the desktop the window is, and where the huddle in it.
-    frame: Area,
+    pub frame: Area,
     huddle: Area,
     /// There is something else in the window, as there is in Slack's large one.
     pub is_part: bool,
@@ -176,6 +181,16 @@ mod tests {
 
     const SCREEN: Screen = Screen { number: 1, area: Area { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 } };
     const BESIDE: Screen = Screen { number: 2, area: Area { x: 1440.0, y: -180.0, width: 1920.0, height: 1080.0 } };
+
+    #[test]
+    fn a_window_covers_another_one_when_nothing_of_that_is_beside_it() {
+        let (huddle, large) = (area(60.0, 60.0, 720.0, 520.0), area(0.0, 25.0, 1440.0, 875.0));
+        assert!(large.covers(huddle) && huddle.covers(huddle));
+        assert!(!huddle.covers(large));
+        for beside in [area(61.0, 60.0, 900.0, 900.0), area(60.0, 60.0, 720.0, 519.0), area(800.0, 60.0, 720.0, 520.0)] {
+            assert!(!beside.covers(huddle), "{beside:?}");
+        }
+    }
 
     /// A huddle in a large window that is on no screen.
     fn cut(window: Area, huddle: Area) -> Cut {

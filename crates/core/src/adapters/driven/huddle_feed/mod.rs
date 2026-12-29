@@ -13,6 +13,8 @@ mod mixdown;
 #[cfg(any(target_os = "macos", test))]
 mod outline;
 #[cfg(any(target_os = "macos", test))]
+mod page;
+#[cfg(any(target_os = "macos", test))]
 mod ring;
 #[cfg(any(target_os = "macos", test))]
 mod runs;

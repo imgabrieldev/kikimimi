@@ -19,6 +19,8 @@ const OWN: &str = "self";
 const NAME: &str = "p-huddle_peer_tile__name_overlay";
 /// The class of what lies on a tile while its person speaks.
 const SPEAKS: &str = "p-huddle_peer_tile__overlay--active_speaker";
+/// What stands in the class of the video that somebody's screen is in. Its tile is nobody's.
+const SCREEN: &str = "screenshare";
 /// What the classes of everything that belongs to a huddle begin with.
 const HUDDLES: &str = "p-huddle";
 /// Slack's large window has more parts than this around the huddle: every channel and every message is some. A window of the
@@ -355,6 +357,7 @@ fn nobody<E>(panes: Vec<Pane<E>>, is_settled: bool) -> Verdict<E> {
 struct Seat {
     who: String,
     tile: Tile,
+    is_screen: bool,
 }
 
 impl Seat {
@@ -363,7 +366,8 @@ impl Seat {
         signs.read(cell, node, false, 0, questions)?;
         let (who, is_user) = whose(&node.id);
         let name = if signs.shown.is_empty() { signs.label } else { signs.shown };
-        Ok(Self { who: who.to_string(), tile: Tile { name, is_user, speaks: signs.speaks } })
+        let tile = Tile { name, is_user, speaks: signs.speaks };
+        Ok(Self { who: who.to_string(), tile, is_screen: signs.is_screen })
     }
 }
 
@@ -379,6 +383,7 @@ struct Signs {
     shown: String,
     label: String,
     speaks: bool,
+    is_screen: bool,
 }
 
 impl Signs {
@@ -392,6 +397,7 @@ impl Signs {
     ) -> Result<(), Unanswered> {
         let is_name = is_in_name || node.has(NAME);
         self.speaks |= node.has(SPEAKS);
+        self.is_screen |= node.classes.iter().any(|class| class.contains(SCREEN));
         if is_name && node.role == "AXStaticText" && self.shown.is_empty() {
             self.shown = questions.ask(|| part.words())?.trim().to_string();
         }
@@ -425,7 +431,7 @@ fn name_in(label: &str) -> Option<&str> {
 /// Somebody can be there from two devices, and is one person who speaks when either of them does.
 fn tiles(seats: Vec<Seat>) -> Vec<Tile> {
     let mut all: Vec<Seat> = Vec::new();
-    for seat in seats {
+    for seat in seats.into_iter().filter(|seat| !seat.is_screen) {
         let Some(known) = all.iter_mut().find(|known| !seat.who.is_empty() && known.who == seat.who) else {
             all.push(seat);
             continue;
@@ -707,7 +713,7 @@ mod tests {
             let huddle = slack.part("AXGroup", [&bar, &grid]).with_class("c-panel").with_class("p-huddle_window");
             let window = slack.main_window(lines);
             window.child(0).child(0).0.node.borrow_mut().children.push(huddle.clone());
-            let part = Some(huddle).filter(|_| is_large);
+            let part = is_large.then_some(huddle);
             assert_eq!(stage(&slack, &window), Some(Stage { window, part }), "{lines}");
         }
     }
@@ -719,6 +725,20 @@ mod tests {
         let window = slack.main_window(FEW);
         window.child(0).child(0).0.node.borrow_mut().children.push(slack.part("AXGroup", [&row]));
         assert_eq!(stage(&slack, &window), Some(Stage { window, part: Some(row) }));
+    }
+
+    #[test]
+    fn a_shared_screen_is_nobody() {
+        let slack = Slack::new();
+        let [mira, teodor] = [MIRA, TEODOR].map(|[id, label]| slack.tile(id, label));
+        let video = slack.part("AXGroup", []).with_class("p-calls_video").with_class("p-huddle_screenshare__video");
+        let screen = slack.part("AXCell", [&video]);
+        screen.0.node.borrow_mut().id = "huddle-grid-gridcell-9c2d4e61-3b7f-4f0a-8a55-1e0c7b9d2f04".into();
+        let window = slack.huddle([&screen, &mira, &teodor]);
+        let mut eyes = Eyes::new();
+        for look in ["a sweep", "a glance"] {
+            assert_eq!(shown(slack.look(&mut eyes, &[&window])), people(["*Mira Okonkwo", "Teodor Blanc"]), "{look}");
+        }
     }
 
     #[test]

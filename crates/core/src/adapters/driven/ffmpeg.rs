@@ -1,7 +1,7 @@
 //! `ffmpeg`, for every adapter that needs it: where it is, how it is started, and what it says when it gives up.
 
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -25,9 +25,14 @@ pub(crate) struct Tools {
 impl Tools {
     pub(crate) fn find() -> Option<Self> {
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let folders = HOMES.iter().map(PathBuf::from).chain(std::env::split_paths(&path));
-        let tools = folders.map(|home| Self { ffmpeg: home.join("ffmpeg"), ffprobe: home.join("ffprobe") });
-        tools.into_iter().find(|tools| tools.ffmpeg.is_file() && tools.ffprobe.is_file())
+        let mut folders = HOMES.iter().map(PathBuf::from).chain(std::env::split_paths(&path));
+        folders.find_map(|home| Self::of(&home))
+    }
+
+    /// The ones in a folder, when both are there.
+    pub(crate) fn of(home: &Path) -> Option<Self> {
+        let tools = Self { ffmpeg: home.join("ffmpeg"), ffprobe: home.join("ffprobe") };
+        Some(tools).filter(|tools| tools.ffmpeg.is_file() && tools.ffprobe.is_file())
     }
 
     /// After everything else on the computer. A call that is going on comes first.

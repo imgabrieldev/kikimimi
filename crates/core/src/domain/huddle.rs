@@ -53,14 +53,15 @@ pub struct Shown {
     pub film: usize,
     /// When the first picture of that film was there.
     pub from: EpochMs,
-    /// How far the film goes with this piece.
+    /// How far the film goes with this piece, or a little further.
     pub to: EpochMs,
     pub size: Size,
     /// What comes next in its file.
     pub bytes: Vec<u8>,
 }
 
-/// What came of a huddle since the last time. Each side and each film is in its order.
+/// What came of a huddle since the last time. Each side and each film is in its order. The end of a film can come after the
+/// next one began.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Caught {
     pub heard: Vec<Heard>,

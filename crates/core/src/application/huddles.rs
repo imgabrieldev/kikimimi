@@ -58,9 +58,8 @@ struct Live {
     seen: Option<Sighting>,
     somebody_seen: bool,
     lines: BTreeMap<Side, Line>,
-    /// The film of the window that goes on, and its file.
-    film: Option<(usize, String)>,
-    films: usize,
+    /// The file of each film of its window.
+    films: BTreeMap<usize, String>,
     written_at: EpochMs,
 }
 
@@ -198,8 +197,7 @@ impl HuddleRecorder {
             seen: None,
             somebody_seen: false,
             lines: BTreeMap::new(),
-            film: None,
-            films: 0,
+            films: BTreeMap::new(),
             written_at: at,
         });
     }
@@ -300,14 +298,17 @@ impl Live {
     }
 
     fn write_picture(&mut self, store: &dyn RecordingStore, shown: &Shown) -> Result<(), StorageError> {
-        if self.film.as_ref().is_none_or(|(film, _)| *film != shown.film) {
-            self.films += 1;
-            let name = if self.films == 1 { "window".to_string() } else { format!("window.{}", self.films) };
-            let offset = (shown.from - self.recording.started_at).max(0);
-            self.film = Some((shown.film, name.clone()));
-            self.begin_track(store, shown.from, Track::of_window(name, shown.size, offset))?;
-        }
-        let Some((_, name)) = self.film.clone() else { return Ok(()) };
+        // The end of one can come after the next one began.
+        let name = match (self.films.get(&shown.film), self.films.len()) {
+            (Some(name), _) => name.clone(),
+            (None, before) => {
+                let name = if before == 0 { "window".to_string() } else { format!("window.{}", before + 1) };
+                let offset = (shown.from - self.recording.started_at).max(0);
+                self.films.insert(shown.film, name.clone());
+                self.begin_track(store, shown.from, Track::of_window(name.clone(), shown.size, offset))?;
+                name
+            }
+        };
         self.append(store, &name, shown.to, &shown.bytes)
     }
 

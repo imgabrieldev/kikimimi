@@ -211,8 +211,20 @@ shot() {
   sleep 1
   screencapture -x "$out/$1-$3.png" || true
 }
+# A Mac that has just built the app and got two new ones goes on being busy with them, and is too slow to tell anything
+# by. This waits until less is going on than it has processors, for some minutes at the most.
+calms_down() {
+  local _ load
+  for _ in $(seq 40); do
+    load=$(sysctl -n vm.loadavg | awk '{ print $2 }')
+    if awk "BEGIN { exit !($load < $(sysctl -n hw.ncpu)) }"; then break; fi
+    sleep 6
+  done
+  echo "the load is $load, with $(sysctl -n hw.ncpu) processors"
+}
 round() {
   local huddle called
+  calms_down
   open --stdout "$out/$1-app.txt" --stderr "$out/$1-app.txt" "$app"
   sleep 10
   has_windows 1 || wrong "the app did not open its window"

@@ -5,10 +5,11 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::process::Stdio;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use super::frame::{Scene, PICTURE};
 use crate::adapters::driven::ffmpeg::{Ffmpeg, Tools};
@@ -48,6 +49,8 @@ const STEADY_MS: i64 = 400;
 const AGAIN_MS: i64 = 5_000;
 /// After so long without a picture, a window that is on no screen is taken for one that Slack does not draw any more.
 const STILL_MS: i64 = 1_500;
+/// One that is on a screen has longer. Where somebody moves it, it is not filmed for a moment, and still in sight.
+const MOVES_MS: i64 = 5_000;
 /// Slack tells where a part of its window stands a moment after it has drawn it there.
 const TELLS_MS: i64 = 300;
 /// How long nobody may have looked. After that nobody knows what stands there.
@@ -56,6 +59,12 @@ const UNSURE_MS: i64 = 1_500;
 const BEHIND_MS: i64 = 5_000;
 /// How long the film goes on while the window is out of sight. After that another one begins when it is back.
 const AWAY_MS: i64 = 60_000;
+/// So many pictures wait for an encoder that is behind. On a computer that is busy it takes some seconds to begin.
+const ROOM: usize = 10 * PACE as usize;
+/// With so many of them waiting, another one is only taken now and then. Each is three megabytes, unless it is the one before
+/// again.
+const MANY: i64 = PACE;
+const NOW_AND_THEN_MS: i64 = 500;
 /// How long the encoder may take for its last pictures while the call has the computer.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -117,13 +126,20 @@ pub struct Filming<C> {
     gone_at: Option<EpochMs>,
     /// The pictures that are not in the film yet, with when each of them came. In Slack's large window there may be a
     /// message where the huddle was a moment ago. So they wait here until somebody has looked again.
-    waiting: VecDeque<(EpochMs, Vec<u8>)>,
+    waiting: VecDeque<(EpochMs, Picture)>,
     /// The one that is in the film.
-    picture: Option<Vec<u8>>,
+    picture: Option<Picture>,
+    /// When the camera was asked for one last.
+    asked_at: EpochMs,
     film: Option<Film>,
+    /// Those that are over, for as long as something of them is on its way.
+    ending: Vec<Film>,
     films: usize,
     way: usize,
 }
+
+/// One that is given to the encoder many times is there once.
+type Picture = Arc<Vec<u8>>;
 
 impl<C: Camera> Filming<C> {
     pub fn new(made: Arc<Mutex<Caught>>) -> Self {
@@ -137,7 +153,9 @@ impl<C: Camera> Filming<C> {
             gone_at: None,
             waiting: VecDeque::new(),
             picture: None,
+            asked_at: 0,
             film: None,
+            ending: Vec::new(),
             films: 0,
             way: usize::from(cfg!(not(target_os = "macos"))),
         }
@@ -150,11 +168,17 @@ impl<C: Camera> Filming<C> {
         }
         let is_sure = sight.is_some_and(|sight| now - sight.at < UNSURE_MS);
         let sight = sight.filter(|sight| is_sure || !sight.scene.is_part);
+        self.ending.retain(|film| !film.is_over());
         self.aim(now, sight.map(|sight| sight.scene));
         let mut picture = Vec::new();
-        let glance = self.aimed.as_mut().map(|aimed| aimed.glance(&mut picture));
+        let is_due = self.film.as_ref().is_none_or(|film| film.waiting() < MANY)
+            || !(0..NOW_AND_THEN_MS).contains(&(now - self.asked_at));
+        let glance = self.aimed.as_mut().filter(|_| is_due).map(|aimed| aimed.glance(&mut picture));
+        if is_due {
+            self.asked_at = now;
+        }
         match glance {
-            Some(Glance::Moved) => self.waiting.push_back((now, picture)),
+            Some(Glance::Moved) => self.waiting.push_back((now, Arc::new(picture))),
             Some(Glance::Refused) => self.is_refused = true,
             Some(Glance::Over) => {
                 let rest =
@@ -169,7 +193,7 @@ impl<C: Camera> Filming<C> {
         if glance == Some(Glance::Moved) || is_shown {
             self.seen_at = Some(now);
         }
-        self.tell(now);
+        self.tell(now, is_on_screen);
         if self.is_refused || self.gone_at.is_some_and(|at| now - at >= AWAY_MS) {
             self.end();
             // Whatever comes next has nothing to do with it.
@@ -181,9 +205,11 @@ impl<C: Camera> Filming<C> {
     }
 
     /// Says when the huddle went out of sight, and when it is back.
-    fn tell(&mut self, now: EpochMs) {
+    fn tell(&mut self, now: EpochMs, is_on_screen: bool) {
         let Some(seen_at) = self.seen_at else { return };
-        let is_there = !self.is_refused && now - seen_at < STILL_MS;
+        // One that comes back is in sight again with its first picture.
+        let patience = if is_on_screen && self.gone_at.is_none() { MOVES_MS } else { STILL_MS };
+        let is_there = !self.is_refused && now - seen_at < patience;
         if is_there == self.gone_at.is_none() {
             return;
         }
@@ -234,16 +260,19 @@ impl<C: Camera> Filming<C> {
             self.see(until);
             self.begin(until);
         }
-        let mut is_well = true;
-        while let Some(due) = self.film.as_ref().map(Film::end).filter(|due| is_well && *due <= until) {
+        while let Some(due) = self.film.as_ref().map(Film::end).filter(|due| *due <= until) {
             self.see(due);
-            is_well =
-                self.film.as_mut().zip(self.picture.as_ref()).is_some_and(|(film, picture)| film.take(picture).is_ok());
-        }
-        let shown = self.film.as_mut().and_then(Film::made);
-        self.give(shown);
-        if !is_well {
-            self.end();
+            let Some((film, picture)) = self.film.as_mut().zip(self.picture.as_ref()) else { return };
+            match film.take(picture) {
+                Ok(()) => {}
+                // It gets the same picture when there is room.
+                Err(TrySendError::Full(_)) => return,
+                Err(TrySendError::Disconnected(_)) => {
+                    // It gave up without a single picture, so it is done in the other way from here on.
+                    self.way += usize::from(!film.has_made.load(Ordering::Relaxed));
+                    return self.end();
+                }
+            }
         }
     }
 
@@ -257,45 +286,49 @@ impl<C: Camera> Filming<C> {
     fn begin(&mut self, now: EpochMs) {
         let Some((tools, way)) = self.tools.as_ref().zip(WAYS.get(self.way)) else { return };
         if self.picture.is_some() {
-            self.film = Film::begin(tools, way, self.films, now).ok();
+            self.film = Film::begin(tools, way, self.films, now, self.made.clone()).ok();
             self.films += 1;
         }
     }
+}
 
+impl<C> Filming<C> {
     fn end(&mut self) {
-        let Some(film) = self.film.take() else { return };
-        let (shown, has_made) = film.finish();
-        // It gave up without a single picture, so it is done in the other way from here on.
-        self.way += usize::from(!has_made);
-        self.give(shown);
-    }
-
-    fn give(&self, shown: Option<Shown>) {
-        self.made.lock().expect("the film's lock").shown.extend(shown);
+        if let Some(mut film) = self.film.take() {
+            film.pictures_go_to = None;
+            self.ending.push(film);
+        }
     }
 }
 
 /// The last pictures are still on their way when nobody wants the film any more.
 impl<C> Drop for Filming<C> {
     fn drop(&mut self) {
-        if let Some(film) = self.film.take() {
-            self.made.lock().expect("the film's lock").shown.extend(film.finish().0);
+        self.end();
+        let began = Instant::now();
+        while began.elapsed() < PATIENCE && !self.ending.iter().all(Film::is_over) {
+            thread::sleep(Duration::from_millis(5));
         }
     }
 }
 
-/// One file of it.
+/// One file of it. `ffmpeg` gets its pictures on a thread, and what it makes is taken from it on another: neither the
+/// camera nor what comes after this film waits for it.
 struct Film {
-    number: usize,
     from: EpochMs,
     pictures: i64,
-    ffmpeg: Ffmpeg,
-    made: Receiver<Vec<u8>>,
-    has_made: bool,
+    /// Without this it comes to its end.
+    pictures_go_to: Option<SyncSender<Picture>>,
+    /// How many of them `ffmpeg` has.
+    taken: Arc<AtomicI64>,
+    has_made: Arc<AtomicBool>,
+    hearing: JoinHandle<()>,
+    /// It goes with the film.
+    _ffmpeg: Ffmpeg,
 }
 
 impl Film {
-    fn begin(tools: &Tools, way: &[&str], number: usize, from: EpochMs) -> io::Result<Self> {
+    fn begin(tools: &Tools, way: &[&str], number: usize, from: EpochMs, made: Arc<Mutex<Caught>>) -> io::Result<Self> {
         let mut command = tools.ffmpeg();
         let size = format!("{}x{}", PICTURE.width, PICTURE.height);
         command.args(["-f", "rawvideo", "-pixel_format", "nv12", "-video_size", &size]);
@@ -307,62 +340,66 @@ impl Film {
         command.args(["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1"]);
         command.args(["-f", "mp4", "pipe:1"]);
         let mut ffmpeg = Ffmpeg::start(command.stdin(Stdio::piped()).stdout(Stdio::piped()))?;
-        let out = ffmpeg.running.0.stdout.take().expect("it was asked for");
-        let (tell, made) = channel();
-        thread::spawn(move || read(out, |bytes| tell.send(bytes).is_ok()));
-        Ok(Self { number, from, pictures: 0, ffmpeg, made, has_made: false })
+        let pipes = &mut ffmpeg.running.0;
+        let (mut stdin, mut stdout) = pipes.stdin.take().zip(pipes.stdout.take()).expect("they were asked for");
+        let (pictures_go_to, pictures) = sync_channel::<Picture>(ROOM);
+        let (taken, has_made) = (Arc::<AtomicI64>::default(), Arc::<AtomicBool>::default());
+        let count = taken.clone();
+        thread::spawn(move || {
+            for picture in pictures {
+                if stdin.write_all(&picture).is_err() {
+                    return;
+                }
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let (count, has) = (taken.clone(), has_made.clone());
+        let hearing = thread::spawn(move || {
+            let mut bytes = vec![0; 1 << 16];
+            while let Ok(many @ 1..) = stdout.read(&mut bytes) {
+                has.store(true, Ordering::Relaxed);
+                let (to, bytes) = (after(from, count.load(Ordering::Relaxed)), bytes[..many].to_vec());
+                let shown = Shown { film: number, from, to, size: PICTURE, bytes };
+                made.lock().expect("the film's lock").shown.push(shown);
+            }
+        });
+        let pictures_go_to = Some(pictures_go_to);
+        Ok(Self { from, pictures: 0, pictures_go_to, taken, has_made, hearing, _ffmpeg: ffmpeg })
     }
 
     /// Until when it goes, which is when the next picture is due.
     fn end(&self) -> EpochMs {
-        self.from + self.pictures * 1000 / PACE
+        after(self.from, self.pictures)
     }
 
-    fn take(&mut self, picture: &[u8]) -> io::Result<()> {
-        let stdin = self.ffmpeg.running.0.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
-        stdin.write_all(picture)?;
+    fn take(&mut self, picture: &Picture) -> Result<(), TrySendError<Picture>> {
+        let Some(pictures_go_to) = &self.pictures_go_to else { return Ok(()) };
+        pictures_go_to.try_send(picture.clone())?;
         self.pictures += 1;
         Ok(())
     }
 
-    /// What it has written since the last time.
-    fn made(&mut self) -> Option<Shown> {
-        let bytes = self.made.try_iter().flatten().collect();
-        self.shown(bytes)
+    /// How many pictures `ffmpeg` does not have yet.
+    fn waiting(&self) -> i64 {
+        self.pictures - self.taken.load(Ordering::Relaxed)
     }
 
-    /// The rest of it, and whether anything came of it at all.
-    fn finish(mut self) -> (Option<Shown>, bool) {
-        // There are no more.
-        self.ffmpeg.running.0.stdin = None;
-        let mut bytes = Vec::new();
-        while let Ok(more) = self.made.recv_timeout(PATIENCE) {
-            bytes.extend(more);
-        }
-        (self.shown(bytes), self.has_made)
-    }
-
-    fn shown(&mut self, bytes: Vec<u8>) -> Option<Shown> {
-        self.has_made |= !bytes.is_empty();
-        let (film, from, to) = (self.number, self.from, self.end());
-        Some(Shown { film, from, to, size: PICTURE, bytes }).filter(|shown| !shown.bytes.is_empty())
+    /// Nothing more comes of it.
+    fn is_over(&self) -> bool {
+        self.hearing.is_finished()
     }
 }
 
-/// Hands on what a process writes, as it comes.
-fn read(mut out: impl Read, tell: impl Fn(Vec<u8>) -> bool) {
-    let mut bytes = vec![0; 1 << 16];
-    while let Ok(count @ 1..) = out.read(&mut bytes) {
-        if !tell(bytes[..count].to_vec()) {
-            return;
-        }
-    }
+/// So many pictures after a moment.
+fn after(from: EpochMs, pictures: i64) -> EpochMs {
+    from + pictures * 1000 / PACE
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::fs;
+    use std::path::Path;
     use std::process::Command;
 
     use super::super::frame::{black, Area, Screen};
@@ -441,13 +478,31 @@ mod tests {
         /// What somebody saw when they looked last.
         sight: Option<Sight>,
         looked_at: EpochMs,
+        /// Here the time goes faster than it does for `ffmpeg`, and so it waits for that.
+        waits: bool,
     }
+
+    /// A film from when to when it goes, and how bright its pictures are, with how many one after the other are alike.
+    type Watched = (i64, i64, Vec<(i64, i64)>);
 
     impl Bench {
         fn new() -> Self {
             let made = Arc::default();
             DESK.with(|desk| *desk.borrow_mut() = Desk::default());
-            Self { filming: Filming::new(Arc::clone(&made)), made, now: START, sight: None, looked_at: 0 }
+            let filming = Filming::new(Arc::clone(&made));
+            Self { filming, made, now: START, sight: None, looked_at: 0, waits: true }
+        }
+
+        /// With an `ffmpeg` that does something else first.
+        fn with(folder: &Path, first: &str) -> Self {
+            let script = format!("#!/bin/sh\n{first}\nexec ffmpeg \"$@\"\n");
+            // Another process writes it. What this one writes can still be open in one that it starts, and is not run then.
+            let write = "cd \"$1\" && printf %s \"$2\" > ffmpeg && chmod +x ffmpeg && ln -s ffmpeg ffprobe";
+            assert!(Command::new("sh").args(["-c", write, "sh"]).arg(folder).arg(script).status().unwrap().success());
+            let mut bench = Self::new();
+            bench.filming.tools = Tools::of(folder);
+            bench.waits = false;
+            bench
         }
 
         /// So many milliseconds in which the huddle is there and gives this, as bright as that.
@@ -461,7 +516,16 @@ mod tests {
                 }
                 self.filming.tend(self.now, self.sight);
                 self.now += TURN_MS;
+                let is_behind = |film: &Film| film.waiting() > 2 && !film.is_over();
+                while self.waits && self.filming.film.as_ref().is_some_and(is_behind) {
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
+        }
+
+        /// As if it had gone out of sight a minute before it did.
+        fn is_long_away(&mut self) {
+            *self.filming.gone_at.as_mut().unwrap() -= AWAY_MS;
         }
 
         /// When the window went out of sight, and when it was back.
@@ -469,17 +533,17 @@ mod tests {
             self.made.lock().unwrap().sights.iter().map(|(at, is_there)| (at - START, *is_there)).collect()
         }
 
-        /// The films, each with from when to when it goes and how bright its pictures are, those in one that are alike.
-        fn films(self) -> Vec<(i64, i64, Vec<(i64, i64)>)> {
+        fn films(self) -> Vec<Watched> {
             let Self { filming, made, .. } = self;
             drop(filming);
-            let made = std::mem::take(&mut made.lock().unwrap().shown);
+            let mut made = std::mem::take(&mut made.lock().unwrap().shown);
+            made.sort_by_key(|piece| piece.film);
             made.chunk_by(|one, other| one.film == other.film).map(watched).collect()
         }
     }
 
     /// `ffmpeg` opens it as anybody would, and tells how bright each picture is.
-    fn watched(pieces: &[Shown]) -> (i64, i64, Vec<(i64, i64)>) {
+    fn watched(pieces: &[Shown]) -> Watched {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("film.mp4");
         fs::write(&file, pieces.iter().flat_map(|piece| piece.bytes.clone()).collect::<Vec<_>>()).unwrap();
@@ -528,15 +592,15 @@ mod tests {
         let mut b = Bench::new();
         b.goes(1000, whole(7), Some(Glance::Moved), 60);
         b.goes(3000, whole(7), Some(Glance::Still), 60);
-        b.goes(6000, away(7), Some(Glance::Still), 60);
+        b.goes(3000, away(7), Some(Glance::Still), 60);
         b.goes(2000, whole(7), Some(Glance::Moved), 180);
         assert_eq!(aimed(), [whole(7), away(7), whole(7)]);
         let sights = b.sights();
         assert_eq!(sights.iter().map(|(_, is_there)| *is_there).collect::<Vec<_>>(), [false, true], "{sights:?}");
         let soon = LOOK_MS + STEADY_MS + 100;
-        assert!((4000..4300).contains(&sights[0].0) && (10_000..10_000 + soon).contains(&sights[1].0), "{sights:?}");
+        assert!((4000..4300).contains(&sights[0].0) && (7000..7000 + soon).contains(&sights[1].0), "{sights:?}");
         let films = b.films();
-        let back = 12_000 - sights[1].0;
+        let back = 9000 - sights[1].0;
         assert!(films.len() == 1 && films[0].2.len() == 2 && is(films[0].2[1], 180, back), "{films:?}");
     }
 
@@ -558,16 +622,14 @@ mod tests {
         b.goes(2000, whole(8), Some(Glance::Moved), 60);
         let away = b.now;
         b.goes(2000, None, Some(Glance::Still), 60);
-        // The minute until then is not worth a film.
-        b.filming.film.as_mut().unwrap().from += AWAY_MS;
-        b.made.lock().unwrap().shown.iter_mut().for_each(|shown| shown.from += AWAY_MS);
-        b.now += AWAY_MS;
+        assert!(b.filming.film.is_some());
+        b.is_long_away();
         b.goes(2000, None, Some(Glance::Still), 60);
         assert!(b.filming.film.is_none());
         b.goes(2000, part(0.0), Some(Glance::Moved), 180);
         assert_eq!(aimed(), [whole(7), whole(8), part(0.0)]);
         let sights: Vec<_> = b.sights().iter().map(|(at, is_there)| (at + START - away, *is_there)).collect();
-        let near = [(-6000, false), (-2000, true), (0, false), (64_000, true)];
+        let near = [(-6000, false), (-2000, true), (0, false), (4000, true)];
         let is_near = |((at, is), (near, expected)): (&(i64, bool), &(i64, bool))| {
             is == expected && (*near - 100..near + 800).contains(at)
         };
@@ -577,17 +639,36 @@ mod tests {
     }
 
     #[test]
-    fn what_is_on_its_way_is_aimed_at_when_it_stands_still() {
+    fn a_film_after_a_long_time_begins_with_a_picture_of_its_own() {
+        let hidden = Some(Scene::new(7, WINDOW, Some(Area { width: 500.0, ..WINDOW }), &[]));
         let mut b = Bench::new();
-        b.goes(1000, part(0.0), Some(Glance::Moved), 60);
-        for step in 1..8 {
-            b.goes(LOOK_MS, part(f64::from(step)), Some(Glance::Moved), 60);
-        }
-        assert_eq!(aimed(), [part(0.0)]);
-        b.goes(1500, part(7.0), Some(Glance::Moved), 180);
-        assert_eq!(aimed(), [part(0.0), part(7.0)]);
+        b.goes(1000, hidden, Some(Glance::Moved), 60);
+        b.goes(2000, hidden, Some(Glance::Still), 60);
+        b.is_long_away();
+        b.goes(100, hidden, Some(Glance::Still), 60);
+        b.goes(1500, hidden, Some(Glance::Moved), 180);
+        assert_eq!(aimed(), [hidden]);
         let films = b.films();
-        assert!(films.len() == 1 && films[0].2.len() == 2, "{films:?}");
+        let lights: Vec<Vec<_>> = films.iter().map(|(.., runs)| runs.iter().map(|run| run.0 / 50).collect()).collect();
+        assert_eq!(lights, [[1], [3]], "{films:?}");
+    }
+
+    #[test]
+    fn what_is_on_its_way_is_aimed_at_when_it_stands_still() {
+        // For a while it is as good as in sight. Then the film has stood still for too long.
+        for (steps, sights) in [(7, vec![]), (28, vec![false, true])] {
+            let mut b = Bench::new();
+            b.goes(1000, part(0.0), Some(Glance::Moved), 60);
+            for step in 1..=steps {
+                b.goes(LOOK_MS, part(f64::from(step)), Some(Glance::Moved), 60);
+            }
+            assert_eq!(aimed(), [part(0.0)]);
+            b.goes(1500, part(f64::from(steps)), Some(Glance::Moved), 180);
+            assert_eq!(aimed(), [part(0.0), part(f64::from(steps))]);
+            assert_eq!(b.sights().iter().map(|(_, is_there)| *is_there).collect::<Vec<_>>(), sights);
+            let films = b.films();
+            assert!(films.len() == 1 && films[0].2.len() == 2, "{films:?}");
+        }
     }
 
     #[test]
@@ -671,6 +752,47 @@ mod tests {
         b.goes(2000, whole(7), Some(Glance::Moved), 60);
         let films = b.films();
         assert!(films.len() == 1 && films[0].1 - films[0].0 > 1800, "{films:?}");
+    }
+
+    /// Holds an `ffmpeg` up until the file is there. It does not wait forever.
+    fn until(file: &Path) -> String {
+        format!("i=0; while [ ! -e '{}' ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done", file.display())
+    }
+
+    #[test]
+    fn an_encoder_that_begins_late_holds_up_nobody() {
+        let folder = tempfile::tempdir().unwrap();
+        let begins = folder.path().join("begins");
+        let mut b = Bench::with(folder.path(), &until(&begins));
+        b.goes(3000, whole(7), Some(Glance::Moved), 60);
+        b.goes(3000, whole(7), Some(Glance::Moved), 180);
+        assert_eq!(b.filming.film.as_ref().unwrap().waiting(), b.filming.film.as_ref().unwrap().pictures);
+        fs::write(begins, "").unwrap();
+        let films = b.films();
+        let [(_, _, runs)] = &films[..] else { panic!("{films:?}") };
+        // The other one is taken a little later than usual.
+        let late = runs[0].1 * 1000 / PACE - 3000;
+        assert!(runs.len() == 2 && is(runs[1], 180, 3000 - late) && late < NOW_AND_THEN_MS + 100, "{films:?}");
+    }
+
+    #[test]
+    fn one_that_does_not_begin_has_room_for_so_many_and_makes_way_for_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let [was, begins] = ["was", "begins"].map(|name| folder.path().join(name));
+        let first = format!("if mkdir '{}' 2> /dev/null; then {}; fi", was.display(), until(&begins));
+        let mut b = Bench::with(folder.path(), &first);
+        let way = b.filming.way;
+        b.goes(17_000, whole(7), Some(Glance::Moved), 60);
+        assert!(b.filming.waiting.len() < 3, "{} are waiting", b.filming.waiting.len());
+        assert_eq!((b.filming.films, b.filming.way), (2, way), "it did not give up, so there is nothing wrong with it");
+        fs::write(begins, "").unwrap();
+        let films: Vec<_> = b.films().iter().map(|(from, to, _)| (from / 1000, (to - from) / 1000)).collect();
+        assert_eq!(films, [(0, ROOM as i64 / PACE), (15, 1)]);
+    }
+
+    #[test]
+    fn fifteen_pictures_are_a_second_after_an_hour_too() {
+        assert_eq!([1, 15, 54_000].map(|pictures| after(START, pictures) - START), [66, 1000, 3_600_000]);
     }
 
     #[test]

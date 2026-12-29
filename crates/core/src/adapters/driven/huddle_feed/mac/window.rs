@@ -15,6 +15,7 @@ use objc2_foundation::NSString;
 
 use super::super::frame::{Area, Scene};
 use super::super::outline;
+use super::super::page::Page;
 use super::super::slack::{Element, Eyes, Listed, Node, Unanswered};
 use super::desktop::{place, screens};
 use super::processes::SLACK;
@@ -212,6 +213,7 @@ impl App {
 pub struct Windows {
     began: Instant,
     eyes: Eyes<Part>,
+    pub page: Page,
     apps: Vec<App>,
     /// The file for how the windows are built that nobody is found in.
     unknown: PathBuf,
@@ -223,12 +225,12 @@ unsafe impl Send for Windows {}
 
 impl Windows {
     pub fn new(unknown: PathBuf) -> Self {
-        Self { began: Instant::now(), eyes: Eyes::new(), apps: Vec::new(), unknown }
+        Self { began: Instant::now(), eyes: Eyes::new(), page: Page::default(), apps: Vec::new(), unknown }
     }
 
     pub fn look(&mut self) -> Option<Window> {
         self.meet();
-        let Self { began, eyes, apps, unknown } = self;
+        let Self { began, eyes, apps, unknown, .. } = self;
         let clock = || began.elapsed();
         let window = eyes.look(&clock, || {
             let windows: Result<Vec<_>, _> = apps.iter().map(App::windows).collect();

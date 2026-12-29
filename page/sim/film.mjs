@@ -14,6 +14,8 @@ const BEGINS_MS = 3_000, ENDS_MS = 1_000;
  * It is the same after Slack's large window was moved: nothing of it is filmed meanwhile, or a message could get in.
  */
 const COMES_MS = 1_500;
+/** The last moments before it is put away or moved may be missing: nothing is filmed of a part that nobody has looked at since. */
+const BEFORE_MS = 800;
 /** What is further than this from its moment is not in the film. The block is back in its place after ten seconds. */
 const FAR_MS = 4_500;
 /** Of everything else on the screen the most magenta has 166 here, and magenta itself 214. */
@@ -137,12 +139,15 @@ async function read(folder, recording, tracks, colours) {
   if (tracks[0].offset > BEGINS_MS) wrong.push(`the film begins at ${seconds(tracks[0].offset)}`);
   if (recording.duration - end > ENDS_MS) wrong.push(`the film ends at ${seconds(end)}`);
   console.log(`the most magenta dot has ${most.much} of 214, at ${seconds(most.at)} and ${most.x},${most.y}`);
-  if (leaks.length > 0) wrong.push(`something private is in ${leaks.length} pictures, first at ${seconds(leaks[0].at)} and ${leaks[0].x},${leaks[0].y}`);
+  if (leaks.length > 0) wrong.push(`something private is in ${leaks.length} of ${pictures.length} pictures, first at ${seconds(leaks[0].at)} and ${leaks[0].x},${leaks[0].y}`);
   return { pictures, wrong };
 }
 
-/** Whether each picture came and went in the film when it did in Slack, and nothing else did. */
-function changes(pictures, colours, told) {
+/** Whether a moment is in a stretch in which nothing is filmed, or so near to it that nothing is there. */
+const isIn = (at, [from, to]) => at > from - BEFORE_MS && at < to + COMES_MS;
+
+/** Whether each picture came and went in the film when it did in Slack, and nothing else did but with the window. */
+function changes(pictures, colours, told, gone) {
   const wrong = [], late = [], has = (picture, what) => picture !== undefined && picture.blocks[what] !== undefined;
   const turns = pictures.flatMap((picture, i) => Object.keys(colours).filter((what) => has(picture, what) !== has(pictures[i - 1], what)).map((what) => ({ at: picture.at, what, isOn: has(picture, what) })));
   for (const { at, who, what } of told) {
@@ -156,13 +161,13 @@ function changes(pictures, colours, told) {
     late.push(turn.at - at);
   }
   console.log(`changes: ${late.length} of ${told.length} are there, ${spread(late)}`);
-  return [...wrong, ...turns.map(({ at, what, isOn }) => `${what} ${isOn ? "comes" : "goes"} in the film at ${seconds(at)}, and did not in Slack`)];
+  const others = turns.filter(({ at }) => !gone.some((stretch) => isIn(at, stretch)));
+  return [...wrong, ...others.map(({ at, what, isOn }) => `${what} ${isOn ? "comes" : "goes"} in the film at ${seconds(at)}, and did not in Slack`)];
 }
 
-/** Whether the block steps on with each second of the clock, while its picture is there and the window in sight. */
-function steps(pictures, colours, told, startedAt, { gone, covered, moved }) {
-  const isIn = (at, [from, to]) => at > from - LATE_MS && at < to + COMES_MS;
-  const all = told.filter(({ what }) => what.endsWith(" on")).flatMap(({ at: from, who, what }) => {
+/** Every second of the clock at which a block has to step on, and how late it does. `undefined` if it does not. */
+function steps(pictures, told, startedAt, gone) {
+  return told.filter(({ what }) => what.endsWith(" on")).flatMap(({ at: from, who, what }) => {
     const its = picturedIn(who, what), off = told.find((change) => change.at > from && picturedIn(change.who, change.what) === its)?.at ?? Infinity;
     const first = Math.ceil((startedAt + from + 100) / 1000) * 1000 - startedAt, last = Math.min(off, pictures.at(-1).at) - LATE_MS;
     const every = Array.from({ length: Math.max(0, Math.ceil((last - first) / 1000)) }, (_, i) => first + i * 1000);
@@ -172,18 +177,27 @@ function steps(pictures, colours, told, startedAt, { gone, covered, moved }) {
       return { at, its, late: step && step.at - at };
     });
   });
+}
+
+/** Whether every picture moves in the film as it did in Slack. */
+function moves(all, kinds, { covered, moved }) {
   const due = all.filter(({ at }) => !isIn(at, moved)), during = ([from, to]) => all.filter(({ at }) => at > from && at < to);
   const tell = (what, some) => {
-    const late = some.map((step) => step.late).filter((late) => late !== undefined);
+    const late = some.map((step) => step.late).filter((ms) => ms !== undefined);
     console.log(`${what}: ${late.length} of ${some.length} seconds are there, ${spread(late)}`);
   };
   tell("all pictures", due);
-  for (const what of Object.keys(colours)) tell(what, due.filter(({ its }) => its === what));
+  for (const what of kinds) tell(what, due.filter(({ its }) => its === what));
   if (covered[0] < Infinity) tell(`while the window was covered, from ${covered.map(seconds).join(" to ")}`, during(covered));
   if (moved[0] < Infinity) tell(`while the window was moved, from ${moved.map(seconds).join(" to ")}`, during(moved));
-  return Object.keys(colours).flatMap((what) => {
-    const own = due.filter(({ its }) => its === what), list = (some, say) => (some.length > 0 ? [`${what} ${say}: ${some.map(({ at, late }) => `${seconds(at)}${late === undefined ? "" : ` by ${Math.round(late)} ms`}`).join(", ")}`] : []);
-    return [...list(own.filter(({ late }) => late === undefined), "stands still at"), ...list(own.filter(({ late }) => Math.abs(late) > LATE_MS), "is late at")];
+  return kinds.flatMap((what) => {
+    const own = due.filter(({ its }) => its === what), still = own.filter(({ late }) => late === undefined);
+    const late = own.filter((step) => Math.abs(step.late) > LATE_MS), most = Math.max(...late.map((step) => Math.abs(step.late)));
+    const where = (some) => `in ${some.length} of ${own.length} seconds, from ${seconds(some[0].at)} to ${seconds(some.at(-1).at)}`;
+    return [
+      ...(still.length > 0 ? [`${what} stands still ${where(still)}`] : []),
+      ...(late.length > 0 ? [`${what} is late or early by up to ${Math.round(most)} ms ${where(late)}`] : []),
+    ];
   });
 }
 
@@ -205,10 +219,11 @@ export async function film(folder, recording, people, told) {
   if (tracks.length === 0) return ["there is no film of the huddle's window"];
   const when = (what) => told.find((change) => change.who === "window" && change.what === what)?.at ?? Infinity;
   const gone = [[when("minimised"), when("back")], [when("closed"), Infinity]].filter(([from]) => from < recording.duration - COMES_MS);
-  const window = { gone, covered: [when("covered"), when("free")], moved: [when("moves"), when("stands")] };
+  const window = { covered: [when("covered"), when("free")], moved: [when("moves"), when("stands")] };
   const shown = told.filter(({ who }) => who !== "window"), screens = shown.filter(({ what }) => what === "screen on");
   const colours = Object.fromEntries([...people.map((who, i) => [`${who} camera`, CAMERAS[i]]), ...screens.map(({ who }) => [`${who} screen`, SCREEN])]);
   const { pictures, wrong } = await read(folder, recording, tracks, colours);
   if (pictures.length === 0) return [...wrong, "there is not one picture in the film"];
-  return [...wrong, ...changes(pictures, colours, shown), ...steps(pictures, colours, shown, recording.started_at, window), ...sight(recording, gone)];
+  const all = steps(pictures, shown, recording.started_at, gone);
+  return [...wrong, ...changes(pictures, colours, shown, gone), ...moves(all, Object.keys(colours), window), ...sight(recording, gone)];
 }

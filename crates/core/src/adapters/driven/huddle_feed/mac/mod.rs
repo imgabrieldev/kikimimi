@@ -21,12 +21,14 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 
+use self::desktop::is_covered;
 use self::permissions::leave;
 use self::processes::{slacks, SLACK};
 use self::recording::{Place, Recording};
 use self::tap::Taps;
 use self::window::Windows;
 use super::film::Sight;
+use super::frame::Scene;
 use crate::adapters::driven::clock::SystemClock;
 use crate::domain::huddle::{Caught, Sighting, Window};
 use crate::ports::driven::clock::Clock;
@@ -56,13 +58,15 @@ impl MacHuddles {
     fn read(&self) -> Option<Window> {
         let mut windows = self.windows.lock().expect("the windows' lock");
         let window = windows.look();
-        let at = SystemClock.now();
-        if self.recording().is_some() && leave(Need::Picture) == Leave::Given {
-            if let Ok(scene) = windows.scene() {
-                *self.place.lock().expect("the place's lock") = scene.map(|scene| Sight { at, scene });
-            }
+        let (at, scene) = (SystemClock.now(), windows.scene());
+        let is_filmed = self.recording().is_some() && leave(Need::Picture) == Leave::Given;
+        if let (true, Ok(scene)) = (is_filmed, scene) {
+            *self.place.lock().expect("the place's lock") = scene.map(|scene| Sight { at, scene });
         }
-        window
+        // Slack goes on drawing in a window that is filmed, also where others cover it.
+        let is_drawn = |scene: Scene| scene.screen.is_some() && (is_filmed || !is_covered(&scene));
+        let is_in_sight = scene.ok().flatten().is_none_or(is_drawn);
+        window.map(|window| windows.page.shows(window, is_in_sight, at))
     }
 
     fn recording(&self) -> MutexGuard<'_, Option<Recording>> {

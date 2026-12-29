@@ -37,6 +37,8 @@ const INSIDE = [
 const PATIENCE_MS = 15 * 60_000;
 /** How many of the words have to be right, and how many may be there that nobody said. */
 const RIGHT = 0.8, TOO_MANY = 0.25;
+/** How far from the moments at which the window went and came nobody can tell who speaks, as they cannot in between. */
+const AWAY_MS = 1_000;
 /** How far from the moment somebody began their line may begin. */
 const IN_STEP_MS = 1_500;
 const RATE = 8000;
@@ -102,6 +104,17 @@ async function toldBy(log, { started_at }) {
   return { said: told.filter(isSaid), shown: told.filter((change) => !isSaid(change)), wrong: [...text.matchAll(/^WRONG (.*)$/gm)].map(([, what]) => `in Slack: ${what}`) };
 }
 
+/**
+ * Who a line is of. While the window is put away nobody can tell, and that is what has to stand there: it is taken for
+ * whoever spoke, so that a wrong name is still a wrong one.
+ */
+function whoseLine({ start, speaker }, says, { said, shown }) {
+  const [from, to] = ["minimised", "back"].map((what) => shown.find((change) => change.who === "window" && change.what === what)?.at ?? Infinity);
+  const isAway = speaker === UNSEEN && start > from - AWAY_MS && start < to + AWAY_MS;
+  const turn = says.findIndex((_, i) => start < (said[2 * i + 1]?.at ?? Infinity) + AWAY_MS / 2);
+  return isAway && turn >= 0 ? says[turn].who : speaker;
+}
+
 /** Whether the film has all that was to be seen. */
 async function filmed(folder, { people, shows }, { shown }, recording) {
   const all = (changes) => changes.map(({ who, what }) => `${who} ${what}`).join(", "), planned = [{ who: "window", what: "open" }, ...shows, { who: "window", what: "closed" }];
@@ -119,7 +132,9 @@ async function check(recordings, file, log, { apart = false, hasFilm = true } = 
   const wrong = [], expect = (ok, what) => ok || wrong.push(what);
   const huddle = await read(file), { people, says, called } = huddle;
   const folder = await recorded(recordings);
-  const [recording, { lines }] = [await read(folder, "recording.json"), await read(folder, "transcript.json")];
+  const [recording, transcript] = [await read(folder, "recording.json"), await read(folder, "transcript.json")];
+  const told = await toldBy(log, recording), moments = told.said.map(({ at }) => at);
+  const lines = transcript.lines.map((line) => ({ ...line, speaker: whoseLine(line, says, told) }));
   for (const { start, speaker, text } of lines) console.log(`${(start / 1000).toFixed(1).padStart(6)} ${speaker}: ${text}`);
   expect((await huddlesIn(recordings)).length === 1, "there is more than one recording");
   expect(recording.title === called, `it is called "${recording.title}"`);
@@ -132,7 +147,6 @@ async function check(recordings, file, log, { apart = false, hasFilm = true } = 
     expect(right >= RIGHT * said.length && heard.length - right <= TOO_MANY * said.length, `the words of ${who}`);
     for (const { text } of lines.filter((line) => line.speaker === who)) expect(2 * shared(said, wordsOf(text)) >= wordsOf(text).length, `"${text}" is not of ${who}`);
   }
-  const told = await toldBy(log, recording), moments = told.said.map(({ at }) => at);
   wrong.push(...told.wrong);
   const events = (await readFile(join(folder, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
   const strangers = events.flatMap(({ seen }) => seen?.window?.tiles ?? []).filter(({ name }) => !people.includes(name));
