@@ -21,6 +21,8 @@ pub enum Need {
 pub enum Leave {
     Given,
     Refused,
+    /// They allowed it, and the system goes by that from the next time on that the app is opened.
+    AfterReopening,
     /// Nobody asked the user yet, or the system does not say what they answered.
     #[default]
     Unknown,

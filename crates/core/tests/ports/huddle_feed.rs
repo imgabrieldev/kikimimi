@@ -26,12 +26,13 @@ fn memory() {
     let goes_on = || {
         slack.say(said.clone());
         slack.film(shown.clone());
+        slack.see_window(START, false);
     };
     goes_on();
     slack.listen();
     assert_eq!(slack.caught(), Caught::default(), "what there was before that is gone");
     goes_on();
-    let caught = Caught { heard: vec![said.clone()], shown: vec![shown.clone()] };
+    let caught = Caught { heard: vec![said.clone()], shown: vec![shown.clone()], sights: vec![(START, false)] };
     assert_eq!(slack.caught(), caught);
     assert_eq!(slack.caught(), Caught::default());
     goes_on();

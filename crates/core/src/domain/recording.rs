@@ -6,7 +6,7 @@ use super::civil::utc;
 use super::feed::TrackMedia;
 use super::huddle::Side;
 use super::meeting::{MeetingCode, UNNAMED_HUDDLE};
-use super::video::Size;
+use super::video::{Size, Stretch};
 use super::{EpochMs, OffsetMs};
 
 /// When a picture changes hands, the page can read the next one's name over it for a moment.
@@ -154,6 +154,9 @@ pub struct Recording {
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub tiles: Vec<TileName>,
+    /// When the window of a huddle was out of sight. Its film can go on meanwhile, with nothing new in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub window_gone: Vec<Stretch>,
     /// The files were rewritten so that a player can jump in them at once.
     #[serde(default)]
     pub seekable: bool,
@@ -187,6 +190,7 @@ impl Recording {
             state: RecordingState::Open,
             tracks: Vec::new(),
             tiles: Vec::new(),
+            window_gone: Vec::new(),
             seekable: false,
             video_due: true,
             copy_due: true,
@@ -221,6 +225,15 @@ impl Recording {
         }
         self.tiles.push(TileName { at, tile: tile.to_string(), name: name.to_string() });
         true
+    }
+
+    /// The window of a huddle went out of sight, or is back.
+    pub fn sees_window(&mut self, at: OffsetMs, is_there: bool) {
+        match self.window_gone.last_mut().filter(|gone| gone.to == OffsetMs::MAX) {
+            Some(gone) if is_there => gone.to = at.max(gone.from),
+            None if !is_there => self.window_gone.push(Stretch { from: at, to: OffsetMs::MAX }),
+            _ => {}
+        }
     }
 
     /// Whether this name stood under somebody else's picture. A guest can type any, and that of Meet's for the user too.
@@ -311,6 +324,20 @@ mod tests {
         assert!(recording.name_tile(4000, "camera-00", "Bia"));
         assert!(recording.name_tile(6000, "camera-00", "Ana"));
         assert_eq!(recording.tiles.iter().map(|t| t.at).collect::<Vec<_>>(), [0, 4000, 6000]);
+    }
+
+    #[test]
+    fn a_window_is_out_of_sight_until_it_is_back() {
+        let mut huddle = Recording::begin(MeetingCode::huddle(), String::new(), 0);
+        for (at, is_there) in [(500, true), (1000, false), (2000, false), (4000, true), (5000, true), (6000, false)] {
+            huddle.sees_window(at, is_there);
+        }
+        let gone: Vec<_> = huddle.window_gone.iter().map(|gone| (gone.from, gone.to)).collect();
+        assert_eq!(gone, [(1000, 4000), (6000, OffsetMs::MAX)], "nobody knows yet for how long");
+        let kept = serde_json::to_string(&huddle).unwrap();
+        assert_eq!(serde_json::from_str::<Recording>(&kept).unwrap(), huddle);
+        huddle.sees_window(5500, true);
+        assert_eq!(huddle.window_gone[1].length(), 0);
     }
 
     #[test]

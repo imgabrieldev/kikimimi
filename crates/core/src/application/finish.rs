@@ -25,6 +25,8 @@ pub(super) fn finish(
     });
     let is_of_another = |name: &str| recording.is_of_another(name);
     let transcript = Transcript::from_changes(captions, recording.started_at, own_name, &is_of_another);
+    // A window that was out of sight when it ended was so until then.
+    recording.sees_window(recording.duration, true);
     recording.state = RecordingState::Finished;
     store.save_transcript(&recording.id, &transcript)?;
     store.save_text(&recording.id, &kept(recording, &transcript))?;

@@ -22,13 +22,47 @@ pub struct Area {
     pub height: f64,
 }
 
+impl Area {
+    /// Whether the others leave nothing of it free.
+    pub fn is_under(&self, others: &[Area]) -> bool {
+        // Their edges cut it into pieces, and each piece is under one of them from its first corner on, or under none.
+        let cuts = |from: f64, length: f64, edges: fn(&Area) -> [f64; 2]| {
+            let edges = others.iter().flat_map(edges).filter(move |edge| (from..from + length).contains(edge));
+            edges.chain([from]).collect::<Vec<_>>()
+        };
+        let across = cuts(self.x, self.width, |other| [other.x, other.x + other.width]);
+        let down = cuts(self.y, self.height, |other| [other.y, other.y + other.height]);
+        across.iter().all(|x| down.iter().all(|y| others.iter().any(|other| other.has(*x, *y))))
+    }
+
+    fn has(&self, x: f64, y: f64) -> bool {
+        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+    }
+}
+
 /// What is filmed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scene {
     /// macOS's number for the window.
     pub window: u32,
-    /// Where the window is and where in it the huddle, when there is something else in it too.
+    /// How large the window is and where in it the huddle, when there is something else in it too.
     pub part: Option<(Area, Area)>,
+}
+
+impl Scene {
+    pub fn whole(window: u32) -> Self {
+        Self { window, part: None }
+    }
+
+    /// It stays the same one while somebody moves the window.
+    pub fn part(window: u32, frame: Area, huddle: Area) -> Self {
+        let round = |x: f64, y: f64, of: Area| {
+            let [x, y, width, height] = [x, y, of.width, of.height].map(f64::round);
+            Area { x, y, width, height }
+        };
+        let part = (round(0.0, 0.0, frame), round(huddle.x - frame.x, huddle.y - frame.y, huddle));
+        Self { window, part: Some(part) }
+    }
 }
 
 /// How a picture of the window becomes one of the film.
@@ -122,7 +156,7 @@ mod tests {
     }
 
     fn cut(window: Area, huddle: Area) -> Cut {
-        Cut::of(&Scene { window: 1, part: Some((window, huddle)) })
+        Cut::of(&Scene::part(1, window, huddle))
     }
 
     fn size(width: u32, height: u32) -> Size {

@@ -49,7 +49,7 @@ pub struct Heard {
 /// A piece of a film of the huddle's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
-    /// Which film it goes on with. There is another one after the window was out of sight.
+    /// Which film it goes on with. There is another one after the window was out of sight for long.
     pub film: usize,
     /// When the first picture of that film was there.
     pub from: EpochMs,
@@ -65,6 +65,8 @@ pub struct Shown {
 pub struct Caught {
     pub heard: Vec<Heard>,
     pub shown: Vec<Shown>,
+    /// When its window went out of sight, and when it was back. A film goes on in between, with nothing new in it.
+    pub sights: Vec<(EpochMs, bool)>,
 }
 
 /// Somebody's place in a huddle's window.

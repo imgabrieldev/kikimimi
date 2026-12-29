@@ -289,7 +289,14 @@ impl Live {
 
     fn write_down(&mut self, store: &dyn RecordingStore, caught: &Caught) -> Result<(), StorageError> {
         caught.heard.iter().try_for_each(|heard| self.write_sound(store, heard))?;
-        caught.shown.iter().try_for_each(|shown| self.write_picture(store, shown))
+        caught.shown.iter().try_for_each(|shown| self.write_picture(store, shown))?;
+        if caught.sights.is_empty() {
+            return Ok(());
+        }
+        for (at, is_there) in &caught.sights {
+            self.recording.sees_window((at - self.recording.started_at).max(0), *is_there);
+        }
+        store.save(&self.recording)
     }
 
     fn write_picture(&mut self, store: &dyn RecordingStore, shown: &Shown) -> Result<(), StorageError> {
