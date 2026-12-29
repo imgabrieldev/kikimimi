@@ -74,9 +74,13 @@ const pick = async (menu, value) => {
 };
 /** Leaves a question open, and answers it when that is asked for. */
 const leaveOpen = (question) => {
-  const all = [];
-  answers[question] = () => new Promise((done) => { all.push(done); });
-  return (said) => { answers[question] = said; for (const answer of all) answer(said); return settled(); };
+  const all = [], open = () => new Promise((done) => { all.push(done); });
+  answers[question] = open;
+  return (said) => {
+    for (const answer of all) answer(said);
+    if (answers[question] === open) answers[question] = said;
+    return settled();
+  };
 };
 const tells = (one, words) => tell({ kind: "words", id: one.id, words });
 const writes = (share) => ({ is: "writing", share });
@@ -150,6 +154,17 @@ it("says why macOS's own is not there, and what happens instead", async () => {
   assert.deepEqual(await cannot("system"), [`Ela precisa do macOS 26. ${INSTEAD}`, false]);
   assert.deepEqual(await cannot("computer"), [`Ela precisa de um Mac com chip da Apple. ${INSTEAD}`, false]);
   assert.deepEqual(await cannot("language"), [`Ela não conhece o idioma escolhido abaixo. ${INSTEAD}`, false]);
+});
+
+it("says who does it until macOS has the language, when that could not be fetched", async () => {
+  const stands = (apple, parakeet, slack) => card("apple", { calls: null, huddles: "parakeet", apple: { megabytes: null, ...apple }, parakeet }, slack);
+  const UNTIL = "Enquanto o macOS não baixa o idioma, o Kikimimi transcreve os huddles, e as chamadas ficam com as legendas do Meet.";
+  const refused = { is: "failed", why: { kind: "other", said: "no such asset" } }, says = ["O macOS não conseguiu baixar o idioma. No such asset. O app tenta de novo sozinho.", false, true, true];
+  assert.deepEqual(await stands(refused, READY), [UNTIL, says]);
+  assert.deepEqual(await stands({ is: "coming", share: 42 }, READY), [UNTIL, ["O macOS está baixando o idioma, 42%.", "42", false, false]], "while it is tried again");
+  assert.deepEqual(await stands(refused, COMING), [UNTIL, FETCHING], "the huddles wait for that");
+  assert.deepEqual(await stands(refused, COMING, NO_SLACK), [UNTIL, says], "where there are any");
+  assert.deepEqual(await stands(READY, READY), [`Pronta. ${GO_ON}`, false], "what the app said before it was chosen tells nothing of it");
 });
 
 it("says how Kikimimi's own stands, and what it is", async () => {
@@ -401,15 +416,30 @@ it("puts what was written down in place of the captions, and whatever plays goes
   assert.equal(player.currentTime, 7);
 });
 
-it("reads the lines again when what Meet wrote is there at once, and nothing else is told", async () => {
+it("has Meet's captions back a moment after they were asked for, and nobody is told that somebody wrote", async () => {
   const call = item("20261216T103000Z-abc-defg-hij", { first_words: "Oi, Bia." });
+  answers.transcription = without("system");
+  await tell({ kind: "transcription" });
   await open(call, holds("apple", HEARD));
-  Object.assign(answers, { recordings: [{ ...call, first_words: "Oi Bia" }], recording: holds("captions", CAPTIONS) });
   $("#write-down").click();
-  await settled();
-  assert.deepEqual([$("#lines").children.length, page()[0]], [2, "Legendas do Meet"]);
+  await tells(call, { is: "none" });
+  assert.deepEqual(page(), ["Transcrição da Apple", false, "Transcrever de novo"]);
+  Object.assign(answers, { recordings: [{ ...call, first_words: "Oi Bia" }], recording: holds("captions", CAPTIONS) });
+  await tells(call, { is: "none" });
+  assert.deepEqual([$("#lines").children.length, page(), text("#lamp-b")], [2, ["Legendas do Meet", false, false], "Não está gravando"]);
   $("#back").click();
-  assert.equal(text("#days .ri p"), "Oi Bia");
+  assert.deepEqual([text("#days .ri p"), $("#days .ri .strip").children.length], ["Oi Bia", 2]);
+});
+
+it("takes what was read before the last news of a recording for old", async () => {
+  const call = item("20261216T113000Z-abc-defg-hij");
+  answers.recordings = [call];
+  const answer = leaveOpen("recording");
+  await tab("home");
+  answers.recording = holds("captions", CAPTIONS);
+  await tells(call, { is: "none" });
+  await answer(holds("apple", HEARD));
+  assert.deepEqual(row(), ["Oi Bia", false, 2]);
 });
 
 it("says beside the button that records that a call was not written down, and that its captions stay", async () => {

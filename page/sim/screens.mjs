@@ -695,10 +695,12 @@ const choicesEverywhere = async () => {
   const coming = { is: "coming", share: 42, megabytes: 390 }, unsaid = { megabytes: null };
   const apples = (apple) => ["apple", { calls: "apple", huddles: "apple", apple, parakeet: READY }];
   const none = (why, parakeet) => ["apple", { calls: null, huddles: "parakeet", apple: { is: "cannot", why }, parakeet }];
+  const refused = (parakeet) => ["apple", { calls: null, huddles: "parakeet", apple: { is: "failed", why: { kind: "other", said: "speech: it ended, exit status: 1: no such asset" }, ...unsaid }, parakeet }];
   const own = (parakeet) => ["parakeet", { calls: "parakeet", huddles: "parakeet", apple: READY, parakeet }];
   const meets = (parakeet) => ["captions", { calls: null, huddles: "parakeet", apple: READY, parakeet }];
   const choices = {
     "apple-ready": apples(READY), "apple-missing": apples({ is: "missing", ...unsaid }), "apple-coming": apples({ ...coming, ...unsaid }), "apple-failed": apples({ ...noModel, ...unsaid }),
+    "apple-refused": refused(READY), "apple-refused-coming": refused(coming),
     "apple-system": none("system", READY), "apple-computer": none("computer", coming), "apple-language": none("language", noModel),
     "own-ready": own(READY), "own-missing": own({ is: "missing", megabytes: 672 }), "own-coming": own(coming), "own-failed": own(noModel),
     "captions-ready": meets(READY), "captions-coming": meets(coming), "captions-failed": meets(noModel),

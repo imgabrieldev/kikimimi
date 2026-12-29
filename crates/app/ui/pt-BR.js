@@ -238,6 +238,7 @@ export const PORTUGUESE = {
   'Nothing was heard of your microphone. If you did speak, see in Settings that Kikimimi may use it.': 'Não se ouviu nada do seu microfone. Se você falou, confira em Ajustes se o Kikimimi pode usar o microfone.',
   'Slack’s window could not be read, so nobody has a name here. See in Settings that Kikimimi may read it.': 'Não foi possível ler a janela do Slack, então ninguém tem nome aqui. Confira em Ajustes se o Kikimimi pode ler essa janela.',
   'What was said could not be written down. It can still be heard.': 'Não foi possível escrever o que foi dito. Ainda dá para ouvir.',
+  'Apple’s transcription did not work for this recording, so Kikimimi’s own wrote it down.': 'A transcrição da Apple não funcionou nesta gravação. Quem transcreveu foi o Kikimimi.',
   'The sound of this huddle is not ready yet. {why} The app tries again by itself.': 'O som deste huddle ainda não está pronto. {why} O app tenta de novo sozinho.',
 
   // ---- the one video of a recording
@@ -342,6 +343,7 @@ export const PORTUGUESE = {
   'It needs a Mac with an Apple chip.': 'Ela precisa de um Mac com chip da Apple.',
   'It does not know the language chosen below.': 'Ela não conhece o idioma escolhido abaixo.',
   'Kikimimi’s own writes down the huddles instead, and calls keep Meet’s captions.': 'No lugar dela, o Kikimimi transcreve os huddles, e as chamadas ficam com as legendas do Meet.',
+  'Until macOS has the language, Kikimimi’s own writes down the huddles, and calls keep Meet’s captions.': 'Enquanto o macOS não baixa o idioma, o Kikimimi transcreve os huddles, e as chamadas ficam com as legendas do Meet.',
   'macOS fetches the language once, by itself.': 'O macOS baixa o idioma uma vez só, sozinho.',
   'macOS is fetching the language, {n}%.': 'O macOS está baixando o idioma, {n}%.',
   'macOS could not fetch the language. {why} The app tries again by itself.': 'O macOS não conseguiu baixar o idioma. {why} O app tenta de novo sozinho.',

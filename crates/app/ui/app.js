@@ -234,21 +234,18 @@ async function hearWords(item, words) {
   if (words.is === 'failed') say(...unwritten(item), ...seeing(item.id));
   // Its page goes on saying how far it is until it has read what came of it.
   if (words.is !== 'none') { if (state.current === item) drawWords(); return; }
-  if (is === 'none') return;
-  await readAgain(item);
-  if (item.first_words) say(t('The transcript is ready'), '', ...seeing(item.id));
+  // What was read of its words can be from before.
+  rewritten.add(item.id);
+  if (state.current === item) readRec(item);
+  await refresh();
+  // A call that goes back to Meet's captions has them without anybody writing.
+  if (is !== 'none' && item.first_words) say(t('The transcript is ready'), '', ...seeing(item.id));
 }
 /** That a recording was not written down, and why. A call has what Meet wrote all the same. */
 function unwritten(item) {
   const why = inWords(item.words.why);
   if (isHuddle(item)) return [t('The huddle was not written down'), why];
   return [t('The call was not written down'), item.by === 'captions' ? t('{why} Meet’s captions stay.', { why }) : why];
-}
-/** What was read of its words may be from before. */
-function readAgain(item) {
-  rewritten.add(item.id);
-  if (state.current === item) readRec(item);
-  return refresh();
 }
 /** Every sending that was seen waiting. What becomes of one is said once, whatever screen is in sight. */
 const waited = new Set();
@@ -377,11 +374,11 @@ async function enrich() {
     again = false;
     for (const item of state.items.slice(0, 40)) {
       if (!said.has(item.id) || rewritten.has(item.id)) {
-        const { is } = item.words;
+        const { words } = item;
         let opened;
         try { opened = await ask('recording', { id: item.id }); } catch { continue; }
-        // Its words came meanwhile, and this answer can be from before.
-        if (item.words.is !== is) { again = true; continue; }
+        // Something was told of its words meanwhile, and this answer can be from before.
+        if (item.words !== words) { again = true; continue; }
         keepWords(item, opened);
         repaint(item);
       }
@@ -568,6 +565,7 @@ const NOTES = [
   [/^Nothing was heard of the microphone/, t('Nothing was heard of your microphone. If you did speak, see in Settings that Kikimimi may use it.')],
   [/^Slack's window could not be read/, t('Slack’s window could not be read, so nobody has a name here. See in Settings that Kikimimi may read it.')],
   [/^What was said could not/, t('What was said could not be written down. It can still be heard.')],
+  [/^Another engine had to/, t('Apple’s transcription did not work for this recording, so Kikimimi’s own wrote it down.')],
 ];
 /** The sound of a huddle is made after it, and without `ffmpeg` it never is. */
 const APART = /^The two sides [^:]+: /;
@@ -613,8 +611,8 @@ function drawWords() {
 }
 $('write-down').addEventListener('click', () => {
   const item = state.current;
-  // How it goes on is told by itself. Only what Meet wrote is there at once.
-  ask('write-down', { id: item.id }).then(() => readAgain(item), (e) => hearWords(item, { is: 'failed', why: { said: e } }));
+  // How it goes on is told by itself. What the recording notes of an earlier try is gone at once.
+  ask('write-down', { id: item.id }).then(() => { if (state.current === item) readRec(item); }, (e) => hearWords(item, { is: 'failed', why: { said: e } }));
 });
 // Who listens to calls was chosen in the settings meanwhile.
 document.addEventListener('transcription', drawWords);

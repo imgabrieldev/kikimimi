@@ -1083,6 +1083,7 @@ it("says in the user's language what went wrong in a huddle", async () => {
     "What was said could not be written down.",
     "The two sides are not one sound yet: there is no ffmpeg on this computer.",
     "The two sides are not one sound yet: own.pcm is empty.",
+    "Another engine had to write it down: speech: it ended, exit status: 1",
   ];
   await open(HUDDLE, { recording: { ...opened.recording, problems } });
   const notes = all("#notes-list div").map(words);
@@ -1093,7 +1094,8 @@ it("says in the user's language what went wrong in a huddle", async () => {
   assert.equal(notes[4], "Não foi possível escrever o que foi dito. Ainda dá para ouvir.");
   assert.equal(notes[5], "O som deste huddle ainda não está pronto. Falta o ffmpeg. No Terminal: brew install ffmpeg. O app tenta de novo sozinho.");
   assert.equal(notes[6], "O som deste huddle ainda não está pronto. Own.pcm is empty. O app tenta de novo sozinho.");
-  assert.equal(notes.length, 7);
+  assert.equal(notes[7], "A transcrição da Apple não funcionou nesta gravação. Quem transcreveu foi o Kikimimi.");
+  assert.equal(notes.length, 8);
 });
 
 it("offers to send a huddle, and not the next one by itself", async () => {

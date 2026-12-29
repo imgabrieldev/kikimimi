@@ -7,9 +7,9 @@ import { inTurn, write } from './parts.js';
 import { fill } from './video.js';
 import { $, inWords, weight } from './words.js';
 
-/** What the app last said of it: how each of the two is that can listen to a recording, and which of them listens to calls.
- *  A call that none listens to has what Meet wrote. What the user chose is asked of the settings. */
-export const transcription = { calls: null, apple: null, parakeet: null, chosen: () => 'apple' };
+/** What the app last said of it: how each of the two is that can listen to a recording, and which of them listens to calls
+ *  and to huddles. A call that none listens to has what Meet wrote. What the user chose is asked of the settings. */
+export const transcription = { calls: null, huddles: null, apple: null, parakeet: null, chosen: () => 'apple' };
 
 /** Reads it again, draws it, and lets the other screens know. */
 export const readTranscription = inTurn(async () => {
@@ -47,12 +47,14 @@ const ON_ITS_WAY = {
 };
 /** What the choice means, and which of the two has to be here for it. */
 function meaning() {
-  const { apple } = transcription, chosen = transcription.chosen();
+  const { apple, parakeet } = transcription, chosen = transcription.chosen();
   // For huddles that nobody records the model is not fetched.
   const ofHuddles = huddles.wanted() && isHere() ? 'parakeet' : null;
   if (chosen === 'captions') return [t('Meet writes its captions during the call. A huddle has none, and Kikimimi’s own writes it down.'), ofHuddles];
   if (chosen === 'apple' && apple.is === 'cannot') return [OBSTACLE[apple.why] + ' ' + t('Kikimimi’s own writes down the huddles instead, and calls keep Meet’s captions.'), ofHuddles];
   const isReady = transcription[chosen].is === 'ready';
+  // Nobody waits for what macOS could not fetch. What the huddles need in its place comes first, until it is here.
+  if (chosen === 'apple' && !isReady && transcription.huddles === 'parakeet') return [t('Until macOS has the language, Kikimimi’s own writes down the huddles, and calls keep Meet’s captions.'), (parakeet.is !== 'ready' && ofHuddles) || 'apple'];
   const says = [isReady && t('Ready.'), chosen === 'parakeet' && t('It is Parakeet, by NVIDIA.'), isReady && t('In calls, Meet’s captions stay on, to know who is speaking.')];
   return [says.filter(Boolean).join(' '), chosen];
 }
