@@ -388,7 +388,9 @@ The app is in daily use, on real calls. What was measured was measured in the si
       Two tiles with that name do not tell: nobody has seen yet what Meet writes on the user's own shared screen.
 - [ ] The adapters for Discord and Slack are tested against servers that answer as their documentation says, and not
       against the services themselves.
-- [ ] **The cameras and the shared screens of a huddle are not recorded.** It has its sound and its words.
+- [ ] **The cameras and the shared screens of a huddle are one film of its window**, and none of them has a file of its
+      own. While that window is minimized, hidden or on another desktop, macOS gives no pictures of it, and the film
+      stands still.
 - [ ] Real huddles were recorded with one other person, and not yet with more. At every push the app records one of three
       on a Mac that GitHub lends, in a stand-in for Slack where a computer's voice reads what each one says
       (`scripts/mac-huddle.sh`).
