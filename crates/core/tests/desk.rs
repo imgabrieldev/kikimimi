@@ -75,7 +75,8 @@ fn bench(store: MemoryRecordingStore) -> Bench {
 impl Found {
     fn open(self) -> Bench {
         let told = Arc::new(Mutex::new(Vec::new()));
-        let (telling, settings) = (told.clone(), Arc::new(MemorySettings::default()));
+        let (telling, showing) = (told.clone(), told.clone());
+        let settings = Arc::new(MemorySettings::default());
         let clock = Arc::new(ManualClock::at(T0));
         let discord = Arc::new(MemoryMessenger::with("a webhook", vec![daily()]));
         let (maker, huddles) = (Arc::new(self.maker), Arc::new(self.huddles));
@@ -108,7 +109,7 @@ impl Found {
             discord: discord.clone(),
             slack: Arc::new(MemoryMessenger::default()),
             backup_into: Box::new(|_| Box::new(MemoryBackup::default())),
-            show: Box::new(|_| {}),
+            show: Box::new(move |page| showing.lock().unwrap().push(json!({ "shown": page }))),
             tell: Arc::new(move |what| telling.lock().unwrap().push(what)),
             recordings: "/recordings".into(),
         });
@@ -445,7 +446,7 @@ fn what_can_wait_does_so_during_a_huddle() {
 fn what_can_wait_does_so_also_in_a_huddle_that_the_user_keeps_for_themselves() {
     let b = bench(MemoryRecordingStore::default());
     b.slack_stays(T0, T0 + 60_000, &with_bia());
-    b.desk.record(false);
+    b.ask("record", json!({ "on": false })).unwrap();
     b.slack_stays(T0 + 75_000, T0 + 75_000, &with_bia());
     b.completed();
     std::thread::sleep(Duration::from_millis(100));
@@ -1119,9 +1120,16 @@ fn a_call_is_told_to_the_screens_and_ends_in_the_list() {
     assert_eq!(opened["files"].as_array().unwrap().len(), 1);
     assert_eq!(opened["folder"], json!(format!("/recordings/{}", id.as_str().unwrap())));
     assert_eq!(b.ask("search", json!({ "text": "orcamento" })).unwrap()[0]["id"], id);
+    b.ask("rename", json!({ "id": id, "title": "Planning" })).unwrap();
+    assert_eq!(b.ask("recordings", Value::Null).unwrap()[0]["title"], "Planning");
+    let copied = b.ask("text", json!({ "id": id })).unwrap();
+    assert!(copied.as_str().is_some_and(|all| all.starts_with("# Planning\n") && all.contains("**Ana**")), "{copied}");
     assert_eq!(b.settings.load().unwrap().unwrap().own_name, "Ana", "the name the page gave is kept");
     b.ask("delete", json!({ "id": id })).unwrap();
     assert_eq!(b.ask("recordings", Value::Null).unwrap(), json!([]));
+    assert_ne!(b.ask("disconnect-agenda", Value::Null).unwrap()["from"], "calendar");
+    b.ask("page-for-key", json!({ "service": "slack" })).unwrap();
+    assert!(b.told.lock().unwrap().iter().any(|what| what["shown"].is_string()));
 }
 
 #[test]

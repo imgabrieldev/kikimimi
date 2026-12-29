@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -225,7 +225,7 @@ impl Desk {
     /// One video, one sending, and the words of one huddle. They take minutes, and the copy of the next recording does not
     /// wait for them. All that needs most of a computer comes by here, so that there is never more than one at a time.
     fn make_one(&self) -> bool {
-        let own_name = self.settings().own_name.clone();
+        let own_name = self.settings().own_name;
         let language = self.language();
         let made_one = self.videos.turn(&own_name, language, &|id| self.words.is_coming(id));
         // Here, where nothing is being made: what is left of a video, and of a recording that was deleted.
@@ -293,7 +293,7 @@ impl Desk {
 
     fn known_as(&self, name: &str) {
         let settings = {
-            let mut settings = self.settings();
+            let mut settings = self.settings.lock().expect("the settings' lock");
             settings.own_name = name.to_string();
             let _ = self.ports.settings.save(&settings);
             settings.clone()
@@ -319,7 +319,7 @@ impl Desk {
     }
 
     fn complete(&self, id: &RecordingId) {
-        let folder = self.settings().backup_folder.clone();
+        let folder = self.settings().backup_folder;
         let backup = (!folder.is_empty()).then(|| (self.ports.backup_into)(&folder));
         let ports = &self.ports;
         let (store, catalog) = (ports.store.as_ref(), ports.catalog.as_ref());
@@ -354,8 +354,9 @@ impl Desk {
         }
     }
 
-    fn settings(&self) -> MutexGuard<'_, Settings> {
-        self.settings.lock().expect("the settings' lock")
+    /// A copy: a lock would be held to the end of the line that asks, and one line may ask for two of them.
+    fn settings(&self) -> Settings {
+        self.settings.lock().expect("the settings' lock").clone()
     }
 
     pub fn look(&self) -> Look {
@@ -528,9 +529,8 @@ impl Desk {
             "recording" => id(data).and_then(|id| self.recording(&id)),
             "search" => self.ports.catalog.search(data["text"].as_str().unwrap_or("")).map(|h| json!(h)).map_err(text),
             "text" => id(data).and_then(|id| {
-                let (own_name, language) = (self.settings().own_name.clone(), self.language());
                 let (store, clock) = (self.ports.store.as_ref(), self.ports.clock.as_ref());
-                let copied = library::copied(store, clock, &id, &own_name, language);
+                let copied = library::copied(store, clock, &id, &self.settings().own_name, self.language());
                 copied.map(Value::String).map_err(text)
             }),
             "rename" => id(data).and_then(|id| {
@@ -545,7 +545,7 @@ impl Desk {
                 self.ring();
                 Ok(Value::Null)
             }),
-            "settings" => Ok(json!(*self.settings())),
+            "settings" => Ok(json!(self.settings())),
             "save-settings" => self.save_settings(data),
             "language" => Ok(json!(self.language())),
             "agenda" => Ok(self.agenda()),
@@ -648,7 +648,7 @@ impl Desk {
         let new = Settings::deserialize(data).map_err(text)?;
         self.ports.settings.save(&new).map_err(text)?;
         let (another_backup, huddles) = {
-            let mut settings = self.settings();
+            let mut settings = self.settings.lock().expect("the settings' lock");
             let changed = (settings.backup_folder != new.backup_folder, new.huddles && !settings.huddles);
             *settings = new.clone();
             changed
