@@ -224,7 +224,6 @@ await until("the new title is kept", async () => (await desk("recordings")).some
 // Its text comes once more with the new title, and until then there is nothing to copy.
 await page.waitForTimeout(1000);
 await page.click("#copy");
-// The clipboard is read after the button says that it was written: Chromium never answers whoever reads it meanwhile.
 await until("the button says that the transcript is copied", async () => (await text("#copy-t")) === "Copiada");
 expect((await page.evaluate(() => navigator.clipboard.readText())).includes("Certo, eu vejo com a Bia."), "the transcript is copied");
 await page.fill("#find", "segund");

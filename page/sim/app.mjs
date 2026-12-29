@@ -29,6 +29,9 @@ async function serve() {
   return { origin: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
+/** Longer than the core takes for any answer. */
+const PATIENCE_MS = 30_000;
+
 /** The core as a process, asked what the screens ask. `heard` gets what it tells without being asked. */
 function openCore(folder, env, heard) {
   const core = spawn(process.env.RECORDER ?? "../target/debug/recorder", ["record", folder], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
@@ -39,6 +42,7 @@ function openCore(folder, env, heard) {
     new Promise((done, failed) => {
       waiting.set((number += 1), { done, failed });
       tell({ question: { number, what, data } });
+      setTimeout(() => failed(new Error(`the core does not answer "${what}"`)), PATIENCE_MS).unref();
     });
   createInterface({ input: core.stdout }).on("line", (line) => {
     const { answer: to, value, error, notice } = JSON.parse(line);
