@@ -1,3 +1,7 @@
+mod fetching;
+mod listening;
+mod real;
+
 use std::cell::{Cell, RefCell};
 
 use recorder_core::adapters::driven::transcriber::memory::MemoryTranscriber;
