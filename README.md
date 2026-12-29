@@ -48,10 +48,12 @@ download or to send. Until it is there a huddle has no sound, no words and no co
 
 ## Accounts
 
-You can connect several Google accounts, beside the screens or in Settings. The app opens Meet's first page with each of
-them by itself, every ten minutes and where you do not see it, and shows the day's meetings of all of them in one list.
-A meeting of that list opens with the account that has it, and a link that you paste with the one you pick beside it.
-During a call no other page is opened.
+"Connect an account", beside the screens or in Settings, asks what to connect: Google, as many accounts as you have
+there, or Slack, for its huddles. Discord, Microsoft Teams and Zoom stand there too, as not supported yet.
+
+The app opens Meet's first page with each Google account by itself, every ten minutes and where you do not see it, and
+shows the day's meetings of all of them in one list. A meeting of that list opens with the account that has it, and a
+link that you paste with the one you pick beside it. During a call no other page is opened.
 
 Meet's page is in sight only in a call, or when you ask for it.
 
