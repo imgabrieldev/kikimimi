@@ -3,6 +3,7 @@ use std::io::Read;
 use recorder_core::adapters::driven::recording_store::folder::FolderRecordingStore;
 use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingStore;
 use recorder_core::domain::huddle::Side;
+use recorder_core::domain::portrait::Portrait;
 use recorder_core::domain::recording::{Recording, RecordingState, Track};
 use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::{Content, StorageError};
@@ -85,10 +86,23 @@ fn contract(store: &dyn RecordingStore) {
         assert_eq!(bytes(store.video(&first.id).unwrap()), video, "the last one stays");
     }
 
+    let [ana, bia] = ["face-00.jpg", "face-01.png"].map(|file| Portrait { name: "Ana".into(), file: file.into() });
+    assert_eq!(store.portrait(&first.id, &ana), Err(StorageError::Missing));
+    for picture in [&b"one"[..], b"two"] {
+        store.save_portrait(&first.id, &ana, picture).unwrap();
+        assert_eq!(bytes(store.portrait(&first.id, &ana).unwrap()), picture);
+    }
+    store.save_portrait(&first.id, &bia, b"three").unwrap();
+    assert_eq!(bytes(store.portrait(&first.id, &ana).unwrap()), b"two");
+    assert_eq!(bytes(store.portrait(&first.id, &bia).unwrap()), b"three");
+    assert_eq!(store.portrait(&second.id, &ana), Err(StorageError::Missing));
+
     store.delete(&first.id).unwrap();
     assert_eq!(store.load(&first.id), Err(StorageError::Missing));
     assert_eq!(store.video(&first.id), Err(StorageError::Missing));
+    assert_eq!(store.portrait(&first.id, &ana), Err(StorageError::Missing));
     let late = [
+        store.save_portrait(&first.id, &ana, b"late"),
         store.save_video(&first.id, Content::Here(b"late".to_vec())),
         store.save(&changed),
         store.change(&first.id, &called("Late")).map(|_| ()),
@@ -150,8 +164,9 @@ fn a_disk_in_memory_that_is_full_has_no_room_for_a_note_either() {
         store.append_piece(&one.id, &track("sound"), START, b"x"),
         store.save_transcript(&one.id, &said(&[])),
         store.save_text(&one.id, ""),
+        store.save_portrait(&one.id, &Portrait { name: "Ana".into(), file: "face-00.jpg".into() }, b"x"),
     ];
-    assert_eq!(refused, [const { Err(StorageError::Full) }; 7]);
+    assert_eq!(refused, [const { Err(StorageError::Full) }; 8]);
     store.set_room(1);
     store.save(&one).unwrap();
 }

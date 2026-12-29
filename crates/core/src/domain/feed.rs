@@ -41,6 +41,11 @@ pub enum FeedEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
     },
+    /// A participant's tile left the page and did not come back. `t` is when it was last seen there.
+    TileGone {
+        t: EpochMs,
+        participant: String,
+    },
     /// Meet's microphone button. `None` when it is not in sight: the toolbar leaves the page while the mouse rests, and
     /// the user can still mute with the keyboard.
     Microphone {
@@ -110,6 +115,7 @@ impl FeedEvent {
             | Self::CaptionsState { t, .. }
             | Self::CaptionLanguage { t, .. }
             | Self::Tile { t, .. }
+            | Self::TileGone { t, .. }
             | Self::Microphone { t, .. }
             | Self::TrackStarted { t, .. }
             | Self::TrackEnded { t, .. }

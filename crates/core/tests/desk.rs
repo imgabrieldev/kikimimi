@@ -352,6 +352,44 @@ fn where_a_call_goes_is_settled_when_it_ends_and_not_after_its_copy() {
 }
 
 #[test]
+fn the_player_is_told_who_was_there_and_which_picture_is_a_screen() {
+    let b = bench(MemoryRecordingStore::default());
+    b.call();
+    let say = |at: i64, event: Value| {
+        b.clock.set(T0 + at);
+        let mut event = event;
+        event["t"] = json!(T0 + at);
+        b.desk.event(Page::Own(AccountId::FIRST), serde_json::from_value(event).unwrap());
+    };
+    let started = |track: &str, width: u32, height: u32| json!({ "kind": "track_started", "track": track, "media": "camera", "mime": "video/mp4", "width": width, "height": height });
+    let tile = |name: &str| json!({ "kind": "tile", "participant": name, "name": name });
+    say(1000, tile("Você"));
+    say(2000, tile("Bia"));
+    say(2500, started("camera-01", 1920, 1080));
+    say(2500, started("camera-02", 640, 360));
+    for track in ["camera-01", "camera-02"] {
+        b.desk.piece(AccountId::FIRST, track, 0, b"cam");
+    }
+    b.desk.portrait(AccountId::FIRST, "Bia", b"\xff\xd8\xff");
+    b.desk.portrait(AccountId(7), "Você", b"\xff\xd8\xff");
+    say(9000, json!({ "kind": "captions", "rows": [{ "row": 1, "speaker": "Bia", "text": "Bom dia" }] }));
+    say(20_000, json!({ "kind": "tile_gone", "participant": "Bia" }));
+    b.page_lost(T0 + 60_000);
+    let id = b.ask("recordings", Value::Null).unwrap()[0]["id"].clone();
+    let opened = b.ask("recording", json!({ "id": id })).unwrap();
+    assert_eq!(opened["screens"], json!(["camera-01"]));
+    let picture = format!("/recordings/{}/face-00.jpg", id.as_str().unwrap());
+    let length = opened["recording"]["duration"].clone();
+    assert_eq!(
+        opened["faces"],
+        json!([
+            { "name": "Ana", "is_user": true, "here": [[0, length]], "speaks": [[0, 500]], "picture": null },
+            { "name": "Bia", "is_user": false, "here": [[2000, 20_000]], "speaks": [[8000, 9000]], "picture": picture },
+        ])
+    );
+}
+
+#[test]
 fn a_call_has_its_video_soon_after_it_ends() {
     let b = bench(MemoryRecordingStore::default());
     b.call();

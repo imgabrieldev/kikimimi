@@ -168,7 +168,7 @@ fn seen_at<'a>(
 }
 
 /// Cameras give 16:9 or 4:3, upright on a phone, and never more than 1280x720 in Meet.
-fn is_screen(size: Size) -> bool {
+pub fn is_screen(size: Size) -> bool {
     let (long, short) = (size.width.max(size.height), size.width.min(size.height));
     let is = |a: u32, b: u32| (long * b).abs_diff(short * a) * 50 <= short * a;
     long * short > 1280 * 720 || !(is(16, 9) || is(4, 3))

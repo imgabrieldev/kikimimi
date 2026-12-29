@@ -1,5 +1,6 @@
 use super::{Content, StorageError};
 use crate::domain::feed::FeedEvent;
+use crate::domain::portrait::Portrait;
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
@@ -29,6 +30,10 @@ pub trait RecordingStore: Send + Sync {
     fn mend(&self, id: &RecordingId, track: &Track) -> Result<u64, StorageError>;
     /// Erases the file of a track. One that is gone already is no error.
     fn drop_track(&self, id: &RecordingId, track: &Track) -> Result<(), StorageError>;
+    /// Keeps somebody's picture in the file it names, in place of the one there was.
+    fn save_portrait(&self, id: &RecordingId, portrait: &Portrait, picture: &[u8]) -> Result<(), StorageError>;
+    /// `Missing` when there is no such file.
+    fn portrait(&self, id: &RecordingId, portrait: &Portrait) -> Result<Content, StorageError>;
     fn save_transcript(&self, id: &RecordingId, transcript: &Transcript) -> Result<(), StorageError>;
     fn transcript(&self, id: &RecordingId) -> Result<Transcript, StorageError>;
     /// The transcript once more, for a person who looks into the folder. The app never reads it.

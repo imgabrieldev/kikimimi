@@ -18,6 +18,7 @@ pub mod message;
 pub mod mosaic;
 pub mod outbox;
 pub mod pages;
+pub mod portrait;
 pub mod presence;
 pub mod recording;
 pub mod schedule;

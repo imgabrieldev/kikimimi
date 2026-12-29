@@ -6,6 +6,7 @@ use super::civil::utc;
 use super::feed::TrackMedia;
 use super::huddle::Side;
 use super::meeting::{MeetingCode, UNNAMED_HUDDLE};
+use super::portrait::Portrait;
 use super::{EpochMs, OffsetMs};
 
 /// When a picture changes hands, the page can read the next one's name over it for a moment.
@@ -147,6 +148,9 @@ pub struct Recording {
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub tiles: Vec<TileName>,
+    /// The pictures of who had one in Meet and no camera on.
+    #[serde(default)]
+    pub portraits: Vec<Portrait>,
     /// The files were rewritten so that a player can jump in them at once.
     #[serde(default)]
     pub seekable: bool,
@@ -180,6 +184,7 @@ impl Recording {
             state: RecordingState::Open,
             tracks: Vec::new(),
             tiles: Vec::new(),
+            portraits: Vec::new(),
             seekable: false,
             video_due: true,
             copy_due: true,

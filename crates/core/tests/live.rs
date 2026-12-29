@@ -16,6 +16,7 @@ use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::settings::Settings;
 use recorder_core::ports::driven::catalog::Catalog;
 use recorder_core::ports::driven::recording_store::RecordingStore;
+use recorder_core::ports::driven::Content;
 
 const T0: i64 = 1_798_036_200_000;
 const CALL: &str = "aaa-aaaa-aaa";
@@ -104,6 +105,38 @@ fn a_call_becomes_a_recording_in_the_library() {
     assert_eq!(opened.recording.tiles[0].name, "Ana");
     assert_eq!(opened.transcript.lines[0].speaker, "Davi");
     assert_eq!(b.catalog.list().unwrap()[0].id, id);
+}
+
+#[test]
+fn a_picture_is_kept_beside_the_call_and_out_of_its_log() {
+    const JPEG: &[u8] = b"\xff\xd8\xff picture";
+    let mut b = bench(Settings::default());
+    b.recorder.portrait("Ana", JPEG);
+    b.presence(0, CALL, true);
+    b.recorder.portrait("Ana", JPEG);
+    b.recorder.portrait("Ana", b"\xff\xd8\xff another");
+    b.recorder.portrait("Bia", b"<svg/>");
+    let id = b.only();
+    let kept = b.store.load(&id).unwrap().portraits;
+    assert_eq!(kept.iter().map(|one| one.name.as_str()).collect::<Vec<_>>(), ["Ana"], "safe before the call is over");
+    assert_eq!(b.store.portrait(&id, &kept[0]).unwrap(), Content::Here(JPEG.into()), "the first of each");
+    assert_eq!(b.store.events(&id).unwrap(), []);
+    b.track(1000, "sound");
+    b.piece(2000, "sound", 0, b"snd");
+    b.recorder.page_lost();
+    assert_eq!(b.store.load(&id).unwrap().portraits, kept);
+}
+
+#[test]
+fn a_picture_that_finds_no_room_does_not_end_the_recording() {
+    let mut b = bench(Settings::default());
+    b.presence(0, CALL, true);
+    b.store.set_room(0);
+    b.recorder.portrait("Ana", b"\xff\xd8\xff");
+    b.store.set_room(1000);
+    assert!(b.recorder.current().is_some());
+    assert!(b.track(1000, "sound").is_empty());
+    assert_eq!(b.store.load(&b.only()).unwrap().portraits, [], "and nothing points to it");
 }
 
 #[test]
