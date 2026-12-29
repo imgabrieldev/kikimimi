@@ -29,18 +29,20 @@
 
   /** Takes the whole huddle, and says when each of them speaks. */
   async function huddle() {
-    const bar = document.querySelector("footer");
+    const bar = document.querySelector("footer"), turns = new Map();
     bar.hidden = false;
     try {
       const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
       await passed(FIRST_MS);
       for (const { who, sound } of says) {
         if (!people.includes(who)) ipcRenderer.send("close");
-        const shown = passed(LATE_MS).then(() => ipcRenderer.send("shows", who, true));
+        const turn = (turns.get(who) ?? 0) + 1, shown = passed(LATE_MS).then(() => ipcRenderer.send("shows", who, true));
+        turns.set(who, turn);
         console.log(`${Date.now()} ${who} begins`);
         await play(who, sound);
         console.log(`${Date.now()} ${who} ends`);
-        shown.then(() => passed(ON_MS)).then(() => ipcRenderer.send("shows", who, false));
+        // Unless they speak again by then.
+        shown.then(() => passed(ON_MS)).then(() => turns.get(who) === turn && ipcRenderer.send("shows", who, false));
         await passed(700);
       }
       await passed(ON_MS);
