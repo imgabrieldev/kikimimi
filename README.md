@@ -4,23 +4,24 @@
 
 An ear pricked up to listen. A desktop app that opens Google Meet inside itself and records the calls taken there: one
 video of everybody, the sound and each camera in a file of its own, and a transcript with everyone's name, read from
-Meet's captions. Everything stays on the computer, unless you send a recording to a Discord or Slack channel, or have
-copies kept in a folder that Google Drive keeps in step. No bot joins the call, and there is no server and no AI of its
-own.
+Meet's captions. It records the huddles of Slack's app too, and writes them down on your Mac. Everything stays on the
+computer, unless you send a recording to a Discord or Slack channel, or have copies kept in a folder that Google Drive
+keeps in step. No bot joins the call, and there is no server.
 
 It is for macOS 14 or newer, in English and in Brazilian Portuguese: as the computer is, unless you choose in Settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/home-dark.png">
-  <img src="docs/pictures/home.png" alt="The home screen: the day's meetings with the next one to join, the week, and the last recordings">
+  <img src="docs/pictures/home.png" alt="The home screen: the day's meetings with the next one to join, the week, and the last recordings with a Slack huddle among them">
 </picture>
 
-> **Ask everybody first.** From the first launch on, the app records every call you join until you turn that off in
-> Settings, and it tells nobody in the call. In many places the law asks for the consent of the people you record, and
-> your employer may have rules of its own.
+> **Ask everybody first.** From the first launch on, the app records every call you join and every huddle in Slack's app
+> until you turn that off in Settings, and it tells nobody there. In many places the law asks for the consent of the
+> people you record, and your employer may have rules of its own.
 
-It is in daily use, on real calls. It reads Meet's own page, so it may stop working whenever Google changes that page.
-What was not tried yet is under "Known gaps" in [how it is built](docs/architecture/ARCHITECTURE.md).
+It is in daily use, on real calls. It reads Meet's own page and Slack's window, so it may stop working whenever Google
+or Slack changes them. What was not tried yet is under "Known gaps" in [how it is
+built](docs/architecture/ARCHITECTURE.md).
 
 ## Install
 
@@ -33,14 +34,16 @@ cd kikimimi
 scripts/install-mac.sh
 ```
 
-The script puts `Kikimimi.app` in `/Applications`. For a newer version, quit the app, then `git pull` and run the script
-again.
+The script puts `Kikimimi.app` in `/Applications`. For a newer version, quit the app with ⌘Q, then `git pull` and run
+the script again.
 
 On the first launch, connect your Google account. A passkey does not work inside the app: choose the password. macOS
-asks once for the camera and the microphone, and again after each install, since the app is signed for that Mac only.
+asks for the camera and the microphone. What you answer holds for the next version too: the script signs the app with a
+certificate that it makes once, on your Mac.
 
-The one video of each call is made by `ffmpeg`: `brew install ffmpeg`. Without it the app records and plays the same,
-and has nothing to download or to send.
+The one video of each call is made by `ffmpeg`: `brew install ffmpeg`. Without it the app records and plays a call the
+same, and has nothing to download or to send. Until it is there a huddle has no sound, no words and no copy in Drive,
+and goes on taking the 700 MB an hour that it is recorded in.
 
 ## Accounts
 
@@ -57,15 +60,17 @@ In `~/Library/Application Support/dev.imgabriel.meeting-recorder/`:
 
 | | |
 |---|---|
-| `recordings/<when>-<code>/` | one folder a call: `video.mp4`, `sound.mp4`, `camera-NN.mp4`, `transcript.md`, `transcript.json` and the log it is made from, `events.jsonl`, when each piece arrived, `pieces.jsonl`, and `recording.json` |
+| `recordings/<when>-<code>/` | one folder a call: `video.mp4`, `sound.mp4`, `camera-NN.mp4`, `transcript.md`, `transcript.json` and the log it is made from, `events.jsonl`, when each piece arrived, `pieces.jsonl`, and `recording.json`. While a huddle goes on, its two sides are apart, in `others.pcm` and `own.pcm` |
 | `catalog.db` | the index of the list and the search. Deleting it is safe: it is made again from the folders |
 | `settings.json` | what is chosen in Settings: the name, the languages, light or dark, the backup folder |
 | `accounts.json` | the number, the name and the address of each account |
 | `sending.json` | the channels, which meeting goes to which, and how each sending went. **It has the keys of the channels**, and only you can read it |
-| `huddles.json` | which of hex's huddles were brought in (below) |
+| `speech/` | the speech model that writes huddles down (below). When it is deleted it is fetched again |
 | `sending/` | the videos that are being made or are on their way to a channel. None stays there |
 | `google-client.json` | put there by hand, for the calendar (below) |
 | `google-token.json` | the calendar's permission, read only |
+| `signing/` | the certificate that the app is signed with, its key and its password. **With them a program can pass for this one before macOS**, and only you can read them. When it is deleted, macOS asks for everything again after the next install |
+| `slack-windows.txt` | how Slack's windows are built when Slack makes a sound and the app finds nobody in them: which parts they have, with no text and no name. It is for teaching the app what it does not know yet, and deleting it is safe |
 
 The Google session of each account is kept by WebKit, in the user's Library. **It opens the whole account**, to any
 program that runs as the same user. "Remove", in Settings, ends it at Google and erases it here.
@@ -116,19 +121,26 @@ A call shorter than a minute, or that nobody else joined, is not posted automati
 
 ## Slack huddles
 
-Slack runs huddles in an app of its own, where Kikimimi hears nothing. A free program,
-[hex](https://github.com/anomalyco/hex), records them by itself, and Kikimimi brings each one in some minutes after it
-ends, with its sound, its text and who spoke. hex needs macOS 15 and Apple's own processor, and it has to be open.
-Settings says what to turn on there and what is still missing.
+Slack runs huddles in an app of its own, and Kikimimi records them there from the outside, by itself: what Slack plays
+is the others, your microphone is you, and Slack's window says who is there and who speaks. No other sound of the Mac is
+in it. You start and answer huddles in Slack, as before.
 
-You answer huddles in Slack, as before. One comes in without pictures, and probably without its first 20 seconds. While
-it lasts, hex records everything the Mac plays. No huddle goes to a channel by itself: open it and press "Send". What
-you send, download or copy has your voice and your words only where Slack showed you speaking, since hex hears you while
-you are muted too. The recording has all of it, and so has its copy in Drive.
+It needs macOS 14.2 and Slack's own app, not a browser. macOS asks for two things more than for a call: to hear what
+Slack plays, and to read its window, for the names. Settings has a button for each, and says what is missing without it.
+Use headphones, or your microphone hears the others too. The names are in the huddle's own window, so leave that open:
+without it the recording goes on, and whoever speaks is "Others".
 
-A huddle is kept until you delete it, like any other recording. hex has a copy of its own, which takes up to 1.4 GB an
-hour and goes to the Trash after seven days, unless hex's settings say otherwise. Kikimimi has to be open at some time
-before then, to bring the huddle in. Deleting a huddle here leaves hex's copy where it is.
+Kikimimi has to be open, but its window does not: closing it ends a Meet call, and the app goes on listening for
+huddles. A click on it in the Dock brings the window back, and ⌘Q quits.
+
+The words come after the huddle, from a speech model on your Mac. It is fetched once, by itself, when you have Slack's
+app: about 670 MB. It knows Portuguese, English and 23 more languages, and tells by itself which one it hears.
+Portuguese with an accent can come out as English.
+
+A huddle has no pictures. None goes to a channel by itself: open it and press "Send". What you send, download or copy
+has your voice and your words only where Slack showed you speaking, since your microphone is recorded while you are
+muted too. The recording has all of it, and so has its copy in Drive. An hour takes about 700 MB while it goes on, and
+about 70 MB after, with its video.
 
 ## The calendar
 
@@ -156,15 +168,18 @@ scripts/simulate.sh --hl=pt --keep=/tmp/calls    # a call of three people in Chr
 scripts/simulate.sh --dead --keep=/tmp/calls     # another, in which a camera stops
 (cd page && npm run screens -- /tmp/calls)       # the app's screens over those two recordings
 scripts/video.sh /tmp/calls                      # one video of each, sent to a stand-in and measured
+scripts/huddle.sh turns.tsv /tmp/speech          # a huddle that is played to the core, written down and measured
+scripts/mac-huddle.sh /tmp/huddles               # the app beside a stand-in for Slack, on a Mac that nobody uses
 scripts/linux-app.sh /tmp/calls /tmp/pictures    # the app itself on Linux over those recordings, a picture of each tab
 scripts/linux-accounts.sh /tmp/pictures          # the same with two accounts, where Google is a stand-in
 scripts/mutants.py                               # breaks the rules one by one and says which tests notice
 ```
 
-All but `npm test` and the two for Linux need `ffmpeg`, and the calls and the screens need Chromium too. Where that has
-another name, say which: `CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. The two for Linux
-need the libraries that Tauri builds on there (WebKitGTK), Xvfb, xdotool and ImageMagick. The one with accounts also
-needs openssl, and a system where a user may make namespaces.
+What `turns.tsv` has is at the top of `scripts/huddle.sh`. The Mac that nobody uses is one that GitHub lends: that run
+is in `.github/workflows/mac.yml`. All but `npm test` and the two for Linux need `ffmpeg`, and the calls and the screens
+need Chromium too. Where that has another name, say which: `CHROMIUM="/Applications/Google
+Chrome.app/Contents/MacOS/Google Chrome"`. The two for Linux need the libraries that Tauri builds on there (WebKitGTK),
+Xvfb, xdotool and ImageMagick. The one with accounts also needs openssl, and a system where a user may make namespaces.
 
 The people in the pictures above are drawn. `cargo build -p recorder-core` and
 `(cd page && npm run pictures -- ../docs/pictures)` take them again.
@@ -174,9 +189,11 @@ is still wrong.
 
 ## License and credits
 
-[MIT](LICENSE). Parts of what reads Meet's page come from
-[meeting-assistant](https://github.com/LucasHenriqueDiniz/meeting-assistant), by Lucas Henrique Diniz, with permission,
-and from [MeetCat](https://github.com/onevcat/MeetCat), by Wei Wang. The names in the videos are written in Inter.
-`NOTICE` has the terms of each.
+[MIT](LICENSE). Parts of what reads Meet's page come from meeting-assistant, by
+[Lucas Henrique Diniz](https://github.com/LucasHenriqueDiniz), with permission, and from
+[MeetCat](https://github.com/onevcat/MeetCat), by Wei Wang. How a huddle is heard and its window read was learned from
+[hex](https://github.com/anomalyco/hex), by Christopher Langton. The speech model is NVIDIA's
+[Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). The names in the videos are written in Inter. `NOTICE`
+has the terms of each.
 
 Kikimimi is not made or endorsed by Google, Discord or Slack.

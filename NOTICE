@@ -1,13 +1,21 @@
 Kikimimi
 
-What is known here about the structure of Google Meet's page, and the shape of several of the rules that
-read it (page/src/meet, page/sim/meet.ts), comes from meeting-assistant by Lucas Henrique Diniz:
-https://github.com/LucasHenriqueDiniz/meeting-assistant (commit a5f61bf). The shape of the Google sign-in
-(crates/core/src/adapters/driven/schedule/google) does too. Used with the author's permission, given in
-December 2026.
+What is known here about the structure of Google Meet's page, and the shape of several of the rules that read it
+(page/src/meet, page/sim/meet.ts), comes from meeting-assistant by Lucas Henrique Diniz
+(https://github.com/LucasHenriqueDiniz), at commit a5f61bf. The shape of the Google sign-in
+(crates/core/src/adapters/driven/schedule/google) does too. Used here, and published with the rest under the MIT
+License, with the author's permission, given in December 2026.
 
 How the day's meetings are read from Meet's first page (page/src/meet/agenda.ts) is adapted from MeetCat:
-https://github.com/onevcat/MeetCat (commit 2950c21), Copyright (c) 2026 Wei Wang, under the MIT License:
+https://github.com/onevcat/MeetCat (commit 2950c21), Copyright (c) 2026 Wei Wang.
+
+How Slack's sound is heard on a Mac, how the window of a huddle is read, and the shape of the rules that say when one
+begins, what is worth writing down and who said it (crates/core/src/adapters/driven/huddle_feed, and huddle_watch.rs,
+speech.rs, turns.rs and echo.rs in crates/core/src/domain) are adapted from hex: https://github.com/anomalyco/hex
+(commit 2fc40c0), Copyright (c) 2026 Christopher Langton. So is the window of the stand-in for Slack that it is tried on
+(page/sim/slack).
+
+These two are under the MIT License:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -34,3 +42,12 @@ here.
 The names in the videos are written with a part of the Inter typeface, version 4.1
 (crates/core/assets/label.ttf): https://github.com/rsms/inter, Copyright (c) 2016 The Inter Project Authors, under the
 SIL Open Font License 1.1. The license is beside the file, in crates/core/assets/label.LICENSE.txt.
+
+Two things are not here and are fetched by the program on its user's computer:
+
+The speech model is Parakeet TDT 0.6B v3 by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), as converted to
+ONNX and made smaller by istupakov (https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), under the Creative
+Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/).
+
+It is run by ONNX Runtime 1.23.2 (https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft Corporation, under
+the MIT License.

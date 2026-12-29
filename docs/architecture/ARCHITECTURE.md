@@ -13,14 +13,17 @@ crates/app/      the window, the menu, the queue between the page and the core. 
 crates/core/
   domain/        the call's rules, the transcript, the recording, the calendar's match. Pure
   ports/driven/  what the core asks of the world
-  application/   live recording, recovery, finishing, library, completing (rewrite and backup), the one video,
-                 sending to a channel
+  application/   recording a call and a huddle, recovery, finishing, library, completing (one sound, rewrite and
+                 backup), the words of a huddle, the one video, sending to a channel
   adapters/driven/    one directory per port, the in-memory one beside the real one
-  adapters/driving/   desk (what any window asks), accounts, videos, sending and huddles (its parts about each), feed
-                      (the desk over stdin and stdout), cli (replay)
+  adapters/driving/   desk (what any window asks), accounts, videos, sending, huddles and words (its parts about each),
+                      feed (the desk over stdin and stdout), cli (replay)
 ```
 
 The desk is the one entrance for a window. The app, the simulated call and the tests of the screens go through it.
+
+The app is one program, which starts itself a second time to write a huddle down (D21), and `ffmpeg` for what is made
+of a recording (D11).
 
 ## Ports
 
@@ -31,7 +34,7 @@ The desk is the one entrance for a window. The app, the simulated call and the t
 | `AccountStore` | who the accounts are | file, memory |
 | `RecordingStore` | a recording's files, piece by piece | folder, memory |
 | `Catalog` | the list and the search | SQLite, memory |
-| `MediaFinisher` | rewrites a recorded file so that it opens at once | `avconvert` on macOS and `ffmpeg` elsewhere, leave as recorded |
+| `MediaFinisher` | rewrites a recorded file so that it opens at once, and makes one sound of a huddle's two sides | `avconvert` on macOS and `ffmpeg` elsewhere, and `ffmpeg` for the sound; memory |
 | `Backup` | the copy outside the computer | folder, memory |
 | `Schedule` | the day's meetings | Google Calendar, memory |
 | `SettingsStore` | the user's choices | file, memory |
@@ -39,8 +42,8 @@ The desk is the one entrance for a window. The app, the simulated call and the t
 | `Downloads` | the folder where people look for what they took out of a program | folder, memory |
 | `Messenger` | opens channels with a key, and posts to one | Discord, Slack, memory |
 | `OutboxStore` | the channels, which meeting goes to which, how each sending went | file, memory |
-| `HuddleRecorder` | which Slack huddles are over, what was said in one, and its sound | hex's folder, memory |
-| `HuddleLog` | which huddles were brought in | file, memory |
+| `HuddleFeed` | Slack's app from the outside: what it does, who is in its window, and both sides of the sound | macOS, memory |
+| `Transcriber` | writes down every word of a sound, and fetches what it needs for that | Parakeet, memory |
 | `Clock` | now, and how far the user's own time is from UTC | system, by hand |
 
 ## Decisions
@@ -117,8 +120,8 @@ transcript is a choice of its own, off at first. The only other way out is the c
 What is in the channel is noted after each file, so a sending that stopped goes on where it was. A service that took a
 file and whose answer was lost gets it twice: neither has a way to ask.
 
-The keys are in `sending.json`, which only the user reads, and not in the Keychain: each build has another signature,
-and macOS would ask for the password at every one of them.
+The keys are in `sending.json`, which only the user reads, and not in the Keychain. That goes by who signed the app, and
+after an install that could not be signed to stay (D23) macOS would ask for the password.
 
 ### D11: the video is made by the user's own `ffmpeg`
 
@@ -129,7 +132,9 @@ Homebrew has it. The app says when it is missing, and does everything else witho
 Each stretch with the same people in sight is drawn by a process of its own, and the app itself puts the names on every
 picture and counts them. The count is what keeps the picture in step with the sound when cameras come and go.
 
-**Rules out** a video without `ffmpeg`. A Mac without it records, plays and copies as before.
+**Rules out** a video without `ffmpeg`. A Mac without it records, plays and copies a call as before. A huddle's two
+sides are made one sound by it too, and wait until it is there: until then the huddle has no sound to play, no words
+and no copy.
 
 ### D12: a series is a Meet code recorded on two days
 
@@ -179,7 +184,9 @@ holds the two together.
 
 Whoever downloads a recording should not have to wait for it. So one video of everybody is made after every call, by the
 user's own `ffmpeg` (D11), and lies beside the tracks as `video.mp4`. One is made at a time, at a low priority, and the
-call that ended last goes first. A recording without one gets it when somebody asks for it.
+call that ended last goes first. A huddle's comes after those of the calls, since nothing sends it by itself, and waits
+for its words when they are on their way: they say where the user's voice may be in it (D20). A recording without one
+gets it when somebody asks for it.
 
 No video is made during a call, not even one for a channel: on a disk that is nearly full it would take the room that
 the recording needs. One that a call finds half made stays where it is, and goes on after the call.
@@ -246,32 +253,96 @@ card, which only the page of its own account has.
 
 **Rules out** reading during a call, answering an invitation, and a call that opens by itself without anybody asking.
 
-### D20: Slack's huddles are heard by hex, and kept here
+### D20: a Slack huddle is recorded from the outside
 
 A huddle is taken in Slack's own app, where this one hears nothing, and Slack keeps no recording of it. Its huddles run
-in that app, in Chrome and in Firefox, and the engine here is Safari's. So they are recorded from the outside, by
-[hex](https://github.com/anomalyco/hex), a free program for the Mac under the MIT licence. It begins when Slack has held
-the microphone for 20 seconds, and writes both sides of the sound and the text, with the names it reads in the huddle's
-window.
+in that app, in Chrome and in Firefox, and the engine here is Safari's. So the app listens to Slack's from the outside
+and asks nothing of it. What Slack plays is the others: Core Audio gives the sound of its processes alone. The
+microphone that Slack uses is the user. The huddle's window, which the app reads as a screen reader does, says who is
+there and who speaks. Each of the three needs the user's leave, and without it that part is missing, which the recording
+says.
 
-While this app is open it brings in what hex has finished: the sound with the others on the left and the user on the
-right, the transcript, and who spoke. From there on a huddle is a recording like any other, without pictures. hex's
-folder is only read. Each huddle comes in once, so one that was deleted here does not come back. None comes in during a
-call, and the call that ended last has its video and its message first (D16). A huddle that the user sends goes before
-the videos of calls.
+The port is `HuddleFeed`, and it only says what it sees. When a huddle has begun, whether it is one and when it is over
+are rules of the core (`domain/huddle_watch.rs`), told without a Mac (D5). No single sign is enough: Slack keeps the
+microphone long after some huddles, plays music to who waits alone, and plays a video that somebody sent. Somebody else
+in the window is a huddle at once. Where the windows cannot be read, 20 seconds of listening and playing are one. Where
+they can and have none, that takes five minutes, which is longer than a video that somebody sent. No window says that a
+huddle is over: whoever closes the huddle's window stays in it, and the system lists only the windows of the desktop in
+sight. So where nobody can be seen, one that is sure goes on for as long as Slack plays. Whoever is muted may have no
+microphone open. A huddle is recorded from the first sign on, so that its beginning is there, and what was none after
+all is thrown away.
 
-hex records the microphone also while Slack has it muted. The recording has all of it, and so has its copy in Drive, as
+[hex](https://github.com/anomalyco/hex) is a free program that does this. What is known here of macOS's sound and of
+Slack's window was learned from its code, and it is not used itself. It would be a second program to install, to set up
+and to keep open, it hears all that the Mac plays unless it is told otherwise, it probably leaves out the first 20
+seconds, and what it writes is no promise to other programs.
+
+The microphone is recorded also while Slack has it muted. The recording has all of it, and so has its copy in Drive, as
 with a call. What is downloaded, copied as text or sent has the user, their voice and their words alike, only where
-Slack was seen to show them speaking, for the reason of D13.
+Slack was seen to show them speaking with somebody else there, for the reason of D13. That sign is not exact, so it is
+held against each sentence of theirs, and against each part of one in which they stopped to think
+(`domain/voice.rs`). What it covers but for a second is in there to its end, and the words of what went on after they
+muted themselves are not in there at all.
 
-A huddle goes to a channel by hand alone. Nothing that hex writes tells the team's huddle from a private talk.
+Slack rings when somebody calls, and how its card for that is built is written nowhere. So when Slack makes a sound and
+nobody is found in its windows, the app notes how they are built: the kinds of the parts, and what the page calls them,
+with no text and nobody's name or id (`slack-windows.txt`). It tells as well what changed on the day Slack changes its
+page.
 
-What hex writes is not a promise to other programs. A huddle that is written in another way is counted and told, and
-stops nothing else. hex takes up what it left in the middle when it is opened again. What it leaves alone for a day, and
-then for half an hour in which it is open and records nothing, comes in as it is, if it has any sound. What listens is
-behind the port `HuddleRecorder`, where another program, or a recorder of this app's own, can take its place.
+A huddle goes to a channel by hand alone. Nothing in Slack's window tells the team's huddle from a private talk.
 
-**Rules out** the pictures of a huddle, its first 20 seconds, any huddle while hex is closed, and answering one here.
+**Rules out** the pictures of a huddle, one in a browser, one on a macOS older than 14.2, and answering one here.
+
+### D21: what was said in a huddle is written down on this computer
+
+Slack's window has no text of what is said, as Meet's page does. So a speech model listens to the recording after the
+huddle: NVIDIA's Parakeet v3, which knows Portuguese, English and 23 more languages, run by Microsoft's ONNX Runtime.
+Both are free, and come over the network once, about 670 MB, as soon as Slack's app is on the computer and huddles are
+wanted. Each file is held against its checksum. The sound itself goes nowhere.
+
+It never works during a call or a huddle, which would share the processor and the network with it. It is a process of
+its own, the same program with another task, so that the memory it takes is free again afterwards and a fault in it ends
+nothing else. It gets one side at a time, in pieces with speech in them that begin and end where nobody speaks. Whoever
+goes on for more than 25 seconds without a pause is cut where they are quietest (`domain/speech.rs`).
+
+All the others share one side. With a single other person every word there is theirs. Of several, each word goes to
+whoever Slack showed speaking at that moment, and a change of speaker is likelier in a pause and after the end of a
+sentence than in the middle of one (`domain/turns.rs`). Who has no name in the window is "Others".
+
+Slack's sign for that comes on a moment after somebody begins, and stays on for a while after they stopped. How long
+both take is measured in each huddle, by the signs that stand apart from all others and the words that were said there
+(`domain/sign.rs`). In made-up talks of three people who take turns in whole sentences, that keeps the wrong names under
+2 in 100 words at every delay that was tried. With one delay for all of them it was up to 12. Where they speak at once,
+or answer in a word or two, it is 3 to 14.
+
+Without headphones the microphone hears the others too, and the user would say again what they said. That is taken out
+where the others said the same at that moment and Slack does not show the user speaking (`domain/echo.rs`). The words go
+into the recording's log, and the transcript is made from it, as with a call (D3, D6).
+
+Of 554 words in 24 Portuguese sentences, read aloud by several people, 5 in 100 came out wrong. The model takes the
+language from the sound, and nobody can tell it which one it is: Portuguese with an accent can come out as English.
+
+**Rules out** the words while the huddle goes on.
+
+### D22: closing the window ends the call, and not always the app
+
+A huddle comes whenever it comes, and the app has to be there. So where huddles are wanted and Slack's app is on the
+computer, closing the window hides it. A click on the app in the Dock brings it back, and Cmd-Q quits. Everywhere else
+closing the window quits.
+
+A Meet call ends with the window in both cases: nobody is left in one that they do not see. Its page goes once it has
+given its last pieces.
+
+### D23: the app is signed with a certificate that its own Mac made
+
+macOS keeps what the user allowed an app under who signed it. Without a developer's certificate an app is signed for one
+build alone, and each install would ask for the camera, the microphone and the rest again. So `scripts/sign-mac.sh`
+makes a certificate the first time, in a keychain of its own, and signs every build with it.
+
+The keychain's password lies beside it, where only the user can read it. Another program that runs as them could sign
+itself with it, and would have what they allowed this one: the camera, the microphone, the sound of Slack, and
+Accessibility, which reads the windows of every app and can press what is in them. Whoever copies the app's folder
+copies that too.
 
 ## Divergences from the house style
 
@@ -309,15 +380,29 @@ The app is in daily use, on real calls. What was measured was measured in the si
       against the services themselves.
 - [ ] Discord's documentation asks a program to name itself `DiscordBot (<address>, <version>)`. This one says
       `Kikimimi/<version>`, which Discord answers too.
-- [ ] **No real huddle was brought in yet.** What hex writes was read in its source, and the tests have folders made up
-      after it. Whether it reads the names while Slack is in Portuguese is not known.
-- [ ] Without headphones hex hears the others twice, and some of their words can stand as the user's.
-- [ ] Two huddles right after each other can come in as one, and one that lost the microphone for half a minute as two.
-- [ ] A huddle whose sound hex has thrown away already does not come in, and nothing says so.
+- [ ] **No real huddle was recorded yet, and nothing that listens to Slack ran on a Mac.** What Slack's window looks
+      like and how macOS's sound behaves was read in the code of others.
+- [ ] Who is in a huddle is read by the names that Slack's own programmers gave the parts of its window. When they
+      change, a huddle has its sound and its words, and nobody has a name. One in Slack's main window is then recorded
+      only when it lasts five minutes, or when the user asks for it with "Record".
+- [ ] How long Slack's sign takes to come and to go is a guess, half a second and a second and a half, until a huddle
+      has shown five signs that agree and stand two seconds apart from all others, with nobody else heard right before
+      and after them. The video keeps the guess when it was made before the words were written down, as that of a first
+      huddle is while the model is still on its way. A very short answer gets a wrong name more often than the rest: in
+      made-up talks of three people about one in four.
+- [ ] Without headphones the others are in the user's side of the sound too. Their words are taken out by a rule that
+      was tried on six sentences, which a program mixed into the microphone as loud as they were, at a third and at a
+      tenth of that. A real room was not tried. Where the others say no more than a word now and then while the user
+      speaks, a third of those words stands as the user's.
+- [ ] What the user plays in Slack during a huddle, a voice message or a clip, is on the others' side of the sound. Its
+      words stand as said by them, and leave with what is sent.
+- [ ] Two huddles with less than 15 seconds between them are one recording. So are two with less than a minute, when
+      Slack keeps the microphone meanwhile and its window cannot be read or has the user alone in it. A video that Slack
+      plays right after a huddle is part of it, and nobody saw yet whether Slack always stops playing when one is over.
 - [ ] The two looks and the two languages are tested in Chromium. On a Mac, where the window has to pass the choice on
       to its pages, only the dark one in English was seen.
 - [ ] Whether macOS asks before the app writes in Downloads was not seen. The app has the words for the question, and
       for a no.
 - [ ] A meeting whose link changes every day is not seen as one that repeats.
 - [ ] A video is only made and sent while the app is open. One that was cut goes on when it opens again.
-- [ ] macOS asks again for the camera and the microphone after each install, since the signature is not a stable one.
+- [ ] Whether what the user allowed holds from one install to the next, as D23 has it, was not seen yet.
