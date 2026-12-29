@@ -491,33 +491,27 @@ const heardOf = (isUser) => captions.lines.filter((line) => line.is_self === isU
   return said.map((one, i) => word(one, Math.round(start + i * lasts), Math.round(start + (i + 1) * lasts)));
 });
 tell({ speech: { others: heardOf(false), user: heardOf(true) } });
-// Who wrote it, for a core that does not say.
-let by = "captions";
-windowAnswers.recording = async (data) => ({ by, ...(await desk("recording", data)) });
 await tab("library");
 if (await page.isVisible("#lib-rec")) await tab("library");
 await openFirst();
 await until("under a transcript is who wrote it", async () => (await text("#words-t")) === "Legendas do Meet" && (await text("#write-down")) === "Transcrever de novo");
 await goTo(10);
-by = "apple";
 await page.click("#write-down");
 await until("and somebody else can", async () => (await text("#words-t")) === "Transcrição da Apple" && (await text("#lamp-b")) === "A transcrição está pronta" && (await desk("recordings"))[0].words.is === "none");
 expect((await page.locator("#lines .ln").count()) > 0 && Math.abs((await at()) - 10) < 0.5, "with the lines in their place, and the recording where it was");
 await shot("recording-written");
-// A core that says who wrote it can also give back what Meet did, for whoever chooses that.
-if ((await desk("recording", { id: ofCall })).by) {
-  await tab("settings");
-  await page.selectOption("#scribe", "captions");
-  await until("whoever has Meet's captions chosen", () => means("captions", "O Meet escreve"));
-  await tab("library");
-  await page.click("#write-down");
-  await until("has them back in a call", async () => (await text("#words-t")) === "Legendas do Meet" && !(await page.isVisible("#write-down")));
-  expect((await page.locator("#lines .ln p").allInnerTexts()).join() === captions.lines.map((line) => line.text).join(), "as Meet wrote them");
-  await shot("recording-back");
-  await tab("settings");
-  await page.selectOption("#scribe", "apple");
-  await until("and can choose otherwise", () => means("apple", "Pronta."));
-}
+// Whoever chooses what Meet wrote gets that back.
+await tab("settings");
+await page.selectOption("#scribe", "captions");
+await until("whoever has Meet's captions chosen", () => means("captions", "O Meet escreve"));
+await tab("library");
+await page.click("#write-down");
+await until("has them back in a call", async () => (await text("#words-t")) === "Legendas do Meet" && !(await page.isVisible("#write-down")));
+expect((await page.locator("#lines .ln p").allInnerTexts()).join() === captions.lines.map((line) => line.text).join(), "as Meet wrote them");
+await shot("recording-back");
+await tab("settings");
+await page.selectOption("#scribe", "apple");
+await until("and can choose otherwise", () => means("apple", "Pronta."));
 await tab("settings");
 await page.click("#drives button");
 await until("the folder found is chosen by a click", async () => (await desk("settings")).backup_folder.includes("GoogleDrive"));
@@ -746,18 +740,18 @@ const writingEverywhere = async () => {
   const heightOf = async (what) => Math.round((await page.locator(what).first().boundingBox()).height);
   windowAnswers.transcription = () => ({ calls: "apple", huddles: "apple", apple: READY, parakeet: READY });
   await page.evaluate(() => window.__shell.on({ kind: "transcription" }));
-  const whole = windowAnswers.recording, open = async () => {
+  const open = async () => {
     await tab("library");
     if (await page.isVisible("#lib-rec")) await tab("library");
     await openFirst();
   };
   for (const [width, wide] of SIZES) {
     await shape(width, wide);
-    windowAnswers.recording = async (data) => ({ ...(await whole(data)), transcript: { lines: [] }, by: null });
+    windowAnswers.recording = async (data) => ({ ...(await desk("recording", data)), transcript: { lines: [] }, by: null });
     await open();
     await isInside("the page of a call without a transcript", width);
     await looks(`words-none-${width}`, ".trw");
-    windowAnswers.recording = whole;
+    delete windowAnswers.recording;
     await open();
     await tab("home");
     await page.waitForTimeout(300);
