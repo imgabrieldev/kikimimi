@@ -46,11 +46,11 @@ const WAYS: [&[&str]; 2] = [
 const STEADY_MS: i64 = 400;
 /// How long after it could not be filmed that is tried again.
 const AGAIN_MS: i64 = 5_000;
-/// After so long without a picture, one that nobody can see is taken for a window that Slack does not draw any more.
+/// After so long without a picture, a window that is on no screen is taken for one that Slack does not draw any more.
 const STILL_MS: i64 = 1_500;
 /// Slack tells where a part of its window stands a moment after it has drawn it there.
 const TELLS_MS: i64 = 300;
-/// How long it may say nothing of it. What came since is forgotten then.
+/// How long nobody may have looked. After that nobody knows what stands there.
 const UNSURE_MS: i64 = 1_500;
 /// A film that is so far behind, as after the computer slept, does not catch up. Another one begins.
 const BEHIND_MS: i64 = 5_000;
@@ -84,9 +84,21 @@ pub trait Camera: Sized {
 pub struct Sight {
     pub at: EpochMs,
     pub scene: Scene,
-    /// Somebody could see it: it is on the desktop, and not all of it lies under other windows. Then a picture that stands
-    /// still is one of a window in which nothing moves.
-    pub is_in_sight: bool,
+}
+
+/// A camera on a scene.
+struct Aimed<C> {
+    scene: Scene,
+    camera: C,
+    has_given: bool,
+}
+
+impl<C: Camera> Aimed<C> {
+    fn glance(&mut self, picture: &mut Vec<u8>) -> Glance {
+        let glance = self.camera.glance(picture);
+        self.has_given |= glance == Glance::Moved;
+        glance
+    }
 }
 
 /// Follows the huddle's window and keeps the film going. While there is nothing to see it says so, and the film stands
@@ -95,12 +107,12 @@ pub struct Filming<C> {
     tools: Option<Tools>,
     /// Where all of it waits until somebody takes it.
     made: Arc<Mutex<Caught>>,
-    camera: Option<(Scene, C)>,
+    aimed: Option<Aimed<C>>,
     /// What to aim at next, and when.
     next: Option<(Option<Scene>, EpochMs)>,
     is_refused: bool,
-    /// When the last picture came. `None` as long as there is none of this window.
-    moved_at: Option<EpochMs>,
+    /// When the huddle was in sight last. `None` as long as there is no picture of it.
+    seen_at: Option<EpochMs>,
     /// Since when the window is out of sight, after it was there.
     gone_at: Option<EpochMs>,
     /// The pictures that are not in the film yet, with when each of them came. In Slack's large window there may be a
@@ -118,10 +130,10 @@ impl<C: Camera> Filming<C> {
         Self {
             tools: Tools::find(),
             made,
-            camera: None,
+            aimed: None,
             next: None,
             is_refused: false,
-            moved_at: None,
+            seen_at: None,
             gone_at: None,
             waiting: VecDeque::new(),
             picture: None,
@@ -136,66 +148,78 @@ impl<C: Camera> Filming<C> {
         if self.tools.is_none() || self.is_refused {
             return;
         }
-        let sight = sight.filter(|sight| sight.scene.part.is_none() || now - sight.at < UNSURE_MS);
+        let is_sure = sight.is_some_and(|sight| now - sight.at < UNSURE_MS);
+        let sight = sight.filter(|sight| is_sure || !sight.scene.is_part);
         self.aim(now, sight.map(|sight| sight.scene));
         let mut picture = Vec::new();
-        match self.camera.as_mut().map(|(_, camera)| camera.glance(&mut picture)) {
-            Some(Glance::Moved) => {
-                self.moved_at = Some(now);
-                self.waiting.push_back((now, picture));
-            }
+        let glance = self.aimed.as_mut().map(|aimed| aimed.glance(&mut picture));
+        match glance {
+            Some(Glance::Moved) => self.waiting.push_back((now, picture)),
             Some(Glance::Refused) => self.is_refused = true,
-            Some(Glance::Over) => (self.camera, self.next) = (None, Some((None, now))),
+            Some(Glance::Over) => {
+                let rest =
+                    |aimed: Aimed<C>| (Some(aimed.scene), now + if aimed.has_given { STEADY_MS } else { AGAIN_MS });
+                self.next = self.aimed.take().map(rest);
+            }
             Some(Glance::Still) | None => {}
         }
-        let is_in_sight = self.camera.is_some() && sight.is_some_and(|sight| sight.is_in_sight);
-        let is_there = !self.is_refused && self.moved_at.is_some_and(|at| is_in_sight || now - at < STILL_MS);
-        self.tell(now, is_there);
+        // macOS has a window drawn for whoever films the screen that it is on. Where nothing moves there, nothing is missing.
+        let is_on_screen = is_sure && sight.is_some_and(|sight| sight.scene.screen.is_some());
+        let is_shown = is_on_screen && self.aimed.as_ref().is_some_and(|aimed| aimed.has_given);
+        if glance == Some(Glance::Moved) || is_shown {
+            self.seen_at = Some(now);
+        }
+        self.tell(now);
         if self.is_refused || self.gone_at.is_some_and(|at| now - at >= AWAY_MS) {
             self.end();
-        } else if self.moved_at.is_some() {
+            // Whatever comes next has nothing to do with it.
+            self.picture = None;
+        } else if self.seen_at.is_some() {
             let looked = sight.filter(|_| self.is_aimed_at_a_part()).map(|sight| sight.at - TELLS_MS);
             self.go_on(looked.unwrap_or(now));
         }
     }
 
-    /// Says when the window went out of sight, which is after its last picture, and when it is back.
-    fn tell(&mut self, now: EpochMs, is_there: bool) {
-        let Some(moved_at) = self.moved_at.filter(|_| is_there != self.gone_at.is_none()) else { return };
-        let at = if is_there { now } else { moved_at };
-        self.gone_at = (!is_there).then_some(at);
-        self.made.lock().expect("the film's lock").sights.push((at, is_there));
+    /// Says when the huddle went out of sight, and when it is back.
+    fn tell(&mut self, now: EpochMs) {
+        let Some(seen_at) = self.seen_at else { return };
+        let is_there = !self.is_refused && now - seen_at < STILL_MS;
+        if is_there == self.gone_at.is_none() {
+            return;
+        }
+        self.gone_at = (!is_there).then_some(seen_at);
+        self.made.lock().expect("the film's lock").sights.push((seen_at, is_there));
     }
 
     fn is_aimed_at_a_part(&self) -> bool {
-        self.camera.as_ref().is_some_and(|(scene, _)| scene.part.is_some())
+        self.aimed.as_ref().is_some_and(|aimed| aimed.scene.is_part)
     }
 
     /// Turns the camera to where the huddle is. Until it is there the one before goes on, unless something else may stand
     /// before that one now.
     fn aim(&mut self, now: EpochMs, scene: Option<Scene>) {
-        if self.camera.as_ref().map(|(scene, _)| *scene) == scene {
+        if self.aimed.as_ref().map(|aimed| aimed.scene) == scene {
             self.next = None;
             return;
         }
         let is_known = self.next.is_some_and(|(next, _)| next == scene);
         if !is_known {
-            let is_first = self.camera.is_none() && self.next.is_none();
+            let is_first = self.aimed.is_none() && self.next.is_none();
             self.next = Some((scene, if is_first { now } else { now + STEADY_MS }));
         }
         if self.is_aimed_at_a_part() {
-            self.camera = None;
+            self.aimed = None;
             self.waiting.clear();
         }
         if self.next.is_some_and(|(_, at)| now < at) {
             return;
         }
         self.next = Some((scene, now + AGAIN_MS));
-        self.camera = scene.and_then(|scene| Some((scene, C::aim(&scene)?)));
+        self.aimed = scene.and_then(|scene| Some(Aimed { scene, camera: C::aim(&scene)?, has_given: false }));
         self.waiting.clear();
         // A film that goes on keeps the picture it has until there is one of the other window.
         if self.film.is_none() {
-            (self.moved_at, self.picture) = (None, None);
+            (self.seen_at, self.picture) = (None, None);
         }
     }
 
@@ -339,7 +363,7 @@ mod tests {
     use std::fs;
     use std::process::Command;
 
-    use super::super::frame::{black, Area};
+    use super::super::frame::{black, Area, Screen};
     use super::*;
 
     const START: EpochMs = 1_798_036_200_000;
@@ -347,10 +371,23 @@ mod tests {
     /// How often somebody looks where the huddle is.
     const LOOK_MS: i64 = 250;
 
-    /// The huddle in a corner of Slack's large window, so far from its edge.
-    fn part(x: f64) -> Scene {
-        let window = Area { x: 40.0, y: 25.0, width: 900.0, height: 900.0 };
-        Scene::part(7, window, Area { x: window.x + x, y: 25.0, width: 500.0, height: 300.0 })
+    const SCREEN: Screen = Screen { number: 1, area: Area { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 } };
+    const WINDOW: Area = Area { x: 40.0, y: 25.0, width: 900.0, height: 800.0 };
+
+    /// A huddle with a window of its own.
+    fn whole(window: u32) -> Option<Scene> {
+        Some(Scene::new(window, WINDOW, None, &[SCREEN]))
+    }
+
+    /// The same window, put away.
+    fn away(window: u32) -> Option<Scene> {
+        Some(Scene::new(window, WINDOW, None, &[]))
+    }
+
+    /// The huddle in Slack's large window, so far from its edge.
+    fn part(x: f64) -> Option<Scene> {
+        let huddle = Area { x: WINDOW.x + x, y: WINDOW.y, width: 500.0, height: 300.0 };
+        Some(Scene::new(7, WINDOW, Some(huddle), &[SCREEN]))
     }
 
     /// What a window gives at a moment, and what was asked of it.
@@ -407,18 +444,14 @@ mod tests {
             Self { filming: Filming::new(Arc::clone(&made)), made, now: START, sight: None, looked_at: 0 }
         }
 
-        /// So many milliseconds in which the window gives this, as bright as that.
-        fn goes(&mut self, ms: i64, sight: Option<(u32, bool)>, gives: Option<Glance>, light: u8) {
-            self.shows(ms, sight.map(|(window, is_in_sight)| (Scene::whole(window), is_in_sight)), gives, light);
-        }
-
-        fn shows(&mut self, ms: i64, sight: Option<(Scene, bool)>, gives: Option<Glance>, light: u8) {
+        /// So many milliseconds in which the huddle is there and gives this, as bright as that.
+        fn goes(&mut self, ms: i64, scene: Option<Scene>, gives: Option<Glance>, light: u8) {
             desk(|desk| (desk.gives, desk.light) = (gives, light));
             let until = self.now + ms;
             while self.now < until {
                 if self.now - self.looked_at >= LOOK_MS {
                     self.looked_at = self.now;
-                    self.sight = sight.map(|(scene, is_in_sight)| Sight { at: self.now, scene, is_in_sight });
+                    self.sight = scene.map(|scene| Sight { at: self.now, scene });
                 }
                 self.filming.tend(self.now, self.sight);
                 self.now += TURN_MS;
@@ -462,83 +495,104 @@ mod tests {
         (light - expected).abs() < 5 && (count - ms * PACE / 1000).abs() <= 2
     }
 
+    /// What was aimed at, one after the other.
+    fn aimed() -> Vec<Option<Scene>> {
+        desk(|desk| desk.aimed.iter().copied().map(Some).collect())
+    }
+
     #[test]
     fn a_film_goes_on_as_long_as_the_huddle_and_changes_when_the_window_does() {
         let mut b = Bench::new();
         b.goes(2000, None, None, 0);
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(1000, whole(7), Some(Glance::Moved), 60);
         // Nothing moves in it, and it is still there.
-        b.goes(3000, Some((7, true)), Some(Glance::Still), 60);
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 180);
+        b.goes(3000, whole(7), Some(Glance::Still), 60);
+        b.goes(1000, whole(7), Some(Glance::Moved), 180);
+        assert_eq!((aimed(), b.sights()), (vec![whole(7)], vec![]));
         let films = b.films();
         assert_eq!(films.len(), 1, "{films:?}");
         let (from, to, runs) = &films[0];
-        assert!((2000..2100).contains(from) && (to - 7000).abs() < 200, "{from} {to}");
-        assert!(runs.len() == 2 && is(runs[0], 60, 4000) && is(runs[1], 180, 1000), "{runs:?}");
-        assert_eq!(desk(|desk| desk.aimed.clone()), [Scene::whole(7)]);
+        assert!((2000..2000 + LOOK_MS + 2 * TURN_MS).contains(from) && (to - 7000).abs() < 200, "{from} {to}");
+        let missing = from - 2000;
+        assert!(runs.len() == 2 && is(runs[0], 60, 4000 - missing) && is(runs[1], 180, 1000), "{runs:?}");
     }
 
     #[test]
-    fn a_window_that_slack_does_not_draw_is_out_of_sight_until_it_is_drawn_again() {
+    fn a_window_that_is_put_away_is_out_of_sight_until_it_is_back() {
         let mut b = Bench::new();
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 60);
-        // Others cover it, and a camera in it goes on.
-        b.goes(1000, Some((7, false)), Some(Glance::Moved), 60);
-        b.goes(6000, Some((7, false)), Some(Glance::Still), 60);
-        // Nothing moved in it meanwhile, so the picture there was is the right one.
-        b.goes(1000, Some((7, true)), Some(Glance::Still), 60);
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 180);
+        b.goes(1000, whole(7), Some(Glance::Moved), 60);
+        b.goes(3000, whole(7), Some(Glance::Still), 60);
+        b.goes(6000, away(7), Some(Glance::Still), 60);
+        b.goes(2000, whole(7), Some(Glance::Moved), 180);
+        assert_eq!(aimed(), [whole(7), away(7), whole(7)]);
         let sights = b.sights();
         assert_eq!(sights.iter().map(|(_, is_there)| *is_there).collect::<Vec<_>>(), [false, true], "{sights:?}");
-        assert!((sights[0].0 - 2000).abs() < 100 && (8000..8400).contains(&sights[1].0), "{sights:?}");
+        let soon = LOOK_MS + STEADY_MS + 100;
+        assert!((4000..4300).contains(&sights[0].0) && (10_000..10_000 + soon).contains(&sights[1].0), "{sights:?}");
         let films = b.films();
-        assert!(films.len() == 1 && is(films[0].2[0], 60, 9000) && is(films[0].2[1], 180, 1000), "{films:?}");
+        let back = 12_000 - sights[1].0;
+        assert!(films.len() == 1 && films[0].2.len() == 2 && is(films[0].2[1], 180, back), "{films:?}");
+    }
+
+    #[test]
+    fn one_that_slack_goes_on_drawing_out_of_sight_is_filmed_there() {
+        let mut b = Bench::new();
+        b.goes(1000, whole(7), Some(Glance::Moved), 60);
+        b.goes(4000, away(7), Some(Glance::Moved), 180);
+        assert_eq!((aimed(), b.sights()), (vec![whole(7), away(7)], vec![]));
+        let films = b.films();
+        assert!(films.len() == 1 && films[0].2.len() == 2, "{films:?}");
     }
 
     #[test]
     fn after_a_minute_out_of_sight_another_film_begins() {
         let mut b = Bench::new();
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(1000, whole(7), Some(Glance::Moved), 60);
         b.goes(4000, None, Some(Glance::Still), 60);
-        b.goes(1000, Some((8, true)), Some(Glance::Moved), 60);
+        b.goes(2000, whole(8), Some(Glance::Moved), 60);
         let away = b.now;
         b.goes(2000, None, Some(Glance::Still), 60);
-        // The hour until then is not worth a film.
+        // The minute until then is not worth a film.
         b.filming.film.as_mut().unwrap().from += AWAY_MS;
+        b.made.lock().unwrap().shown.iter_mut().for_each(|shown| shown.from += AWAY_MS);
         b.now += AWAY_MS;
         b.goes(2000, None, Some(Glance::Still), 60);
         assert!(b.filming.film.is_none());
-        b.goes(1000, Some((9, true)), Some(Glance::Moved), 180);
-        assert_eq!(desk(|desk| desk.aimed.clone()), [7, 8, 9].map(Scene::whole));
-        let sights: Vec<_> = b.sights().iter().map(|(at, is_there)| ((at + START - away) / 1000, *is_there)).collect();
-        assert_eq!(sights, [(-5, false), (-1, true), (0, false), (64, true)]);
+        b.goes(2000, part(0.0), Some(Glance::Moved), 180);
+        assert_eq!(aimed(), [whole(7), whole(8), part(0.0)]);
+        let sights: Vec<_> = b.sights().iter().map(|(at, is_there)| (at + START - away, *is_there)).collect();
+        let near = [(-6000, false), (-2000, true), (0, false), (64_000, true)];
+        let is_near = |((at, is), (near, expected)): (&(i64, bool), &(i64, bool))| {
+            is == expected && (*near - 100..near + 800).contains(at)
+        };
+        assert!(sights.len() == near.len() && sights.iter().zip(&near).all(is_near), "{sights:?}");
         let films = b.films();
-        assert!(films.len() == 2 && films[1].2.len() == 1 && is(films[1].2[0], 180, 1000), "{films:?}");
+        assert!(films.len() == 2 && films[1].2.len() == 1 && is(films[1].2[0], 180, 1300), "{films:?}");
     }
 
     #[test]
-    fn a_part_on_its_way_is_aimed_at_when_it_stands_still() {
+    fn what_is_on_its_way_is_aimed_at_when_it_stands_still() {
         let mut b = Bench::new();
-        b.shows(1000, Some((part(0.0), true)), Some(Glance::Moved), 60);
-        for step in 1..20 {
-            b.shows(TURN_MS, Some((part(f64::from(step)), true)), Some(Glance::Moved), 60);
+        b.goes(1000, part(0.0), Some(Glance::Moved), 60);
+        for step in 1..8 {
+            b.goes(LOOK_MS, part(f64::from(step)), Some(Glance::Moved), 60);
         }
-        assert_eq!(desk(|desk| desk.aimed.clone()), [part(0.0)]);
-        b.shows(1500, Some((part(19.0), true)), Some(Glance::Moved), 180);
-        assert_eq!(desk(|desk| desk.aimed.clone()), [part(0.0), part(19.0)]);
+        assert_eq!(aimed(), [part(0.0)]);
+        b.goes(1500, part(7.0), Some(Glance::Moved), 180);
+        assert_eq!(aimed(), [part(0.0), part(7.0)]);
         let films = b.films();
         assert!(films.len() == 1 && films[0].2.len() == 2, "{films:?}");
     }
 
     #[test]
     fn nothing_is_in_a_film_that_came_to_stand_where_the_huddle_was() {
-        for after in [None, Some((part(300.0), true)), Some((Scene::whole(8), true))] {
+        for after in [None, part(300.0), whole(8)] {
             let mut b = Bench::new();
-            b.shows(2000, Some((part(0.0), true)), Some(Glance::Moved), 60);
+            b.goes(2000, part(0.0), Some(Glance::Moved), 60);
             // Somebody closed it. There is a message in its place, and Slack says so late. Then nobody looks for a moment.
-            b.shows(TELLS_MS, Some((part(0.0), true)), Some(Glance::Moved), 180);
-            b.shows(LOOK_MS + 2 * TURN_MS, after, Some(Glance::Moved), 180);
-            b.shows(2000, after, Some(Glance::Moved), 100);
+            b.goes(TELLS_MS, part(0.0), Some(Glance::Moved), 180);
+            b.goes(LOOK_MS + 2 * TURN_MS, after, Some(Glance::Moved), 180);
+            b.goes(2000, after, Some(Glance::Moved), 100);
             let films = b.films();
             let lights: Vec<_> = films.iter().flat_map(|film| &film.2).map(|(light, _)| *light).collect();
             assert!(lights.iter().all(|light| (light - 180).abs() > 20), "{after:?} {films:?}");
@@ -547,32 +601,39 @@ mod tests {
     }
 
     #[test]
-    fn a_part_that_slack_says_nothing_of_is_filmed_no_longer() {
-        let mut b = Bench::new();
-        b.shows(2000, Some((part(0.0), true)), Some(Glance::Moved), 60);
-        desk(|desk| desk.light = 180);
-        for _ in 0..4000 / TURN_MS {
-            b.filming.tend(b.now, b.sight);
-            b.now += TURN_MS;
+    fn when_nobody_looks_a_part_is_filmed_no_longer_and_a_window_is() {
+        for (scene, lights) in [(part(0.0), 1), (whole(7), 2)] {
+            let mut b = Bench::new();
+            b.goes(2000, scene, Some(Glance::Moved), 60);
+            for (light, gives) in [(180, Glance::Moved), (180, Glance::Still)] {
+                desk(|desk| (desk.light, desk.gives) = (light, Some(gives)));
+                for _ in 0..4000 / TURN_MS {
+                    b.filming.tend(b.now, b.sight);
+                    b.now += TURN_MS;
+                }
+            }
+            assert!(b.filming.waiting.is_empty() && b.filming.aimed.is_some() == (lights == 2));
+            // Nobody knows whether the one that stands still is still there.
+            assert_eq!(b.sights().len(), 1, "{:?}", b.sights());
+            let films = b.films();
+            assert!(films.len() == 1 && films[0].2.len() == lights, "{films:?}");
         }
-        assert!(b.filming.waiting.is_empty() && b.filming.camera.is_none());
-        let films = b.films();
-        assert!(films.len() == 1 && films[0].2.len() == 1, "{films:?}");
     }
 
     #[test]
     fn what_cannot_be_filmed_is_tried_again_and_what_the_user_refused_is_not() {
         let mut b = Bench::new();
-        b.goes(11_000, Some((7, true)), None, 60);
-        assert_eq!(desk(|desk| desk.aimed.len()), 3, "every five seconds");
-        b.goes(6000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(11_000, whole(7), None, 60);
+        assert_eq!(aimed().len(), 3, "every five seconds");
+        b.goes(6000, whole(7), Some(Glance::Moved), 60);
         desk(|desk| desk.aimed.clear());
-        b.goes(66, Some((7, true)), Some(Glance::Over), 60);
-        b.goes(2000, Some((7, true)), Some(Glance::Moved), 60);
-        assert_eq!(desk(|desk| desk.aimed.len()), 1, "it was over by itself");
-        b.goes(66, Some((7, true)), Some(Glance::Refused), 60);
-        b.goes(9000, Some((8, true)), Some(Glance::Moved), 60);
-        assert_eq!(desk(|desk| desk.aimed.len()), 1);
+        b.goes(66, whole(7), Some(Glance::Over), 60);
+        b.goes(2000, whole(7), Some(Glance::Moved), 60);
+        assert_eq!(aimed().len(), 1, "it was over by itself");
+        b.goes(66, whole(7), Some(Glance::Refused), 60);
+        b.goes(9000, whole(8), Some(Glance::Moved), 60);
+        assert_eq!(aimed().len(), 1);
+        assert_eq!(b.sights().last().map(|(_, is_there)| *is_there), Some(false));
         let films = b.films();
         assert!(films.last().unwrap().1 < 19_500, "{films:?}");
     }
@@ -580,12 +641,13 @@ mod tests {
     #[test]
     fn after_the_computer_slept_another_film_begins() {
         let mut b = Bench::new();
-        b.goes(2000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(2000, whole(7), Some(Glance::Moved), 60);
         b.now += 3_600_000;
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(1000, whole(7), Some(Glance::Moved), 60);
         // Somebody put the clock right.
         b.now -= 1_800_000;
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 60);
+        b.looked_at = 0;
+        b.goes(1000, whole(7), Some(Glance::Moved), 60);
         let films: Vec<_> = b.films().iter().map(|(from, to, _)| (from / 100, (to - from) / 100)).collect();
         assert_eq!(films.len(), 3, "{films:?}");
         assert!(films.iter().all(|(_, length)| (9..=21).contains(length)), "{films:?}");
@@ -595,9 +657,9 @@ mod tests {
     fn an_encoder_that_gives_nothing_makes_room_for_the_other_one() {
         let mut b = Bench::new();
         b.filming.way = 0;
-        b.goes(1000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(1000, whole(7), Some(Glance::Moved), 60);
         assert_eq!(b.filming.way, 1, "there is none of the Mac's here");
-        b.goes(2000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(2000, whole(7), Some(Glance::Moved), 60);
         let films = b.films();
         assert!(films.len() == 1 && films[0].1 - films[0].0 > 1800, "{films:?}");
     }
@@ -605,9 +667,9 @@ mod tests {
     #[test]
     fn what_a_crash_leaves_of_a_film_can_be_watched() {
         let mut b = Bench::new();
-        b.goes(5000, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(5000, whole(7), Some(Glance::Moved), 60);
         thread::sleep(Duration::from_secs(2));
-        b.goes(66, Some((7, true)), Some(Glance::Moved), 60);
+        b.goes(66, whole(7), Some(Glance::Moved), 60);
         let pieces = b.made.lock().unwrap().clone();
         let (_, _, runs) = watched(&pieces.shown);
         assert_eq!(runs[0].1, 2 * WHOLE_EVERY, "all but what comes after the last whole picture");

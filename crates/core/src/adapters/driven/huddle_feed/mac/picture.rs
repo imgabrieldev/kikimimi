@@ -1,17 +1,19 @@
-//! The pictures of one of Slack's windows, as macOS draws it: also while other windows lie on top of it. macOS says in its
-//! menu bar that this app films, and the user can end it there.
+//! The pictures of one of Slack's windows. macOS draws a window for whoever films the screen that it is on, also where
+//! others cover all of it, and Slack goes on drawing in it then. Whoever films the window by itself gets nothing in that case.
+//! macOS says in its menu bar and in the window that this app films, and the user can end it there.
 
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::io::Write;
+use std::slice;
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use std::{ptr, slice};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
-use objc2_core_foundation::CFString;
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_core_video::{
     kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVPixelBuffer,
@@ -19,18 +21,18 @@ use objc2_core_video::{
     CVPixelBufferGetHeightOfPlane, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
     CVPixelBufferUnlockBaseAddress,
 };
-use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
+use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput,
-    SCStreamOutputType, SCWindow,
+    SCStreamOutputType,
 };
 
 use super::super::film::{Camera, Glance, PACE};
-use super::super::frame::{black, Cut, Drawn, Rows, Scene};
+use super::super::frame::{black, Area, Cut, Drawn, Rows, Scene};
 use crate::domain::video::Size;
 
-/// How long macOS may take to say which windows there are, and to begin.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// How long macOS may take to say which windows there are.
+const PATIENCE: Duration = Duration::from_secs(2);
 /// How many pictures macOS may have on their way at once. With fewer it leaves some out.
 const ON_THEIR_WAY: isize = 4;
 /// What macOS says when the user ended it in the menu bar, or never allowed it.
@@ -43,11 +45,23 @@ struct Shown {
     glance: Glance,
 }
 
+impl Shown {
+    /// Why is written down, if there is a place for that. Whoever holds the camera only needs to know that it is over.
+    fn end(&mut self, error: &NSError) {
+        let why = error.localizedDescription();
+        let _ = writeln!(std::io::stderr(), "The film of a huddle ended ({}): {why}", error.code());
+        self.glance = if BY_THE_USER.contains(&error.code()) { Glance::Refused } else { Glance::Over };
+    }
+}
+
 /// Films one window until it is dropped.
 pub struct Film {
     stream: Retained<SCStream>,
     shown: Arc<Mutex<Shown>>,
 }
+
+// SAFETY: a stream can be used from any thread, and what comes of it is behind a lock.
+unsafe impl Send for Film {}
 
 struct Told {
     shown: Arc<Mutex<Shown>>,
@@ -81,9 +95,7 @@ define_class!(
     unsafe impl SCStreamDelegate for Listener {
         #[unsafe(method(stream:didStopWithError:))]
         fn ends(&self, _stream: &SCStream, error: &NSError) {
-            let is_by_user = BY_THE_USER.contains(&error.code());
-            let glance = if is_by_user { Glance::Refused } else { Glance::Over };
-            self.ivars().shown.lock().expect("the picture's lock").glance = glance;
+            self.ivars().shown.lock().expect("the picture's lock").end(error);
         }
     }
 );
@@ -121,21 +133,18 @@ fn with_drawn(picture: &CVPixelBuffer, read: impl FnOnce(&Drawn) -> bool) -> boo
     is_read
 }
 
-/// macOS hands these to whichever thread it likes, and nothing in them is bound to one.
-struct Sent<T>(T);
+/// macOS hands it to whichever thread it likes.
+struct Sent(Retained<SCShareableContent>);
 
-// SAFETY: a window that ScreenCaptureKit tells of never changes, and its object can be used from any thread.
-unsafe impl<T> Send for Sent<T> {}
+// SAFETY: what ScreenCaptureKit tells of the windows and the screens never changes, and any thread can read it.
+unsafe impl Send for Sent {}
 
-/// The window with that number.
-fn window(number: u32) -> Option<Retained<SCWindow>> {
-    let (tell, told): (Sender<Option<Sent<_>>>, Receiver<_>) = channel();
+/// All windows and screens there are now.
+fn content() -> Option<Retained<SCShareableContent>> {
+    let (tell, told) = channel();
     let answered = RcBlock::new(move |content: *mut SCShareableContent, _: *mut NSError| {
         // SAFETY: it is there for as long as the block runs, or it is null.
-        let windows = unsafe { content.as_ref().map(|content| content.windows()) };
-        // SAFETY: a window can always be asked for its number.
-        let is_it = |window: &Retained<SCWindow>| unsafe { window.windowID() } == number;
-        let _ = tell.send(windows.and_then(|windows| windows.to_vec().into_iter().find(is_it)).map(Sent));
+        let _ = tell.send(unsafe { Retained::retain(content) }.map(Sent));
     });
     // SAFETY: the block is copied before this returns.
     unsafe {
@@ -143,14 +152,33 @@ fn window(number: u32) -> Option<Retained<SCWindow>> {
             true, false, &answered,
         );
     }
-    told.recv_timeout(PATIENCE).ok()?.map(|window| window.0)
+    told.recv_timeout(PATIENCE).ok()?.map(|content| content.0)
 }
 
-fn configuration(drawn: Size) -> Retained<SCStreamConfiguration> {
+/// Nothing but the huddle's window: on its screen, or by itself when it is on none.
+fn filter(scene: &Scene) -> Option<Retained<SCContentFilter>> {
+    let (content, filter) = (content()?, SCContentFilter::alloc());
+    // SAFETY: these only read what was told, and make something of it that keeps what it needs.
+    unsafe {
+        let window = content.windows().to_vec().into_iter().find(|window| window.windowID() == scene.window)?;
+        let Some(screen) = scene.screen else {
+            return Some(SCContentFilter::initWithDesktopIndependentWindow(filter, &window));
+        };
+        let display = content.displays().to_vec().into_iter().find(|display| display.displayID() == screen.number)?;
+        let windows = NSArray::from_retained_slice(&[window]);
+        Some(SCContentFilter::initWithDisplay_includingWindows(filter, &display, &windows))
+    }
+}
+
+fn configuration(scene: &Scene, drawn: Size) -> Retained<SCStreamConfiguration> {
     let interval = CMTime { value: 1, timescale: PACE as i32, flags: CMTimeFlags::Valid, epoch: 0 };
     // SAFETY: these are plain settings, and all of them are there since macOS 14.
     unsafe {
         let how = SCStreamConfiguration::new();
+        if scene.screen.is_some() {
+            let Area { x, y, width, height } = scene.drawn();
+            how.setSourceRect(CGRect { origin: CGPoint { x, y }, size: CGSize { width, height } });
+        }
         how.setWidth(drawn.width as usize);
         how.setHeight(drawn.height as usize);
         how.setMinimumFrameInterval(interval);
@@ -168,30 +196,32 @@ fn configuration(drawn: Size) -> Retained<SCStreamConfiguration> {
 
 impl Camera for Film {
     fn aim(scene: &Scene) -> Option<Self> {
-        let window = window(scene.window)?;
-        let cut = Cut::of(scene);
+        let (filter, cut) = (filter(scene)?, Cut::of(scene));
         let shown = Arc::new(Mutex::new(Shown { cut, picture: black(), glance: Glance::Still }));
         let listener = Listener::new(shown.clone());
-        let (tell, told) = channel();
+        // macOS may put a question to the user first, and nobody waits for that here.
+        let film = shown.clone();
         let begun = RcBlock::new(move |error: *mut NSError| {
-            let _ = tell.send(error.is_null());
+            // SAFETY: it is there for as long as the block runs, or it is null.
+            if let Some(error) = unsafe { error.as_ref() } {
+                film.lock().expect("the picture's lock").end(error);
+            }
         });
+        let queue = DispatchQueue::new("huddle.window", None);
         let output = ProtocolObject::from_ref(&*listener);
         // SAFETY: the stream keeps the filter, the settings and its listener for as long as it needs them, and the block is
         // copied before this returns.
         let stream = unsafe {
-            let filter = SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
+            let how = configuration(scene, cut.drawn);
             let delegate = Some(ProtocolObject::from_ref(&*listener));
-            let (stream, how) = (SCStream::alloc(), configuration(cut.drawn));
-            let stream = SCStream::initWithFilter_configuration_delegate(stream, &filter, &how, delegate);
-            let queue = DispatchQueue::new("huddle.window", None);
-            stream.addStreamOutput_type_sampleHandlerQueue_error(output, SCStreamOutputType::Screen, Some(&queue)).ok()?;
+            let stream = SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &how, delegate);
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(output, SCStreamOutputType::Screen, Some(&queue))
+                .ok()?;
             stream.startCaptureWithCompletionHandler(Some(&begun));
             stream
         };
-        let film = Self { stream, shown };
-        told.recv_timeout(PATIENCE).ok().filter(|has_begun| *has_begun)?;
-        Some(film)
+        Some(Self { stream, shown })
     }
 
     fn glance(&mut self, picture: &mut Vec<u8>) -> Glance {

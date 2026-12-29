@@ -23,21 +23,31 @@ pub struct Area {
 }
 
 impl Area {
-    /// Whether the others leave nothing of it free.
-    pub fn is_under(&self, others: &[Area]) -> bool {
-        // Their edges cut it into pieces, and each piece is under one of them from its first corner on, or under none.
-        let cuts = |from: f64, length: f64, edges: fn(&Area) -> [f64; 2]| {
-            let edges = others.iter().flat_map(edges).filter(move |edge| (from..from + length).contains(edge));
-            edges.chain([from]).collect::<Vec<_>>()
-        };
-        let across = cuts(self.x, self.width, |other| [other.x, other.x + other.width]);
-        let down = cuts(self.y, self.height, |other| [other.y, other.y + other.height]);
-        across.iter().all(|x| down.iter().all(|y| others.iter().any(|other| other.has(*x, *y))))
+    fn rounded(self) -> Self {
+        let [x, y, width, height] = [self.x, self.y, self.width, self.height].map(f64::round);
+        Self { x, y, width, height }
     }
 
-    fn has(&self, x: f64, y: f64) -> bool {
-        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+    /// What of it is in the other one.
+    fn within(self, other: Self) -> Self {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let width = (self.x + self.width).min(other.x + other.width) - x;
+        let height = (self.y + self.height).min(other.y + other.height) - y;
+        Self { x, y, width: width.max(0.0), height: height.max(0.0) }
     }
+
+    fn dots(self) -> f64 {
+        self.width * self.height
+    }
+}
+
+/// A screen of the computer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    /// macOS's number for it.
+    pub number: u32,
+    /// The part of the desktop that it shows.
+    pub area: Area,
 }
 
 /// What is filmed.
@@ -45,30 +55,41 @@ impl Area {
 pub struct Scene {
     /// macOS's number for the window.
     pub window: u32,
-    /// How large the window is and where in it the huddle, when there is something else in it too.
-    pub part: Option<(Area, Area)>,
+    /// Where on the desktop the window is, and where the huddle in it.
+    frame: Area,
+    huddle: Area,
+    /// There is something else in the window, as there is in Slack's large one.
+    pub is_part: bool,
+    /// Where the huddle is to be seen.
+    pub screen: Option<Screen>,
 }
 
 impl Scene {
-    pub fn whole(window: u32) -> Self {
-        Self { window, part: None }
+    /// `part` is the huddle's, when it has not all of the window. `screens` are those that the window is on now: none
+    /// when it is put away, or on a desktop that is not in front.
+    pub fn new(window: u32, frame: Area, part: Option<Area>, screens: &[Screen]) -> Self {
+        let (frame, is_part) = (frame.rounded(), part.is_some());
+        let huddle = part.map_or(frame, |part| part.rounded().within(frame));
+        // Some keep the windows of a desktop that is not in front in a corner of the screen, with a dot of each in sight.
+        let shows = |screen: &&Screen| huddle.within(screen.area).dots() * 2.0 > huddle.dots();
+        let screen = screens.iter().find(shows).copied();
+        let huddle = screen.map_or(huddle, |screen| huddle.within(screen.area));
+        Self { window, frame, huddle, is_part, screen }
     }
 
-    /// It stays the same one while somebody moves the window.
-    pub fn part(window: u32, frame: Area, huddle: Area) -> Self {
-        let round = |x: f64, y: f64, of: Area| {
-            let [x, y, width, height] = [x, y, of.width, of.height].map(f64::round);
-            Area { x, y, width, height }
-        };
-        let part = (round(0.0, 0.0, frame), round(huddle.x - frame.x, huddle.y - frame.y, huddle));
-        Self { window, part: Some(part) }
+    /// The part of the desktop that macOS draws for it, counted from the corner of the screen or of the window.
+    pub fn drawn(&self) -> Area {
+        match self.screen {
+            Some(Screen { area, .. }) => Area { x: self.huddle.x - area.x, y: self.huddle.y - area.y, ..self.huddle },
+            None => Area { x: 0.0, y: 0.0, ..self.frame },
+        }
     }
 }
 
-/// How a picture of the window becomes one of the film.
+/// How what macOS draws becomes a picture of the film.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cut {
-    /// How large the window has to be drawn.
+    /// How large it has to be drawn.
     pub drawn: Size,
     /// Where the huddle begins in that, and where it goes.
     from: (usize, usize),
@@ -98,16 +119,14 @@ pub fn black() -> Vec<u8> {
 
 impl Cut {
     pub fn of(scene: &Scene) -> Self {
-        // macOS puts a whole window in the middle by itself, and leaves the rest black.
-        let Some((window, huddle)) = scene.part else {
-            return Self { drawn: PICTURE, from: (0, 0), to: (0, 0), size: PICTURE };
-        };
+        // On its screen the huddle is all that is drawn. Away from it macOS only draws the whole window.
+        let Scene { frame, huddle, .. } = *scene;
+        let window = if scene.screen.is_some() { huddle } else { frame };
         let fits = |room: u32, length: f64| f64::from(room) / length.max(1.0);
         let larger = fits(PICTURE.width, huddle.width).min(fits(PICTURE.height, huddle.height));
         let larger = larger.min(LARGEST / window.width.max(1.0)).min(LARGEST / window.height.max(1.0));
         let dots = |points: f64| even((points * larger).max(0.0) as u32);
         let drawn = Size { width: dots(window.width).max(2), height: dots(window.height).max(2) };
-        // What stands out of the window, as a page that is scrolled does, is not drawn.
         let (left, top) = (dots(huddle.x - window.x).min(drawn.width), dots(huddle.y - window.y).min(drawn.height));
         let width = dots(huddle.width).min(drawn.width - left).min(PICTURE.width);
         let height = dots(huddle.height).min(drawn.height - top).min(PICTURE.height);
@@ -155,8 +174,12 @@ mod tests {
         Area { x, y, width, height }
     }
 
+    const SCREEN: Screen = Screen { number: 1, area: Area { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 } };
+    const BESIDE: Screen = Screen { number: 2, area: Area { x: 1440.0, y: -180.0, width: 1920.0, height: 1080.0 } };
+
+    /// A huddle in a large window that is on no screen.
     fn cut(window: Area, huddle: Area) -> Cut {
-        Cut::of(&Scene::part(1, window, huddle))
+        Cut::of(&Scene::new(1, window, Some(huddle), &[]))
     }
 
     fn size(width: u32, height: u32) -> Size {
@@ -189,16 +212,43 @@ mod tests {
     }
 
     #[test]
-    fn a_window_with_nothing_but_the_huddle_is_taken_as_it_is_drawn() {
-        let cut = Cut::of(&Scene { window: 1, part: None });
-        assert_eq!(cut.drawn, PICTURE);
-        let window = window(PICTURE, |x, y| ((x / 2 + y / 2) % 90) as u8);
-        let mut picture = black();
-        assert!(cut.draw(&drawn(PICTURE, &window), &mut picture));
-        for (x, y) in [(0, 0), (1919, 1079), (700, 301), (1, 1078)] {
-            let light = ((x / 2 + y / 2) % 90) as u8;
-            assert_eq!(dot(&picture, x, y), (light, light + 100), "{x} {y}");
+    fn a_window_on_a_screen_is_all_that_is_drawn_and_stands_in_the_middle() {
+        for (screens, x) in [(vec![SCREEN, BESIDE], 100.0), (vec![], 0.0)] {
+            let scene = Scene::new(1, area(100.0, 50.0, 720.0, 420.0), None, &screens);
+            assert_eq!(scene.drawn(), area(x, x / 2.0, 720.0, 420.0));
+            let cut = Cut::of(&scene);
+            assert_eq!((cut.drawn, cut.size), (size(1850, 1080), size(1850, 1080)));
+            let window = window(cut.drawn, |x, y| ((x / 2 + y / 2) % 90) as u8);
+            let mut picture = black();
+            assert!(cut.draw(&drawn(cut.drawn, &window), &mut picture));
+            for (x, y) in [(0, 0), (1849, 1079), (700, 301), (1, 1078)] {
+                let light = ((x / 2 + y / 2) % 90) as u8;
+                assert_eq!(dot(&picture, 34 + x, y), (light, light + 100), "{x} {y}");
+            }
+            for x in [33, 34 + 1850] {
+                assert_eq!(dot(&picture, x, 500), (BLACK, NO_COLOUR), "{x}");
+            }
         }
+    }
+
+    #[test]
+    fn a_part_on_a_screen_is_all_that_is_drawn() {
+        let scene =
+            Scene::new(1, area(1500.0, -80.0, 1400.0, 900.0), Some(area(1800.0, 0.0, 960.0, 500.0)), &[SCREEN, BESIDE]);
+        assert_eq!((scene.screen, scene.drawn()), (Some(BESIDE), area(360.0, 180.0, 960.0, 500.0)));
+        let cut = Cut::of(&scene);
+        assert_eq!((cut.drawn, cut.from, cut.to), (size(1920, 1000), (0, 0), (0, 40)));
+    }
+
+    #[test]
+    fn a_window_is_on_the_screen_that_has_most_of_it() {
+        let on = |x: f64| Scene::new(1, area(x, 100.0, 800.0, 600.0), None, &[SCREEN, BESIDE]);
+        let [left, right] = [on(1000.0), on(1100.0)];
+        assert_eq!((left.screen, left.drawn()), (Some(SCREEN), area(1000.0, 100.0, 440.0, 600.0)));
+        assert_eq!((right.screen, right.drawn()), (Some(BESIDE), area(0.0, 280.0, 460.0, 600.0)));
+        // Put away with a dot in sight.
+        let away = Scene::new(1, area(1439.0, 899.0, 800.0, 600.0), None, &[SCREEN]);
+        assert_eq!((away.screen, away.drawn()), (None, area(0.0, 0.0, 800.0, 600.0)));
     }
 
     #[test]
@@ -236,11 +286,11 @@ mod tests {
     fn what_stands_out_of_the_window_is_left_out() {
         let window = area(100.0, 100.0, 800.0, 600.0);
         let over = cut(window, area(500.0, 400.0, 960.0, 540.0));
-        assert_eq!((over.drawn, over.from, over.size), (size(1600, 1200), (800, 600), size(800, 600)));
+        assert_eq!((over.drawn, over.from, over.size), (size(2880, 2160), (1440, 1080), size(1440, 1080)));
         let away = cut(window, area(2000.0, 2000.0, 960.0, 540.0));
         assert_eq!(away.size, size(0, 0));
         let before = cut(window, area(0.0, 0.0, 960.0, 540.0));
-        assert_eq!((before.from, before.size), ((0, 0), size(1600, 1080)));
+        assert_eq!((before.from, before.size), ((0, 0), size(1920, 1056)));
         for cut in [over, away, before] {
             let window = super::tests::window(cut.drawn, |_, _| 90);
             assert!(cut.draw(&drawn(cut.drawn, &window), &mut black()));
@@ -263,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_window_drawn_at_another_size_is_no_picture() {
-        let cut = Cut::of(&Scene { window: 1, part: None });
+        let cut = Cut::of(&Scene::new(1, SCREEN.area, None, &[SCREEN]));
         let other = size(1280, 720);
         let window = window(other, |_, _| 90);
         let mut picture = black();
@@ -271,6 +321,6 @@ mod tests {
         assert_eq!(picture, black());
         let short = window.0[..5000].to_vec();
         let rows = |bytes| Rows { bytes, each: window.2 };
-        assert!(!cut.draw(&Drawn { size: PICTURE, light: rows(&short), colour: rows(&short) }, &mut picture));
+        assert!(!cut.draw(&Drawn { size: cut.drawn, light: rows(&short), colour: rows(&short) }, &mut picture));
     }
 }

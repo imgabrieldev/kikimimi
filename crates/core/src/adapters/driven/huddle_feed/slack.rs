@@ -183,9 +183,9 @@ impl<E: Element> Eyes<E> {
         self.known.as_ref().map(|known| known.window.clone())
     }
 
-    /// Where the last window stands that could be believed, for as long as there is somebody in it.
-    pub fn stage(&self) -> Option<&Stage<E>> {
-        self.known.as_ref()?.stage.as_ref()
+    /// Where the last window stands that could be believed. `None` when there is nobody in it.
+    pub fn stage(&self) -> Result<Option<&Stage<E>>, Unanswered> {
+        self.known.as_ref().map(|known| known.stage.as_ref()).ok_or(Unanswered)
     }
 
     /// How the windows are built, when they were read and nobody was found in them. This is told once.
@@ -691,7 +691,7 @@ mod tests {
     fn stage(slack: &Slack, window: &Fake) -> Option<Stage<Fake>> {
         let mut eyes = Eyes::new();
         slack.look(&mut eyes, &[window]);
-        eyes.stage().cloned()
+        eyes.stage().unwrap().cloned()
     }
 
     #[test]
@@ -727,15 +727,16 @@ mod tests {
         assert_eq!(stage(&slack, &slack.main_window(3)), None);
         let (window, main) = (slack.huddle([&slack.tile(TEODOR[0], TEODOR[1])]), slack.main_window(3));
         let mut eyes = Eyes::new();
+        assert_eq!(eyes.stage(), Err(Unanswered), "nobody has looked");
         slack.look(&mut eyes, &[&window]);
         // It is out of sight, and stands there all the same.
         slack.wait(SWEEP_AGAIN);
         eyes.look(&|| slack.now.get(), || None);
-        assert_eq!(eyes.stage().map(|stage| &stage.window), Some(&window));
+        assert_eq!(eyes.stage().unwrap().map(|stage| &stage.window), Some(&window));
         window.answers(Answer::IsGone);
         slack.wait(SWEEP_AGAIN);
         slack.look(&mut eyes, &[&main]);
-        assert_eq!(eyes.stage(), None);
+        assert_eq!(eyes.stage(), Ok(None));
     }
 
     #[test]

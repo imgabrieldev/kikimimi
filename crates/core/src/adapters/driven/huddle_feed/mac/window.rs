@@ -1,17 +1,22 @@
 //! Slack's windows, as macOS describes them to a program for the blind. Nothing is pressed or written in them. Slack is
 //! only told once that somebody reads, because it says nothing of its page before.
 
+use std::ffi::c_void;
+use std::mem::transmute;
 use std::path::PathBuf;
 use std::ptr::{null, NonNull};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use objc2_app_kit::NSRunningApplication;
 use objc2_application_services::{AXCopyMultipleAttributeOptions, AXError, AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType, Type};
+use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize, Type};
 use objc2_foundation::NSString;
 
+use super::super::frame::{Area, Scene};
 use super::super::outline;
 use super::super::slack::{Element, Eyes, Listed, Node, Unanswered};
+use super::desktop::{place, screens};
 use super::processes::SLACK;
 use crate::domain::huddle::Window;
 
@@ -54,6 +59,50 @@ impl Part {
         // SAFETY: the call before this one put it there.
         unsafe { answer(error, value) }
     }
+
+    /// Where on the desktop it is.
+    fn area(&self) -> Result<Option<Area>, Unanswered> {
+        let (corner, size) = (self.get("AXPosition")?, self.get("AXSize")?);
+        let (mut at, mut of) = (CGPoint::default(), CGSize::default());
+        // SAFETY: each place is one for what is asked for.
+        let is_known = unsafe {
+            put(corner, AXValueType::CGPoint, NonNull::from(&mut at).cast())
+                && put(size, AXValueType::CGSize, NonNull::from(&mut of).cast())
+        };
+        Ok(is_known.then_some(Area { x: at.x, y: at.y, width: of.width, height: of.height }))
+    }
+
+    /// The number that the rest of macOS has for a window.
+    fn number(&self) -> Option<u32> {
+        let mut number = 0;
+        // SAFETY: the element is there, and the place for the number outlives the call.
+        let error = unsafe { numbers()?(&self.0, &mut number) };
+        (error == AXError::Success).then_some(number)
+    }
+}
+
+/// `false` when the value does not hold that.
+///
+/// # Safety
+///
+/// There has to be room at `place` for what is asked for.
+unsafe fn put(value: Option<CFRetained<CFType>>, what: AXValueType, place: NonNull<c_void>) -> bool {
+    let value = value.and_then(|value| value.downcast::<AXValue>().ok());
+    // SAFETY: the caller says so.
+    value.is_some_and(|value| unsafe { value.value(what, place) })
+}
+
+type Numbers = unsafe extern "C" fn(&AXUIElement, *mut u32) -> AXError;
+
+/// What gives a window's number. No header has it, and everybody who needs one asks it. `None` on a macOS without it.
+fn numbers() -> Option<Numbers> {
+    static FOUND: OnceLock<Option<Numbers>> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // SAFETY: the name ends with a zero, and what is found is only looked at as an address.
+        let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) };
+        // SAFETY: it takes an element and a place for the number, as everybody calls it.
+        NonNull::new(found).map(|found| unsafe { transmute::<NonNull<c_void>, Numbers>(found) })
+    })
 }
 
 /// # Safety
@@ -191,6 +240,22 @@ impl Windows {
             let _ = outline::keep(&text, unknown);
         }
         window
+    }
+
+    /// Where on the desktop the huddle is that was seen last. `None` when it is in no window. Without an answer it may
+    /// still be where it was.
+    pub fn scene(&self) -> Result<Option<Scene>, Unanswered> {
+        let Some(stage) = self.eyes.stage()? else { return Ok(None) };
+        let Some((number, (frame, is_there))) = stage.window.number().and_then(|number| Some((number, place(number)?)))
+        else {
+            return Ok(None);
+        };
+        let part = stage.part.as_ref().map(Part::area).transpose()?;
+        if part == Some(None) {
+            return Ok(None);
+        }
+        let screens = if is_there { screens() } else { Vec::new() };
+        Ok(Some(Scene::new(number, frame, part.flatten(), &screens)))
     }
 
     /// Slack can have been closed and opened again since the last look.
