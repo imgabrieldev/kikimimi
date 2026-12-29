@@ -16,6 +16,9 @@ scripts/install-mac.sh
 This takes some minutes and puts `Kikimimi.app` in `/Applications`. For another build, quit the app with ⌘Q and run the
 script again. An app you built updates itself like any other, once a release has a higher version than it.
 
+Apple's transcription is only in it when your tools know macOS 26, as those of Xcode 26 do. Without them the app is
+built all the same, and does without it.
+
 ## Tests and tools
 
 ```bash
@@ -26,6 +29,7 @@ scripts/simulate.sh --dead --keep=/tmp/calls     # another, in which a camera st
 (cd page && npm run screens -- /tmp/calls)       # the app's screens over those two recordings
 scripts/video.sh /tmp/calls                      # one video of each, sent to a stand-in and measured
 scripts/huddle.sh turns.tsv /tmp/speech          # a huddle that is played to the core, written down and measured
+scripts/speech-mac.sh --test                     # the program that asks Apple's recogniser, as far as it needs none
 scripts/mac-huddle.sh /tmp/huddles               # the app beside a stand-in for Slack, on a Mac that nobody uses
 scripts/mac-update.sh /tmp/updates               # the app updates itself from a stand-in for GitHub, on such a Mac too
 scripts/linux-app.sh /tmp/calls /tmp/pictures    # the app itself on Linux over those recordings, a picture of each tab
@@ -37,7 +41,7 @@ What `turns.tsv` has is at the top of [`scripts/huddle.sh`](scripts/huddle.sh).
 
 ## What they need
 
-- All but `npm test`, `scripts/mac-update.sh` and the two for Linux need `ffmpeg`.
+- All but `npm test`, `scripts/speech-mac.sh`, `scripts/mac-update.sh` and the two for Linux need `ffmpeg`.
 - The calls and the screens need Chromium too. Where that has another name, say which:
   `CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`.
 - The two for Linux need the libraries that Tauri builds on there (WebKitGTK), Xvfb, xdotool and ImageMagick.
@@ -49,8 +53,8 @@ The first two run at every push to `main`:
 
 - [`tests.yml`](.github/workflows/tests.yml) runs the tests, the calls and the screens on Linux. It runs for every pull
   request too.
-- [`mac.yml`](.github/workflows/mac.yml) runs the tests of the core, `scripts/mac-huddle.sh` and
-  `scripts/mac-update.sh`. The Mac that nobody uses is one that GitHub lends.
+- [`mac.yml`](.github/workflows/mac.yml) runs the tests of the core, `scripts/speech-mac.sh --test`,
+  `scripts/mac-huddle.sh` and `scripts/mac-update.sh`. The Mac that nobody uses is one that GitHub lends.
 - [`release.yml`](.github/workflows/release.yml) makes a release of a tag.
 
 ## A release
