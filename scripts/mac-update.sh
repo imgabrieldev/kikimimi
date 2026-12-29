@@ -106,6 +106,15 @@ is_in_front() { [[ $(in_front) == "$1" ]]; }
 frame() {
   osascript -e 'tell application "System Events" to tell process "Kikimimi" to get {position, size} of window 1' || true
 }
+stands_at() { [[ $(frame) == "$1" ]]; }
+# Puts its window there. One that has only just come may still refuse to be put anywhere, or to say where it is.
+is_put_at() {
+  osascript -e "tell application \"System Events\" to tell process \"Kikimimi\"
+    set position of window 1 to {$1, $2}
+    set size of window 1 to {$3, $4}
+  end tell" 2>/dev/null
+  stands_at "$1, $2, $3, $4"
+}
 has_said_that_it_opened() { [[ $(cat "$data/updates/opened" 2>/dev/null) == "$1" ]]; }
 # Every other copy of the app, and what it was unpacked from. Applications has several Xcodes, which take long to go
 # through.
@@ -209,17 +218,12 @@ open -a TextEdit
 within 30 "0.5.0: another app is in front" is_in_front TextEdit
 start 0.5.0 --behind
 is_in_front TextEdit || wrong "0.5.0: $(in_front) came to the front when the app opened behind"
-osascript -e 'tell application "System Events" to tell process "Kikimimi"
-  set position of window 1 to {60, 80}
-  set size of window 1 to {900, 600}
-end tell' || wrong "0.5.0: its window could not be moved"
-was=$(frame)
-echo "0.5.0: its window is at $was"
+within 30 "0.5.0: its window stands where the user put it" is_put_at 60 80 900 600
 within 400 "0.5.0: the app is the new one" has_come 0.5.0
 within 60 "0.5.0: its window is back" has_windows 1
 sleep 5
 is_in_front TextEdit || wrong "0.5.0: $(in_front) took the keyboard from the app in front"
-[[ $(frame) == "$was" ]] || wrong "0.5.0: its window is at $(frame), and was at $was"
+within 10 "0.5.0: its window stands there again" stands_at "60, 80, 900, 600"
 check 0.5.0 0.5.0
 
 # Without its window. First whether the screens ask their first question there: an app that does not is taken for one
