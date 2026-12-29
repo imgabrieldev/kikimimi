@@ -255,7 +255,10 @@ dialog .gbtn{justify-self:end;margin:10px 12px 0}
 #huddles-steps li::before,#huddles-steps i{display:grid;place-items:center;height:24px;border-radius:50%;font-size:12.5px;font-weight:650;background:var(--raise)}
 #huddles-steps li::before{content:counter(step)}#huddles-steps .done::before{display:none}#huddles-steps i{background:var(--ok-bg);color:var(--ok-tx)}
 #huddles-steps .gbtn{display:flex;width:fit-content;margin-top:8px}#model{justify-self:stretch;background:none}
+#huddles-steps b{display:block;margin-top:8px;font-weight:600;color:var(--tx)}
+/* one line above the rest of a screen, with what can be done about it */
 .oncall{display:flex;align-items:center;gap:16px;margin-top:24px;padding:14px 22px;color:var(--tx2)}.oncall .btn{margin-left:auto}
+html.nw .oncall{margin-top:18px;padding-bottom:14px}#pictures{gap:8px}#pictures p{flex:1;min-width:0;text-wrap:pretty}#pictures .gbtn{margin-left:8px}
 #join{padding-bottom:18px}#join .line select{flex:1 1 200px}#agenda #join{grid-column:1/-1}
 /* Whatever sticks out of these is cut off, the ring around what has the keyboard too. */
 .m small select:focus-visible,.accs :focus-visible{outline-offset:-2px}

@@ -148,7 +148,7 @@ async function play(recordings, file, echo = "0") {
     if (notice?.kind === "words" && notice.words.is === "failed") console.log(line);
   }));
   const given = "given";
-  tell({ slack: { slack: true, sound: given, microphone: given, names: given } });
+  tell({ slack: { slack: true, sound: given, microphone: given, names: given, picture: given } });
   tell({ question: { number: 1, what: "settings" } });
   await listens;
   const start = Date.now(), closed = turns.find(({ who }) => who === UNSEEN)?.from ?? Infinity;

@@ -1,14 +1,14 @@
-// The huddles of Slack, which runs them in an app of its own. Kikimimi listens to it from the outside. Here is how that
-// stands: what the user has to allow first, the model that writes down what was said, and the card in the settings that
-// has both.
+// The huddles of Slack, which runs them in an app of its own. Kikimimi listens to it and films it from the outside. Here
+// is how that stands: what the user has to allow first, the model that writes down what was said, the card in the
+// settings that has both, and the line on the home screen for whoever has everything but the pictures.
 import { ask } from './bridge.js';
 import { t } from './language.js';
-import { inTurn, write } from './parts.js';
+import { inTurn, toSettings, write } from './parts.js';
 import { fill } from './video.js';
 import { $, el, ICON, inWords, weight } from './words.js';
 
 /** What the app last said of them, and what this card asks of the settings: whether the user wants them recorded. */
-export const huddles = { known: false, can: false, slack: false, sound: 'unknown', microphone: 'unknown', names: 'unknown', words: { is: 'ready' }, wanted: () => true };
+export const huddles = { known: false, can: false, slack: false, sound: 'unknown', microphone: 'unknown', names: 'unknown', picture: 'unknown', words: { is: 'ready' }, wanted: () => true };
 
 /** Reads it again, draws it, and lets the other screens know. */
 export const readHuddles = inTurn(async () => {
@@ -16,7 +16,7 @@ export const readHuddles = inTurn(async () => {
   showHuddles();
 });
 export function showHuddles() {
-  drawCard();
+  drawCard(); drawLine();
   document.dispatchEvent(new Event('huddles'));
 }
 
@@ -28,14 +28,17 @@ export const isOfHuddle = (id) => id.endsWith(CODE);
 /** Whether the app they run in is on this computer, and can be heard there. */
 export const isHere = () => huddles.slack;
 const isGiven = (need) => huddles[need] === 'given';
+/** Whether a huddle is all there but for its pictures, without which it is recorded just as well. */
+const hasTheRest = () => ['sound', 'microphone', 'names'].every(isGiven);
 /** Whether nothing is left to allow. */
-export const isSetUp = () => ['sound', 'microphone', 'names'].every(isGiven);
+export const isSetUp = () => hasTheRest() && isGiven('picture');
 /** How it is, under Slack's name, and whether it goes wrong that way. */
 export function huddlesAre() {
   if (!huddles.wanted()) return [t('Huddles are not recorded'), false];
   if (!isGiven('sound') || !isGiven('microphone')) return [t('Huddles are not set up yet'), false];
   if (!isGiven('names')) return [t('Huddles are recorded without names'), true];
-  return huddles.words.is === 'failed' ? [t('Huddles are recorded, but not written down'), true] : [t('Huddles are recorded'), false];
+  if (huddles.words.is === 'failed') return [t('Huddles are recorded, but not written down'), true];
+  return [isGiven('picture') ? t('Huddles are recorded') : t('Huddles are recorded without pictures'), false];
 }
 /** What Slack has where an account has its face. */
 export function huddleFace() {
@@ -53,17 +56,18 @@ export function writing({ is, share }) {
 
 // ---- the card
 function drawCard() {
-  const { known, can } = huddles, on = huddles.wanted(), ready = isSetUp();
+  const { known, can } = huddles, on = huddles.wanted();
   $('huddles-here').hidden = !isHere(); $('huddles-not').hidden = !known || isHere();
   write($('huddles-not'), can ? t('Slack’s app is not on this computer. A huddle in a browser is not recorded.') : t('For this the Mac needs macOS 14.2 or a newer one.'));
   $('huddles-on').setAttribute('aria-checked', String(on));
-  $('huddles-steps').hidden = !on || ready; $('huddles-ready').hidden = !on || !ready;
+  $('huddles-steps').hidden = !on || isSetUp(); $('huddles-ready').hidden = !on || !hasTheRest();
   for (const step of $('huddles-steps').children) {
-    const { need } = step.dataset, done = isGiven(need), allow = step.querySelector('button');
+    const leave = huddles[step.dataset.need], done = leave === 'given', allow = step.querySelector('button');
     step.classList.toggle('done', done);
-    step.querySelector('[role=img]').hidden = !done; allow.hidden = done;
-    write(allow, huddles[need] === 'refused' ? t('Open System Settings') : t('Allow'));
+    step.querySelector('[role=img]').hidden = !done; allow.hidden = done || leave === 'after_reopening';
+    write(allow, leave === 'refused' ? t('Open System Settings') : t('Allow'));
   }
+  $('reopen').hidden = huddles.picture !== 'after_reopening';
   drawModel(on);
 }
 /** What writes them down is fetched once, and is said here until it is there. */
@@ -80,3 +84,15 @@ $('model-again').addEventListener('click', () => { ask('fetch-again').catch(() =
 const LOOK_EVERY = 2000;
 window.addEventListener('focus', () => { readHuddles(); });
 setInterval(() => { if (document.body.dataset.tab === 'settings' && isHere() && !isSetUp()) readHuddles(); }, LOOK_EVERY);
+
+// ---- the line on the home screen
+// Whoever allowed the rest has no reason to look in the settings, where the pictures are one step more. This tells them, and
+// tells them once: it is gone for good when they close it, and when they allow the pictures, whatever macOS does later.
+const TOLD = 'told of the pictures of huddles';
+const haveTold = () => window.localStorage.setItem(TOLD, 'yes');
+function drawLine() {
+  if (isGiven('picture') || huddles.picture === 'after_reopening') haveTold();
+  $('pictures').hidden = !isHere() || !huddles.wanted() || !hasTheRest() || window.localStorage.getItem(TOLD) !== null;
+}
+$('pictures-set-up').addEventListener('click', () => toSettings('huddles-card'));
+$('pictures-no').addEventListener('click', () => { haveTold(); drawLine(); });

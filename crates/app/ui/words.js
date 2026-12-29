@@ -30,6 +30,7 @@ export const ICON = {
   trash: I('<path d="M4 6h12M8 6V4.25h4V6M5.5 6l.75 10.25h7.5L14.5 6M8.5 9v4.5M11.5 9v4.5"/>'),
   screen: I('<rect x="2.75" y="4" width="14.5" height="10" rx="1.8"/><path d="M7 17h6M10 14v3"/>'),
   plus: I('<path d="M10 4.5v11M4.5 10h11"/>'),
+  close: I('<path d="m5.75 5.75 8.5 8.5M14.25 5.75l-8.5 8.5"/>'),
   huddle: I('<path d="M3.75 12.5V10a6.25 6.25 0 0 1 12.5 0v2.5"/><rect x="2.75" y="11" width="3.75" height="5.5" rx="1.5"/><rect x="13.5" y="11" width="3.75" height="5.5" rx="1.5"/>'),
 };
 

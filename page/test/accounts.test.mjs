@@ -24,7 +24,7 @@ const answers = {
   recording: { recording: { duration: 25 * MINUTE, problems: [], tracks: [], tiles: [] }, transcript: { lines: [] }, files: [], deliveries: [] },
   sending: { can_make: true, channels: [], meetings: [] },
   drives: [],
-  huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "given", words: { is: "ready", megabytes: 0 } },
+  huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "given", picture: "given", words: { is: "ready", megabytes: 0 } },
   accounts: book([HOME]),
   agenda: read(daily),
 };
