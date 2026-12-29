@@ -437,6 +437,8 @@ mod tests {
         gives: Option<Glance>,
         light: u8,
         aimed: Vec<Scene>,
+        /// How often it was asked for a picture.
+        asked: usize,
     }
 
     thread_local! {
@@ -465,6 +467,7 @@ mod tests {
         fn glance(&mut self, picture: &mut Vec<u8>) -> Glance {
             desk(|desk| {
                 let light = desk.light;
+                desk.asked += 1;
                 *picture = black();
                 picture[..(PICTURE.width * PICTURE.height) as usize].fill(light);
                 desk.gives.unwrap_or(Glance::Over)
@@ -527,7 +530,7 @@ mod tests {
 
         /// As if it had gone out of sight a minute before it did.
         fn is_long_away(&mut self) {
-            *self.filming.gone_at.as_mut().unwrap() -= AWAY_MS;
+            *self.filming.gone_at.as_mut().unwrap() -= 60_000;
         }
 
         /// When the window went out of sight, and when it was back.
@@ -595,14 +598,15 @@ mod tests {
         b.goes(1000, whole(7), Some(Glance::Moved), 60);
         b.goes(3000, whole(7), Some(Glance::Still), 60);
         b.goes(3000, away(7), Some(Glance::Still), 60);
+        // It is on the screen again, and there is no picture of it yet.
+        b.goes(1000, whole(7), Some(Glance::Still), 60);
         b.goes(2000, whole(7), Some(Glance::Moved), 180);
         assert_eq!(aimed(), [whole(7), away(7), whole(7)]);
         let sights = b.sights();
         assert_eq!(sights.iter().map(|(_, is_there)| *is_there).collect::<Vec<_>>(), [false, true], "{sights:?}");
-        let soon = LOOK_MS + STEADY_MS + 100;
-        assert!((4000..4300).contains(&sights[0].0) && (7000..7000 + soon).contains(&sights[1].0), "{sights:?}");
+        assert!((4000..4300).contains(&sights[0].0) && (8000..8100).contains(&sights[1].0), "{sights:?}");
         let films = b.films();
-        let back = 9000 - sights[1].0;
+        let back = 10_000 - sights[1].0;
         assert!(films.len() == 1 && films[0].2.len() == 2 && is(films[0].2[1], 180, back), "{films:?}");
     }
 
@@ -770,6 +774,8 @@ mod tests {
         b.goes(3000, whole(7), Some(Glance::Moved), 60);
         b.goes(3000, whole(7), Some(Glance::Moved), 180);
         assert_eq!(b.filming.film.as_ref().unwrap().waiting(), b.filming.film.as_ref().unwrap().pictures);
+        let asked = desk(|desk| desk.asked);
+        assert!(asked < 60, "the camera was asked {asked} times in six seconds");
         fs::write(begins, "").unwrap();
         let films = b.films();
         let [(_, _, runs)] = &films[..] else { panic!("{films:?}") };

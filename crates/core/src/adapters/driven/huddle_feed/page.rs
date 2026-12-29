@@ -1,11 +1,28 @@
 //! Slack's page rests while nobody can see its window, and what the system says of it stays as it was: whoever spoke at
 //! that moment goes on speaking, and nobody else ever does. So nobody is taken to speak there until something changes.
 
+use super::frame::Scene;
+use super::slack::Unanswered;
 use crate::domain::huddle::{Tile, Window};
 use crate::domain::EpochMs;
 
 /// A page that goes out of sight may draw once more, and one that is back takes a moment to draw what is so by now.
 const DRAWS_MS: i64 = 1_000;
+
+/// Whether Slack draws the page where its window is. It goes on in one that is filmed, also where others cover it.
+pub fn is_drawn(
+    scene: Result<Option<Scene>, Unanswered>,
+    is_filmed: bool,
+    is_covered: impl Fn(&Scene) -> bool,
+) -> bool {
+    match scene {
+        Ok(Some(scene)) => scene.screen.is_some() && (is_filmed || !is_covered(&scene)),
+        // It is put away.
+        Ok(None) => false,
+        // It may still be where it was.
+        Err(Unanswered) => true,
+    }
+}
 
 /// The page with the huddle, from one look to the next.
 #[derive(Default)]
@@ -47,9 +64,29 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
+    use super::super::frame::{Area, Screen};
     use super::*;
 
     const START: EpochMs = 1_798_036_200_000;
+
+    #[test]
+    fn a_page_is_drawn_where_somebody_sees_or_films_it() {
+        let area = Area { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
+        let on = |screens: &[Screen]| Ok(Some(Scene::new(7, area, None, screens)));
+        let here = on(&[Screen { number: 1, area }]);
+        // What macOS says of its window, whether it is filmed, whether others cover it, and whether it is drawn.
+        let all = [
+            (here, false, false, true),
+            (here, false, true, false),
+            (here, true, true, true),
+            (on(&[]), true, false, false),
+            (Ok(None), true, false, false),
+            (Err(Unanswered), false, true, true),
+        ];
+        for (scene, is_filmed, is_covered, expected) in all {
+            assert_eq!(is_drawn(scene, is_filmed, |_| is_covered), expected, "{scene:?} {is_filmed} {is_covered}");
+        }
+    }
 
     /// Who the page says speaks, out of Ana and Bia, and who is taken to: each so many milliseconds after the beginning.
     fn taken(looks: &[(i64, bool, &str)]) -> Vec<String> {

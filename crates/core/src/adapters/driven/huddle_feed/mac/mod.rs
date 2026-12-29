@@ -28,7 +28,7 @@ use self::recording::{Place, Recording};
 use self::tap::Taps;
 use self::window::Windows;
 use super::film::Sight;
-use super::frame::Scene;
+use super::page::is_drawn;
 use crate::adapters::driven::clock::SystemClock;
 use crate::domain::huddle::{Caught, Sighting, Window};
 use crate::ports::driven::clock::Clock;
@@ -63,9 +63,7 @@ impl MacHuddles {
         if let (true, Ok(scene)) = (is_filmed, scene) {
             *self.place.lock().expect("the place's lock") = scene.map(|scene| Sight { at, scene });
         }
-        // Slack goes on drawing in a window that is filmed, also where others cover it.
-        let is_drawn = |scene: Scene| scene.screen.is_some() && (is_filmed || !is_covered(&scene));
-        let is_in_sight = scene.ok().flatten().is_none_or(is_drawn);
+        let is_in_sight = is_drawn(scene, is_filmed, is_covered);
         window.map(|window| windows.page.shows(window, is_in_sight, at))
     }
 

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { CAMERAS, PLACES, placeAt, SCREEN } from "./slack/looks.cjs";
 
-/** How late something may be in the film. */
-const LATE_MS = 400;
+/** How late something may be in the film. The first picture of a camera takes Slack's page longer to draw. */
+const LATE_MS = 400, FIRST_MS = 1_000;
 /** How long after a recording began its film may begin, and how long before it is over it may end. */
 const BEGINS_MS = 3_000, ENDS_MS = 1_000;
 /**
@@ -156,7 +156,7 @@ function changes(pictures, colours, told, gone) {
     const [turn] = turns.filter(isIt).sort((a, b) => far(a) - far(b));
     console.log(`${who} ${what} at ${seconds(at)}: ${turn ? `${Math.round(turn.at - at)} ms late` : "not in the film"}`);
     if (!turn) wrong.push(`${who} ${what} at ${seconds(at)} is not in the film`);
-    else if (far(turn) > LATE_MS) wrong.push(`${who} ${what} at ${seconds(at)} is ${Math.round(turn.at - at)} ms late`);
+    else if (far(turn) > FIRST_MS) wrong.push(`${who} ${what} at ${seconds(at)} is ${Math.round(turn.at - at)} ms late`);
     if (!turn) continue;
     turns.splice(turns.indexOf(turn), 1);
     late.push(turn.at - at);

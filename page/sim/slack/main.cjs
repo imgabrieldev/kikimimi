@@ -30,6 +30,10 @@ const [file, another] = process.argv.slice(-2);
 const { title, isInside, wait, shows } = require(file);
 const passed = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000));
 const soon = (what) => Promise.race([what, passed(PATIENCE_S).then(() => Promise.reject(new Error("it did not come")))]);
+/** Electron's own events for a window that is put away come late or not at all on a Mac that is busy. */
+const until = async (is) => {
+  while (!is()) await passed(0.05);
+};
 
 /** What the user does with the window that the huddle is in. Each gives when that was. */
 const WINDOW = (window) => {
@@ -55,15 +59,14 @@ const WINDOW = (window) => {
       return at;
     },
     async minimised() {
-      const [at, is] = [Date.now(), once(window, "minimize")];
+      const at = Date.now();
       window.minimize();
-      await soon(is);
+      await soon(until(() => window.isMinimized()));
       return at;
     },
     async back() {
-      const is = once(window, "restore");
       window.restore();
-      await soon(is);
+      await soon(until(() => !window.isMinimized()));
       return Date.now();
     },
     moves() {

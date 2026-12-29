@@ -73,6 +73,12 @@ impl Part {
         Ok(is_known.then_some(Area { x: at.x, y: at.y, width: of.width, height: of.height }))
     }
 
+    /// Whether a window lies in the Dock. The rest of macOS can go on for seconds as if it were on a screen.
+    fn is_minimised(&self) -> Result<bool, Unanswered> {
+        let value = self.get("AXMinimized")?;
+        Ok(value.is_some_and(|value| value.downcast_ref::<CFBoolean>().is_some_and(CFBoolean::as_bool)))
+    }
+
     /// The number that the rest of macOS has for a window.
     fn number(&self) -> Option<u32> {
         let mut number = 0;
@@ -244,10 +250,12 @@ impl Windows {
         window
     }
 
-    /// Where on the desktop the huddle is that was seen last. `None` when it is in no window. Without an answer it may
-    /// still be where it was.
+    /// Where on the desktop the huddle is that was seen last. `None` when it is in no window, or in one that is put away.
     pub fn scene(&self) -> Result<Option<Scene>, Unanswered> {
         let Some(stage) = self.eyes.stage()? else { return Ok(None) };
+        if stage.window.is_minimised()? {
+            return Ok(None);
+        }
         let Some((number, (frame, is_there))) = stage.window.number().and_then(|number| Some((number, place(number)?)))
         else {
             return Ok(None);
