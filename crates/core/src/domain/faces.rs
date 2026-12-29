@@ -511,8 +511,9 @@ mod tests {
         let all = in_call(&events, &lines);
         assert_eq!(here(&all), [("Outros", vec![(5000, 20_000), (40_000, 45_000)]), ("Ana", vec![(20_000, 40_000)])]);
         assert_eq!(speaks(&all)[0].1, [(5000, 8000), (40_000, 45_000)]);
-        assert_eq!(in_call(&events, &lines[1..2]).len(), 1, "one more than there were");
-        assert_eq!(in_call(&events[1..], &[(5000, 8000, "Others")]).len(), 1, "in the other language too");
+        for name in ["Outros", "Others"] {
+            assert_eq!(here(&in_call(&events, &[(30_000, 31_000, name)])), here(&all)[1..], "one more than there were");
+        }
     }
 
     #[test]

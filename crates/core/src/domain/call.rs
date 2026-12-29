@@ -399,6 +399,18 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_meet_ends_in_another_way_is_the_same_one() {
+        let talk = talk()
+            .says("Ana Lima", 1_000, "O painel novo já saiu?", "O painel novo já saiu")
+            .says("Bia Costa", 2_600, "Terminei.", "Terminar")
+            .says("Ana Lima", 3_000, "Que bom, eu aviso o cliente.", "Que bom eu aviso o cliente");
+        assert_eq!(
+            talk.told(),
+            ["Ana Lima: O painel novo já saiu?", "Bia Costa: Terminei.", "Ana Lima: Que bom, eu aviso o cliente."]
+        );
+    }
+
+    #[test]
     fn one_long_word_is_of_whoever_says_the_words_around_it() {
         // Meet writes the number down in another way, and nothing while it is read out.
         let number = Word { start: 1_900, end: 7_900, text: "11987654321,".into() };
@@ -472,11 +484,11 @@ mod tests {
             .has_tile("Você")
             .has_tile("Ana Lima")
             .heard(1_000, "Bom dia, Davi.")
-            .heard_of_the_user(1_400, "Bom dia, Ana.")
+            .heard_of_the_user(1_400, "Bom dia.")
             .heard(60_000, "Vamos começar?");
         assert_eq!(
             talk.told(),
-            ["Ana Lima: Bom dia, Davi.", "Davi Melo: Bom dia, Ana.", "Ana Lima: Vamos começar?"],
+            ["Ana Lima: Bom dia, Davi.", "Davi Melo: Bom dia.", "Ana Lima: Vamos começar?"],
             "without a single caption, and so without a word on whether the user was silent"
         );
     }
