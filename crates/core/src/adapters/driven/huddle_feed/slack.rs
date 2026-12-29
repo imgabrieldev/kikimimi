@@ -680,6 +680,10 @@ mod tests {
         large.child(0).child(0).0.node.borrow_mut().children.push(card.clone());
         let small = slack.part("AXWindow", [&slack.part("AXButton", [])]);
         let mut eyes = Eyes::new();
+        let early = Listed { windows: vec![large.clone(), small.clone()], is_settled: false };
+        eyes.look(&|| slack.now.get(), || Some(early));
+        assert_eq!(eyes.unknown(), [""; 0], "there may be more in them a moment later");
+        slack.wait(SWEEP_AGAIN);
         slack.look(&mut eyes, &[&large, &small]);
         let told = ["0: AXGroup .p-huddle_card\n1 in 0: AXButton .c-button\n", "0: AXWindow\n1 in 0: AXButton\n"];
         assert_eq!(eyes.unknown(), told, "of the large one only what has to do with huddles");
@@ -689,9 +693,6 @@ mod tests {
         slack.wait(SWEEP_AGAIN);
         slack.look(&mut eyes, &[&large, &slack.huddle([&slack.tile(TEODOR[0], TEODOR[1])])]);
         assert_eq!(eyes.unknown(), [""; 0], "somebody was found");
-        slack.wait(SWEEP_AGAIN);
-        eyes.look(&|| slack.now.get(), || Some(Listed { windows: vec![small], is_settled: false }));
-        assert_eq!(eyes.unknown(), [""; 0], "there may be more in it a moment later");
     }
 
     #[test]

@@ -35,12 +35,23 @@ const yesterday = now - 24 * 60 * MINUTE;
 const again = [];
 const every = globalThis.setInterval;
 globalThis.setInterval = (act, ms) => { again.push(act); return every(act, ms); };
-await import(new URL("app.js", UI));
 
 const $ = (selector) => document.querySelector(selector);
 const words = (e) => e.textContent.replace(/\s+/g, " ").trim();
 const text = (selector) => words($(selector));
 const settled = () => new Promise((done) => setTimeout(done, 20));
+/** Who stands beside the screens when the app tells of huddles before it says what the settings are. */
+let early;
+const { settings } = answers;
+answers.settings = async () => {
+  answers.settings = settings;
+  window.__shell.on({ kind: "huddles" });
+  await settled();
+  early = [...document.querySelectorAll("#side b")].map(words);
+  return settings;
+};
+await import(new URL("app.js", UI));
+
 /** What can be seen of a tab when it is in front, whichever is. */
 const inSight = (selector) => [...document.querySelectorAll(selector)].filter((e) => !e.closest("[hidden]:not(section)"));
 const buttons = (selector) => inSight(`${selector} button`).map(words);
@@ -346,6 +357,10 @@ it("lists the accounts beside the screens, and goes to where they are changed", 
   assert.deepEqual([...document.querySelectorAll("#side .ac")].map(row), [["Bia Souza", "bia@example.com"], ["Bia Souza", "Desconectada"], ["Conta do Google", "Google"], ["Slack", "Huddles são gravados"]]);
   $("#side .ac").click();
   assert.equal(document.body.dataset.tab, "settings");
+});
+
+it("has Slack beside the accounts before it knows the settings, since huddles are recorded unless somebody says no", () => {
+  assert.deepEqual(early, ["Bia Souza", "Slack"]);
 });
 
 it("says how each account is, and what can be done", async () => {

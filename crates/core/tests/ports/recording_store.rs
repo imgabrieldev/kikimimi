@@ -236,6 +236,21 @@ fn the_text_and_the_words_do_not_get_into_each_others_way() {
 }
 
 #[test]
+fn one_that_is_saved_while_it_changes_keeps_what_was_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FolderRecordingStore::open(dir.path()).unwrap();
+    let one = recording("aaa-aaaa-aaa", 0);
+    store.create(&one).unwrap();
+    let called = |i: u8| Recording { title: format!("Weekly {i}"), ..one.clone() };
+    let longer = |recording: &mut Recording| recording.duration += 1;
+    std::thread::scope(|scope| {
+        scope.spawn(|| (1..=25).for_each(|i| store.save(&called(i)).unwrap()));
+        scope.spawn(|| (1..=25).for_each(|_| store.change(&one.id, &longer).map(|_| ()).unwrap()));
+    });
+    assert_eq!(store.load(&one.id).unwrap().title, "Weekly 25");
+}
+
+#[test]
 fn one_that_is_deleted_while_it_changes_does_not_come_back() {
     let dir = tempfile::tempdir().unwrap();
     let store = FolderRecordingStore::open(dir.path()).unwrap();

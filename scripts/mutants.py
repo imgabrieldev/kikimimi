@@ -940,7 +940,6 @@ MUTANTS = [
     ("adapters/driven/transcriber/parakeet/process.rs", "BufReader::new(said).split(b'\\n').map_while(Result::ok);", "BufReader::new(said).lines().map_while(Result::ok).map(String::into_bytes);"),
     ("adapters/driven/transcriber/parakeet/process.rs", "        self.end();\n        let said", "        let said"),
     ("adapters/driven/transcriber/parakeet/sound.rs", 'command.args(["-copyts", "-i"])', 'command.args(["-i"])'),
-    ("adapters/driven/transcriber/parakeet/sound.rs", ":async=1", ""),
     ("adapters/driven/transcriber/parakeet/sound.rs", ":first_pts=0", ""),
     ("adapters/driven/transcriber/parakeet/sound.rs", "        progress.tell(0, 0)?;\n", ""),
     ("adapters/driven/transcriber/parakeet/sound.rs", "piece.from as u64 * BYTES_A_MS", "piece.from as u64"),

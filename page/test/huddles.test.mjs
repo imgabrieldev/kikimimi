@@ -93,6 +93,7 @@ const open = async (one, more) => {
   $("#days .rc").click();
   await settled();
 };
+const byItself = count("huddles");
 await tab("settings");
 const before = [$("#side .slack"), $("#accounts .slack"), $("#huddles-not").hidden, $("#huddles-here").hidden];
 answers.huddles = SET_UP;
@@ -111,7 +112,8 @@ beforeEach(async () => {
 });
 
 // ---- Slack among the accounts
-it("says nothing of Slack before it knows how it is with its huddles", () => {
+it("asks by itself how it is with Slack's huddles, and says nothing of Slack before it knows", () => {
+  assert.equal(byItself, 1, "before anybody goes to the settings");
   assert.deepEqual([before, after], [[null, null, true, true], "SlackHuddles são gravados"]);
 });
 
