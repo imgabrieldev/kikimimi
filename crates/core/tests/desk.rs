@@ -32,6 +32,7 @@ use recorder_core::domain::pages::Page;
 use recorder_core::domain::recording::{Recording, RecordingId, RecordingState, Track};
 use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::speech::{Speech, Word};
+use recorder_core::domain::transcript::{Line, Transcript};
 use recorder_core::ports::driven::huddle_feed::{Access, HuddleFeed, Leave, Need};
 use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
@@ -1183,6 +1184,20 @@ fn a_call_is_told_to_the_screens_and_ends_in_the_list() {
     assert_ne!(b.ask("disconnect-agenda", Value::Null).unwrap()["from"], "calendar");
     b.ask("page-for-key", json!({ "service": "slack" })).unwrap();
     assert!(b.told.lock().unwrap().iter().any(|what| what["shown"].is_string()));
+}
+
+#[test]
+fn what_is_copied_has_the_name_that_the_user_goes_by_now() {
+    let store = MemoryRecordingStore::default();
+    let mut old = Recording::begin(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), "Weekly".into(), T0);
+    old.state = RecordingState::Finished;
+    store.create(&old).unwrap();
+    let line = Line { start: 0, end: 900, speaker: "You".into(), is_self: true, text: "Oi.".into() };
+    store.save_transcript(&old.id, &Transcript { lines: vec![line] }).unwrap();
+    let b = bench(store);
+    b.ask("save-settings", json!({ "own_name": "Davi", "record_automatically": true, "backup_folder": "" })).unwrap();
+    let copied = b.ask("text", json!({ "id": old.id })).unwrap();
+    assert!(copied.as_str().is_some_and(|all| all.contains("**Davi**")), "{copied}");
 }
 
 #[test]

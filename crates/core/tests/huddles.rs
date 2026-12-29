@@ -129,9 +129,9 @@ fn it_is_recorded_from_its_first_second_until_it_was_seen_last() {
     let tracks: Vec<_> = recording.tracks.iter().map(|track| (track.file_name(), track.offset, track.side())).collect();
     assert_eq!(tracks, [("others.pcm".into(), 0, Some(Side::Others)), ("own.pcm".into(), 0, Some(Side::User))]);
     for (track, loud) in recording.tracks.iter().zip([5, 7]) {
-        // Both go on until it is sure that it is over, fifteen seconds later.
-        assert_eq!(runs(&b.samples(&id, &track.file_name())), [(loud, 74_000)]);
-        assert_eq!((track.bytes, track.end), (148_000, 74 * SECOND));
+        // Both go on until it is sure that it is over, five seconds later.
+        assert_eq!(runs(&b.samples(&id, &track.file_name())), [(loud, 64_000)]);
+        assert_eq!((track.bytes, track.end), (128_000, 64 * SECOND));
     }
     assert_eq!(b.catalog.list().unwrap()[0].id, id);
 }
@@ -245,8 +245,8 @@ fn what_was_lost_is_there_as_silence_and_after_a_long_time_in_another_file() {
     assert_eq!(tracks, [("others", 0), ("own", 0), ("own.2", 50 * SECOND)]);
     assert_eq!(runs(&b.samples(&recording.id, "own.pcm")), [(7, 10_000), (0, 4000), (7, 6000)]);
     assert_eq!(recording.tracks[1].end, 20 * SECOND);
-    assert_eq!(runs(&b.samples(&recording.id, "own.2.pcm")), [(7, 25_000)]);
-    assert_eq!(runs(&b.samples(&recording.id, "others.pcm")), [(5, 75_000)], "the others lose nothing by it");
+    assert_eq!(runs(&b.samples(&recording.id, "own.2.pcm")), [(7, 15_000)]);
+    assert_eq!(runs(&b.samples(&recording.id, "others.pcm")), [(5, 65_000)], "the others lose nothing by it");
     assert_eq!(recording.problems, [] as [&str; 0]);
 }
 

@@ -223,7 +223,7 @@ fn what_slack_did_not_show_the_user_saying_is_told_and_stays_here() {
 fn it_is_told_when_no_word_was_heard_of_others_who_were_shown_speaking() {
     let of_the_user = MemoryTranscriber::hearing(Speech { others: vec![], user: said(12_000, "Bom dia, Ana.") });
     let b = bench_with(of_the_user);
-    let speaks_until = |id: &RecordingId, from: i64, to: i64| {
+    let speaks_until = |b: &Bench, id: &RecordingId, from: i64, to: i64| {
         for (at, speaks) in [(from, true), (to, false)] {
             let tiles = vec![Tile { name: "Ana".into(), is_user: false, speaks }];
             let window = Some(Window { title: String::new(), tiles });
@@ -233,8 +233,8 @@ fn it_is_told_when_no_word_was_heard_of_others_who_were_shown_speaking() {
         }
     };
     let (short, long) = (b.huddle(0, true).id, b.huddle(60, true).id);
-    speaks_until(&short, 20_000, 25_000);
-    speaks_until(&long, 20_000, 26_000);
+    speaks_until(&b, &short, 20_000, 25_000);
+    speaks_until(&b, &long, 20_000, 26_000);
     let problems = |id: &RecordingId| {
         order(b.store.as_ref(), id).unwrap();
         b.write(id, Portuguese).unwrap();
@@ -246,6 +246,7 @@ fn it_is_told_when_no_word_was_heard_of_others_who_were_shown_speaking() {
     assert_eq!(problems(&long).len(), 2, "and it is told once");
     let heard = bench();
     let id = heard.huddle(0, true).id;
+    speaks_until(&heard, &id, 20_000, 26_000);
     heard.write(&id, Portuguese).unwrap();
     assert_eq!(heard.store.load(&id).unwrap().problems, [] as [&str; 0]);
 }

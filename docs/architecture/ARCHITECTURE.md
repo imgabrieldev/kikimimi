@@ -266,11 +266,14 @@ The port is `HuddleFeed`, and it only says what it sees. When a huddle has begun
 are rules of the core (`domain/huddle_watch.rs`), told without a Mac (D5). No single sign is enough: Slack keeps the
 microphone long after some huddles, plays music to who waits alone, and plays a video that somebody sent. Somebody else
 in the window is a huddle at once. Where the windows cannot be read, 20 seconds of listening and playing are one. Where
-they can and have none, that takes five minutes, which is longer than a video that somebody sent. No window says that a
-huddle is over: whoever closes the huddle's window stays in it, and the system lists only the windows of the desktop in
-sight. So where nobody can be seen, one that is sure goes on for as long as Slack plays. Whoever is muted may have no
-microphone open. A huddle is recorded from the first sign on, so that its beginning is there, and what was none after
-all is thrown away.
+they can and have none, that takes five minutes, which is longer than a video that somebody sent.
+
+When the user leaves, Slack lets go of the microphone and of everybody in its window at once, and goes on playing
+nothing for some ten seconds. So the two together are the end, once they have lasted five seconds. The window alone says
+nothing: whoever closes it stays in the huddle, and the system lists only the windows of the desktop in sight. Where it
+went without the microphone, one that is sure goes on for as long as Slack plays, and it has 15 seconds to come back
+after that. Whoever is muted may have no microphone open. A huddle is recorded from the first sign on, so that its
+beginning is there, and what was none after all is thrown away.
 
 [hex](https://github.com/anomalyco/hex) is a free program that does this. What is known here of macOS's sound and of
 Slack's window was learned from its code, and it is not used itself. It would be a second program to install, to set up
@@ -385,9 +388,10 @@ The app is in daily use, on real calls. What was measured was measured in the si
       Two tiles with that name do not tell: nobody has seen yet what Meet writes on the user's own shared screen.
 - [ ] The adapters for Discord and Slack are tested against servers that answer as their documentation says, and not
       against the services themselves.
-- [ ] **No real huddle was recorded yet.** At every push the app records one on a Mac that GitHub lends, in a stand-in
-      for Slack where a computer's voice reads what each one says (`scripts/mac-huddle.sh`). What Slack's own window
-      looks like, and when Slack listens and plays, was read in the code of others.
+- [ ] **The cameras and the shared screens of a huddle are not recorded.** It has its sound and its words.
+- [ ] Real huddles were recorded with one other person, and not yet with more. At every push the app records one of three
+      on a Mac that GitHub lends, in a stand-in for Slack where a computer's voice reads what each one says
+      (`scripts/mac-huddle.sh`).
 - [ ] **On macOS 26 a second or two of the others can be missing**, each time that the sound system stumbles and the tap
       falls silent. Without headphones the microphone hears those words, and then they stand under the user's name. On
       borrowed Macs, which are virtual, it happens about once a minute. How often it does on a real one is not known.
@@ -405,9 +409,10 @@ The app is in daily use, on real calls. What was measured was measured in the si
       speaks, a third of those words stands as the user's.
 - [ ] What the user plays in Slack during a huddle, a voice message or a clip, is on the others' side of the sound. Its
       words stand as said by them, and leave with what is sent.
-- [ ] Two huddles with less than 15 seconds between them are one recording. So are two with less than a minute, when
-      Slack keeps the microphone meanwhile and its window cannot be read or has the user alone in it. A video that Slack
-      plays right after a huddle is part of it, and nobody saw yet whether Slack always stops playing when one is over.
+- [ ] Two huddles with less than five seconds between them are one recording, and with less than 15 where nobody was in
+      sight before. So are two with less than a minute, when Slack keeps the microphone meanwhile and its window cannot be
+      read or has the user alone in it. One whose window was closed for some time before the user left it goes on until
+      Slack plays nothing any more, and a video that Slack plays right after it is part of it.
 - [ ] The two looks and the two languages are tested in Chromium. On a Mac, where the window has to pass the choice on
       to its pages, both looks were seen, and only in English.
 - [ ] Whether macOS asks before the app writes in Downloads was not seen. The app has the words for the question, and

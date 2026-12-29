@@ -472,6 +472,15 @@ mod tests {
     }
 
     #[test]
+    fn who_was_heard_a_while_ago_leaves_a_tap_no_more_time_for_whoever_is_shown_now() {
+        let mut side = Side::new(OTHERS);
+        side.turns(5.0, Some("a"), true, Sound);
+        side.turns(10.0, Some("a"), true, Zeros);
+        side.turns(11.0, Some("a"), Busy::Speaks, Zeros);
+        assert_eq!(side.opened(), at([0.0, 10.5]), "nobody was shown as speaking at 9.5");
+    }
+
+    #[test]
     fn a_long_silence_leaves_no_pause_for_whoever_speaks_after_it() {
         let mut side = Side::new(OTHERS);
         side.turns(106.0, Some("a"), true, Zeros);

@@ -65,11 +65,19 @@ pub struct Window {
 
 impl Window {
     /// The channel or the person a huddle is with, out of "Huddle: #deploy - Acme - Slack". The word before it is in the
-    /// language of Slack. Empty for a window that says something else, as Slack's own does while the huddle is in it.
+    /// language of Slack. It can be missing, and then it is the people in it that make the window one of a huddle. Empty for
+    /// one that says something else, as Slack's own does while the huddle is in it: "deploy (Channel) - Acme - Slack".
     pub fn subject(&self) -> &str {
         let (kind, rest) = self.title.split_once(": ").unwrap_or_default();
         let is_one_word = !kind.is_empty() && kind.chars().all(char::is_alphabetic);
-        rest.split(" - ").next().filter(|_| is_one_word).unwrap_or_default().trim()
+        let mut parts = if is_one_word { rest } else { &self.title }.split(" - ");
+        let first = parts.next().unwrap_or_default().trim();
+        let is_told = is_one_word || !self.tiles.is_empty() && !first.ends_with(')') && parts.nth(1) == Some("Slack");
+        if is_told {
+            first
+        } else {
+            ""
+        }
     }
 
     /// Somebody other than the user is shown as speaking, so there is something to hear.
@@ -253,6 +261,20 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(Window { title: title.into(), tiles: Vec::new() }.subject(), subject, "{title}");
+        }
+        for (title, subject) in [
+            ("Ana Lima - Acme - Slack", "Ana Lima"),
+            ("deploy - Acme - Slack", "deploy"),
+            ("Huddle: Bia - Acme - Slack", "Bia"),
+            ("deploy (Channel) - Acme - Slack", ""),
+            ("Huddle mini window", ""),
+            ("Ana Lima - Slack", ""),
+            ("Ana Lima - Acme - Browser", ""),
+            ("", ""),
+        ] {
+            let tiles = vec![Tile { name: "Ana".into(), is_user: false, speaks: false }];
+            assert_eq!(Window { title: title.into(), tiles }.subject(), subject, "{title}");
+            assert_eq!(Window { title: "Ana Lima - Acme - Slack".into(), tiles: Vec::new() }.subject(), "");
         }
     }
 

@@ -6,6 +6,11 @@ use super::EpochMs;
 
 /// How long the signs of a huddle can be away without it being over: Slack was opened again, or the network was gone.
 const AWAY_MS: i64 = 15_000;
+/// The same when Slack let go of the microphone and of everybody in sight at once, which is what it does when the user
+/// leaves. It goes on playing nothing for some ten seconds after that.
+const LEFT_MS: i64 = 5_000;
+/// How long the one can go before the other for both to have gone at once.
+const AT_ONCE_MS: i64 = 5_000;
 /// The same while Slack still has the microphone, or shows the user alone in there. Somebody may come back.
 const NEARLY_AWAY_MS: i64 = 60_000;
 /// How long the sound alone has to go on for it to be a huddle, when nobody can be seen in it.
@@ -64,6 +69,10 @@ fn shows_none(seen: &Sighting) -> bool {
     seen.window.as_ref().is_some_and(|window| window.tiles.is_empty() && window.subject().is_empty())
 }
 
+fn shows_somebody(seen: &Sighting) -> bool {
+    seen.window.as_ref().is_some_and(|window| !window.tiles.is_empty())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Huddle {
     since: EpochMs,
@@ -71,9 +80,38 @@ struct Huddle {
     last: EpochMs,
     /// When Slack's windows had none last, or when it began.
     none_at: EpochMs,
+    /// When somebody was in sight in it last, be it the user alone.
+    seen_at: Option<EpochMs>,
+    /// When Slack had the microphone last, or when it began.
+    listened_at: EpochMs,
     is_sure: bool,
     /// The user did not say that they want no recording of it.
     is_wanted: bool,
+}
+
+impl Huddle {
+    fn begun(at: EpochMs) -> Self {
+        Self { since: at, last: at, none_at: at, seen_at: None, listened_at: at, is_sure: false, is_wanted: true }
+    }
+
+    fn see(&mut self, t: EpochMs, seen: &Sighting) {
+        if shows_none(seen) {
+            self.none_at = t;
+        }
+        if shows_somebody(seen) {
+            self.seen_at = Some(t);
+        }
+        if seen.microphone {
+            self.listened_at = t;
+        }
+    }
+
+    /// Whether the user went out of it. Whoever only closes its window has the microphone in it for longer, or had none
+    /// before, and then it goes on for as long as it plays.
+    fn is_left(&self, seen: &Sighting) -> bool {
+        let is_at_once = self.seen_at.is_some_and(|at| (self.listened_at - at).abs() < AT_ONCE_MS);
+        is_at_once && !seen.microphone && !shows_somebody(seen)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -105,14 +143,14 @@ impl HuddleWatch {
         let sign = sign(seen);
         // Whoever says that there is one may be muted, and then it only plays.
         if self.now.is_none() && (sign >= Sign::Sounds || is_said && sign == Sign::Plays) {
-            self.now = Some(Huddle { since: t, last: t, none_at: t, is_sure: false, is_wanted: true });
+            self.now = Some(Huddle::begun(t));
             signals.push(HuddleSignal::Began);
         }
         let Some(huddle) = &mut self.now else { return signals };
-        if shows_none(seen) {
-            huddle.none_at = t;
-        }
+        huddle.see(t, seen);
+        let is_left = huddle.is_left(seen);
         let is_there = match sign {
+            _ if is_left => false,
             Sign::Nothing => false,
             Sign::Plays => huddle.is_sure || !huddle.is_wanted,
             // Whoever wants no recording of it is still in it when they are alone there for a while. Without a window it may
@@ -126,6 +164,7 @@ impl HuddleWatch {
         let lasts = huddle.last - huddle.none_at >= SURE_MS || huddle.last - huddle.since >= SURE_ALL_THE_SAME_MS;
         let patience = match sign {
             _ if huddle.is_wanted && !huddle.is_sure => NOTHING_MS,
+            _ if is_left => LEFT_MS,
             Sign::Nearly => NEARLY_AWAY_MS,
             _ => AWAY_MS,
         };
@@ -217,8 +256,31 @@ mod tests {
     fn it_begins_with_company_and_ends_when_it_was_last_seen() {
         assert_eq!(
             told(&[(3000, nothing()), (60_000, company()), (40_000, nothing())]),
-            [(3000, Began), (3000, Sure), (62_000 + AWAY_MS, Over { at: 62_000 })]
+            [(3000, Began), (3000, Sure), (62_000 + LEFT_MS, Over { at: 62_000 })]
         );
+    }
+
+    #[test]
+    fn it_ends_as_one_did_in_slack() {
+        // Somebody left one on a real Mac: the microphone and the window were gone at once, and the rest came later.
+        let left = [(1000, seen(false, true, None)), (11_000, seen(false, true, Some(&[]))), (60_000, nothing())];
+        let all =
+            [&[(1000, sounds_of_something()), (1000, seen(false, true, Some(&[]))), (92_000, company())], &left[..]];
+        let end = Over { at: 93_000 };
+        assert_eq!(told(&all.concat()), [(0, Began), (2000, Sure), (93_000 + LEFT_MS, end)]);
+        // Whoever stopped its recording before that is out of it as soon, and the next one is another.
+        let mut watch = HuddleWatch::default();
+        heard(&mut watch, 0, &[(30_000, company())]);
+        watch.leave_it();
+        heard(&mut watch, 30_000, &[(LEFT_MS, left[1].1.clone())]);
+        assert!(!watch.is_on());
+    }
+
+    #[test]
+    fn a_window_that_cannot_be_read_for_a_moment_ends_nothing() {
+        let blind = seen(false, true, None);
+        assert_eq!(told(&[(30_000, company()), (LEFT_MS - 1000, blind.clone()), (30_000, company())]).len(), 2);
+        assert_eq!(told(&[(30_000, company()), (LEFT_MS, blind), (30_000, company())]).len(), 5);
     }
 
     #[test]
@@ -261,9 +323,13 @@ mod tests {
 
     #[test]
     fn a_huddle_goes_on_without_its_window_for_as_long_as_slack_plays() {
-        // The user closed it, and is muted or not.
+        // The user closed it, and has the microphone in it for some time after that, or had none for some time before.
+        let without = seen(false, true, Some(&[true, false]));
         for later in [sounds_of_something(), seen(false, true, Some(&[])), seen(false, true, None)] {
-            assert_eq!(told(&[(30_000, company()), (600_000, later)]).len(), 2);
+            for between in [sounds_of_something(), without.clone()] {
+                let all = [(30_000, company()), (AT_ONCE_MS, between), (600_000, later.clone())];
+                assert_eq!(told(&all).len(), 2, "{all:?}");
+            }
         }
         let end = told(&[(30_000, company()), (60_000, seen(true, false, Some(&[])))]);
         assert_eq!(end[2..], [(29_000 + AWAY_MS, Over { at: 29_000 })], "it plays nothing any more");
@@ -303,8 +369,9 @@ mod tests {
 
     #[test]
     fn a_connection_that_comes_back_is_the_same_huddle() {
-        assert_eq!(told(&[(30_000, company()), (AWAY_MS - 1000, nothing()), (30_000, company())]).len(), 2);
-        assert_eq!(told(&[(30_000, company()), (AWAY_MS, nothing()), (30_000, company())]).len(), 5);
+        // Nobody saw who was in it, so nobody can tell that they are gone.
+        assert_eq!(told(&[(30_000, sounds()), (AWAY_MS - 1000, nothing()), (30_000, company())]).len(), 2);
+        assert_eq!(told(&[(30_000, sounds()), (AWAY_MS, nothing()), (30_000, company())]).len(), 5);
         assert_eq!(told(&[(30_000, company()), (NEARLY_AWAY_MS - 1000, alone()), (30_000, company())]).len(), 2);
         assert_eq!(told(&[(30_000, company()), (NEARLY_AWAY_MS, alone()), (30_000, company())]).len(), 5);
     }
@@ -356,11 +423,11 @@ mod tests {
         let mut watch = HuddleWatch::default();
         heard(&mut watch, 0, &[(30_000, company())]);
         watch.leave_it();
-        assert_eq!(heard(&mut watch, 30_000, &[(60_000, company()), (AWAY_MS - 1000, nothing())]), []);
+        assert_eq!(heard(&mut watch, 30_000, &[(60_000, company()), (LEFT_MS - 1000, nothing())]), []);
         assert!(watch.is_on(), "the user is still in it");
-        assert_eq!(heard(&mut watch, 104_000, &[(2000, company()), (AWAY_MS, nothing())]), []);
+        assert_eq!(heard(&mut watch, 94_000, &[(2000, company()), (LEFT_MS, nothing())]), []);
         assert!(!watch.is_on());
-        assert_eq!(heard(&mut watch, 121_000, &[(1000, company())]), [(121_000, Began), (121_000, Sure)]);
+        assert_eq!(heard(&mut watch, 101_000, &[(1000, company())]), [(101_000, Began), (101_000, Sure)]);
     }
 
     #[test]
