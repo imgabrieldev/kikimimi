@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::{show_again, transcript_of};
 use crate::domain::export::told;
+use crate::domain::faces::{self, Face};
 use crate::domain::language::Language;
 use crate::domain::meeting::MeetingCode;
 use crate::domain::message::{file_name, who_recorded};
@@ -27,6 +28,12 @@ pub struct Opened {
 
 pub fn open(store: &dyn RecordingStore, id: &RecordingId) -> Result<Opened, StorageError> {
     Ok(Opened { recording: store.load(id)?, transcript: transcript_of(store, id)? })
+}
+
+/// Everybody who was in it, and when each of them spoke.
+pub fn faces(store: &dyn RecordingStore, opened: &Opened, own_name: &str) -> Result<Vec<Face>, StorageError> {
+    let events = store.events(&opened.recording.id)?;
+    Ok(faces::faces(&opened.recording, &events, &opened.transcript, own_name))
 }
 
 /// The transcript, to paste somewhere else. Like all that leaves the computer it has only what the others heard.

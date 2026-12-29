@@ -2,6 +2,7 @@
 
 use super::transcript_of;
 use crate::domain::export::told;
+use crate::domain::faces::faces;
 use crate::domain::language::Language;
 use crate::domain::message::{details, file_name, headline, moment, which, who_recorded, Part};
 use crate::domain::outbox::{Channel, Progress, Trouble};
@@ -56,6 +57,7 @@ pub fn send(ports: &SendPorts, errand: &Errand, tell: Tell) -> Result<(), Messen
     let events = ports.store.events(errand.id).map_err(unread)?;
     let own_voice = own_voice(&recording, &events, &transcript);
     let transcript = heard_by_all(&recording, &events, transcript);
+    let faces = faces(&recording, &events, &transcript, errand.own_name);
     let transcript = transcript.told_by(who_recorded(errand.own_name, errand.language));
     let offset = ports.clock.local_offset(recording.started_at);
     let when = moment(&recording, offset, errand.language);
@@ -82,11 +84,13 @@ pub fn send(ports: &SendPorts, errand: &Errand, tell: Tell) -> Result<(), Messen
                 let order = VideoOrder {
                     recording: &recording,
                     own_name: errand.own_name,
+                    faces: &faces,
                     when: &when,
                     own_voice: &own_voice,
                     plan: &plan,
                 };
-                ports.maker.make(&order, &|share| tell(News::Making(share))).map_err(|error| match error {
+                let made = ports.maker.make(&order, &|share| tell(News::Making(share)));
+                made.map(|made| made.files).map_err(|error| match error {
                     VideoError::Failed(why) => why.into(),
                     VideoError::Stopped => MessengerError::Stopped,
                 })?

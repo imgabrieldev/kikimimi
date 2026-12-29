@@ -1,7 +1,7 @@
 //! The app without its window: a call and the screens' questions over standard input and output, one JSON a line. The
 //! simulated call uses it. It is all of the first account.
 //!
-//! In: `{"event": …}`, `{"piece": {"track", "seq", "data"}}`, `{"lost": null}`,
+//! In: `{"event": …}`, `{"piece": {"track", "seq", "data"}}`, `{"portrait": {"name", "data"}}`, `{"lost": null}` and
 //! `{"question": {"number", "what", "data"}}`. Of Slack, for which there is a stand-in: `{"slack": …}` with what the user
 //! allows, `{"look": …}` with how it is now, `{"heard": {"side", "at", "rate", "data"}}`, and `{"speech": …}` with the words
 //! that are found in it later. `{"release": …}` is a version of the app that is out now.
@@ -38,6 +38,10 @@ enum Said {
     Piece {
         track: String,
         seq: u64,
+        data: String,
+    },
+    Portrait {
+        name: String,
         data: String,
     },
     Lost(()),
@@ -121,6 +125,7 @@ pub fn run(desk: Arc<Desk>, stand_ins: &StandIns, input: impl BufRead) -> Result
             Said::Piece { track, seq, data } => {
                 desk.piece(AccountId::FIRST, &track, seq, &decoded(data)?);
             }
+            Said::Portrait { name, data } => desk.portrait(AccountId::FIRST, &name, &decoded(data)?),
             Said::Lost(()) => desk.page_lost(AccountId::FIRST),
             Said::Question { number, what, data } => {
                 let answer = desk.ask(&what, &data).unwrap_or_else(|| Err(format!("nobody answers {what}")));

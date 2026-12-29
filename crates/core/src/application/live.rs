@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::finish::Unfinished;
 use crate::domain::feed::{is_track_name, FeedEvent};
 use crate::domain::meeting::{title_from_page, MeetingCode};
+use crate::domain::portrait::portrait;
 use crate::domain::presence::{CallPresence, CallSignal, Reading};
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::schedule::{meeting_for, ScheduledMeeting};
@@ -79,6 +80,7 @@ pub struct LiveRecorder {
     presence: CallPresence,
     page_title: String,
     agenda: Vec<ScheduledMeeting>,
+    account_name: String,
     live: Option<Live>,
     /// The user stopped the recording of this call: it does not start again by itself.
     stopped_by_user: bool,
@@ -93,6 +95,7 @@ impl LiveRecorder {
             presence: CallPresence::default(),
             page_title: String::new(),
             agenda: Vec::new(),
+            account_name: String::new(),
             live: None,
             stopped_by_user: false,
             unfinished: Unfinished::default(),
@@ -113,6 +116,11 @@ impl LiveRecorder {
 
     pub fn set_agenda(&mut self, agenda: Vec<ScheduledMeeting>) {
         self.agenda = agenda;
+    }
+
+    /// Whose account the call is taken with.
+    pub fn set_account(&mut self, name: String) {
+        self.account_name = name;
     }
 
     pub fn in_call(&self) -> bool {
@@ -173,6 +181,18 @@ impl LiveRecorder {
         let written = live.take_piece(self.ports.store.as_ref(), track, seq, bytes, now);
         self.settle(written, &mut notices);
         notices
+    }
+
+    /// The picture of somebody who has no camera on. One that cannot be kept is not missed: there are initials for
+    /// that.
+    pub fn portrait(&mut self, name: &str, picture: &[u8]) {
+        let Some(live) = self.live.as_mut() else { return };
+        let Some(portrait) = portrait(&live.recording.portraits, name, picture) else { return };
+        let store = self.ports.store.as_ref();
+        if store.save_portrait(&live.recording.id, &portrait, picture).is_ok() {
+            live.recording.portraits.push(portrait);
+            let _ = store.save(&live.recording);
+        }
     }
 
     /// Once a second, whatever the page is doing.
@@ -266,7 +286,7 @@ impl LiveRecorder {
     fn begin(&mut self, code: MeetingCode, at: EpochMs, notices: &mut Vec<Notice>) {
         let scheduled = meeting_for(&self.agenda, &code, at).map(|m| m.title.clone());
         let title = scheduled.unwrap_or_else(|| title_from_page(&self.page_title, &code));
-        let recording = Recording::begin(code, title, at);
+        let recording = Recording { account_name: self.account_name.clone(), ..Recording::begin(code, title, at) };
         if let Err(error) = self.ports.store.create(&recording) {
             notices.push(Notice::Failed { id: None, what: error.to_string() });
             return;

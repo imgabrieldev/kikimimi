@@ -4,5 +4,5 @@
   "webviews": ["account-*", "sign-in-*"],
   "local": false,
   "remote": { "urls": ["https://meet.google.com/*"] },
-  "permissions": ["allow-feed-event", "allow-feed-piece"]
+  "permissions": ["allow-feed-event", "allow-feed-piece", "allow-feed-portrait"]
 }

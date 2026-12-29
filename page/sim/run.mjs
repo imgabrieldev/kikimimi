@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright-core";
 import { measure } from "./measure.mjs";
+import { DUDA, PORTRAIT } from "./script.ts";
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, "").split("=")).map(([k, v]) => [k, v ?? true]));
 const here = new URL(".", import.meta.url);
@@ -29,14 +30,19 @@ const browser = await chromium.launch({
 });
 const context = await browser.newContext();
 await context.route("**/*", (route) => {
-  const { hostname, pathname } = new URL(route.request().url());
+  const { origin, hostname, pathname } = new URL(route.request().url());
+  if (origin === new URL(DUDA.portrait).origin) {
+    // As Google's server does: any page may show it, and Meet's may read it.
+    const headers = { "access-control-allow-origin": "https://meet.google.com" };
+    const picture = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="rgb(${PORTRAIT})"/></svg>`;
+    return route.fulfill({ headers, contentType: "image/svg+xml", body: picture });
+  }
   if (hostname !== "meet.google.com") return route.abort();
   if (pathname === "/sim.js") return route.fulfill({ contentType: "text/javascript", body: sim });
   return route.fulfill({ contentType: "text/html", body: html });
 });
-await context.exposeFunction("simInvoke", (command, payload) =>
-  say(command === "feed_event" ? { event: payload.event } : { piece: payload }),
-);
+const SAYS = { feed_event: ({ event }) => ({ event }), feed_piece: (piece) => ({ piece }), feed_portrait: (portrait) => ({ portrait }) };
+await context.exposeFunction("simInvoke", (command, payload) => say(SAYS[command](payload)));
 await context.addInitScript("window.__TAURI_INTERNALS__ = { invoke: (c, p) => window.simInvoke(c, p) };");
 if (args.dead)
   await context.addInitScript(() => {

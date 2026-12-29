@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { ANA, BIA, CAIO, FLASH_EVERY_MS, FLASH_MS, LOOKS, ME, SAID, STEPS } from "./script.ts";
+import { ANA, BIA, CAIO, DUDA, FLASH_EVERY_MS, FLASH_MS, LOOKS, ME, PORTRAIT, SAID, STEPS } from "./script.ts";
 
 const run = promisify(execFile);
 const decode = async (args) => (await run("ffmpeg", ["-v", "error", ...args, "-"], { encoding: "buffer", maxBuffer: 1 << 30 })).stdout;
@@ -67,6 +67,19 @@ export async function measure(folder, joinedAt, hadDeadRecorder) {
   const read = lines.map((l) => `${l.speaker}: ${l.text}`);
   console.log(read.map((l, i) => `  ${(lines[i].start / 1000).toFixed(1)} ${l}`).join("\n"));
   expect(JSON.stringify(said) === JSON.stringify(read), `the transcript should be ${JSON.stringify(said)}`);
+
+  const events = (await readFile(join(folder, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  const gone = events.filter((event) => event.kind === "tile_gone").map((event) => [event.participant, event.t - joinedAt]);
+  const left = [[BIA.id, seatAt], [DUDA.id, STEPS.find((s) => s.do === "gone").at]];
+  const isTold = left.every(([who, at], i) => gone[i]?.[0] === who && Math.abs(gone[i][1] - at) < 1500);
+  expect(gone.length === left.length && isTold, `the tiles that went: ${JSON.stringify(gone)}`);
+  const [kept, ...more] = recording.portraits;
+  expect(kept?.name === DUDA.name && more.length === 0, `the pictures kept: ${JSON.stringify(recording.portraits)}`);
+  if (kept !== undefined) {
+    const pixels = await decode(["-i", join(folder, kept.file), "-f", "rawvideo", "-pix_fmt", "rgb24"]);
+    const isTheirs = PORTRAIT.every((color, i) => Math.abs(color - pixels[i]) < 12);
+    expect(pixels.length === 256 * 256 * 3 && isTheirs, `the picture has ${pixels.length} bytes and begins with ${[...pixels.subarray(0, 3)]}`);
+  }
 
   const file = (track) => join(folder, `${track.name}.${track.mime.includes("webm") ? "webm" : "mp4"}`);
   const sound = recording.tracks.find((t) => t.media === "sound");

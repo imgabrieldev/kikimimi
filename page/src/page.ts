@@ -4,7 +4,8 @@ import { cardOf, hasCards, isHome, readAgenda } from "./meet/agenda.ts";
 import { CaptionReader, findRegion, setHidden } from "./meet/captions.ts";
 import { chooseLanguage } from "./meet/captionLanguage.ts";
 import { CaptionsSwitch } from "./meet/captionsSwitch.ts";
-import { InCall, meetingCode, readAccount, readMuted, readTiles } from "./meet/call.ts";
+import { InCall, meetingCode, readAccount, readMuted, readTiles, type Tile } from "./meet/call.ts";
+import { readPortrait } from "./meet/portrait.ts";
 
 /** What the recorder of one call does for the page. */
 export interface Recorder {
@@ -27,6 +28,8 @@ const LANGUAGE_TRIES = 3;
 const EMPTY_MS = 10_000;
 /** How long the first page has to show the card of a meeting to join. */
 const JOIN_MS = 30_000;
+/** Meet takes tiles out of its page and puts them back. One that is away for longer than this is gone. */
+const GONE_MS = 5_000;
 const JOINING = "recorder-joining";
 
 /** Meet's page: it looks once a second, tells the app what changed, and records when the app asks. */
@@ -35,6 +38,7 @@ export class MeetPage {
   readonly #app: App;
   readonly #connections: Pick<Connections, "connected" | "any">;
   readonly #makeRecorder: (onBeat: () => void) => Recorder;
+  readonly #readPortrait: typeof readPortrait;
   readonly #inCall = new InCall();
   readonly #captions = new CaptionReader();
   readonly #observer: MutationObserver;
@@ -44,6 +48,10 @@ export class MeetPage {
   #recorderWork: Promise<void> = Promise.resolve();
   /** What the app was last told of each thing, so that it hears only what changed. */
   #told = new Map<string, string>();
+  /** When each tile that the app knows of was last in the page. */
+  #lastSeen = new Map<string, number>();
+  /** The picture that each name had at the last look. */
+  #portraits = new Map<string, string>();
   #lastPresence = 0;
   #lastLook = 0;
   #lastCaptions = 0;
@@ -61,11 +69,13 @@ export class MeetPage {
     connections: Pick<Connections, "connected" | "any">,
     makeRecorder: (onBeat: () => void) => Recorder,
     Observer: typeof MutationObserver = MutationObserver,
+    portrait: typeof readPortrait = readPortrait,
   ) {
     this.#document = document;
     this.#app = app;
     this.#connections = connections;
     this.#makeRecorder = makeRecorder;
+    this.#readPortrait = portrait;
     this.#captionsSwitch = new CaptionsSwitch(document);
     this.#observer = new Observer(() => this.#onCaptions());
   }
@@ -75,6 +85,8 @@ export class MeetPage {
     this.#recorderWork = this.#recorderWork.then(() => {
       if (this.#recorder !== null) return;
       this.#told.clear();
+      this.#lastSeen.clear();
+      this.#portraits.clear();
       this.#captions.forget();
       this.#captionsSwitch = new CaptionsSwitch(this.#document);
       try {
@@ -224,13 +236,50 @@ export class MeetPage {
   }
 
   #readPeople(now: number, recorder: Recorder): void {
-    for (const { participant, name, picture } of readTiles(this.#document)) {
+    const tiles = readTiles(this.#document);
+    for (const { participant, name, picture } of tiles) {
+      this.#lastSeen.set(participant, now);
       const track = recorder.fileOf(picture);
       if (name === "" && track === undefined) continue;
       this.#tellOnce(`tile ${participant}`, { kind: "tile", t: now, participant, name, ...(track === undefined ? {} : { track }) });
     }
+    this.#tellGone(now, tiles.length === 0);
+    this.#keepPortraits(tiles);
     // Unknown is told too. The toolbar hides, the user mutes with the keyboard, and what was read last is not so any more.
     this.#tellOnce("microphone", { kind: "microphone", t: now, muted: readMuted(this.#document) });
+  }
+
+  /**
+   * A page without a single tile shows something else, or the user is on the way out. Nobody left for that, and they
+   * need not come back all at once.
+   */
+  #tellGone(now: number, hasNone: boolean): void {
+    for (const [participant, seen] of this.#lastSeen) {
+      if (hasNone) this.#lastSeen.set(participant, now);
+      else if (now - seen < GONE_MS) continue;
+      // Whoever comes back is told again.
+      else if (this.#told.delete(`tile ${participant}`)) this.#tell({ kind: "tile_gone", t: seen, participant });
+    }
+  }
+
+  /**
+   * Once for each name, and only a picture that stays with it: a tile that changes hands has one's name over another's.
+   */
+  #keepPortraits(tiles: Tile[]): void {
+    const before = this.#portraits;
+    this.#portraits = new Map();
+    for (const { name, portrait } of tiles) {
+      if (name === "" || portrait === null) continue;
+      this.#portraits.set(name, portrait);
+      if (before.get(name) === portrait && this.#changed(`portrait ${name}`, "asked")) void this.#keepPortrait(name, portrait);
+    }
+  }
+
+  /** Whoever has none has their initials, so nobody hears of one that could not be had. */
+  async #keepPortrait(name: string, address: string): Promise<void> {
+    try {
+      await this.#app.portrait(name, await this.#readPortrait(this.#document, address));
+    } catch {}
   }
 
   /** `true` when it was news. */

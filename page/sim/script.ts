@@ -4,6 +4,10 @@ import type { Person } from "./meet.ts";
 export const ANA: Person = { id: "spaces/sim/devices/2", name: "Ana Lima" };
 export const BIA: Person = { id: "spaces/sim/devices/3", name: "Bia" };
 export const CAIO: Person = { id: "spaces/sim/devices/4", name: "Caio Reis" };
+/** Has no camera, and a picture on another server. */
+export const DUDA: Person = { id: "spaces/sim/devices/5", name: "Duda Ramos", portrait: "https://lh3.googleusercontent.com/a/duda=s96-c" };
+/** The one colour of that picture. */
+export const PORTRAIT: [number, number, number] = [150, 80, 170];
 export const ME = "me";
 
 export interface Look {
@@ -30,6 +34,7 @@ export type Step =
   | { at: number; do: "toolbar"; shown: boolean }
   /** Bia leaves and Caio takes the seat: the same track, somebody else's picture. */
   | { at: number; do: "seat" }
+  | { at: number; do: "gone"; who: Person }
   /** I turn my camera off and on: another track. */
   | { at: number; do: "camera"; on: boolean }
   | { at: number; do: "leave" };
@@ -50,7 +55,9 @@ export const STEPS: Step[] = [
   { at: 13000, do: "drop", row: ANA.id },
   { at: 14000, do: "say", who: CAIO, text: "Oi, cheguei agora." },
   { at: 15000, do: "camera", on: false },
+  { at: 16500, do: "say", who: DUDA, text: "Hoje eu estou sem câmera." },
   { at: 18000, do: "camera", on: true },
+  { at: 19000, do: "gone", who: DUDA },
   { at: 20000, do: "say", who: ANA, text: "Yes.", row: "ana-2" },
   { at: 23000, do: "toolbar", shown: true },
   { at: 26000, do: "leave" },
@@ -64,5 +71,6 @@ export const SAID: [string, string][] = [
   [ME, "Certo, eu vejo com a Bia."],
   [ME, "Até amanhã."],
   ["Caio Reis", "Oi, cheguei agora."],
+  ["Duda Ramos", "Hoje eu estou sem câmera."],
   ["Ana Lima", "Yes."],
 ];

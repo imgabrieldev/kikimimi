@@ -1,18 +1,30 @@
 // Plays the files of one call as one recording: the sound is the clock, and each camera is put in step
 // with it. A tile's speed is never changed to catch up, because that makes it worse: a tile that is off is
-// placed again and then left alone for a moment.
+// placed again and then left alone for a moment. Whoever has no camera on is there as a face, in the place their camera
+// has when it is on. A huddle has no files of its cameras, but a film of its window: everybody is in that already, so
+// nothing stands beside it for as long as the window was in sight.
 
 import { isHuddle } from './huddles.js';
 import { t } from './language.js';
+import { av, el, ME } from './words.js';
 
 const OFF_MS = 60;
 const SETTLE_MS = 800;
 const SYNC_MS = 200;
+/** The page may still have seen whoever left up to this long after another one had their picture. */
+const LEFT_LATE_MS = 500;
+/** The most tiles at once, and beside a large one. When there are more people the last one says how many. */
+const MOST = 16, MOST_BESIDE = 6;
+
+const isIn = (stretches, ms) => stretches.some(([from, to]) => from <= ms && ms < to);
 
 /** Where a file is in the call, in seconds. */
 class File {
-  constructor(track, src, tag) {
+  constructor(track, src, tag, off = []) {
     this.track = track;
+    /** When it goes on without pictures, because the camera was turned off. */
+    this.off = off.map(({ from, to }) => [from, to]);
+    this.isOff = false;
     this.from = track.offset / 1000;
     this.until = Math.max(track.end, track.offset) / 1000;
     this.node = document.createElement(tag);
@@ -39,6 +51,7 @@ class File {
 
   /** Puts the file where the call is. */
   follow(at, playing, rate) {
+    this.isOff = isIn(this.off, at * 1000);
     if (!this.covers(at)) { if (this.on) this.leave(); return; }
     const { node } = this, want = at - this.from;
     node.playbackRate = rate;
@@ -69,22 +82,51 @@ async function prime(file) {
   file.node.muted = muted;
 }
 
-/** One tile: every file of one camera. My own cameras share one, since only one is on at a time. */
+/** Their picture, or their initials where there is none. */
+function drawn({ name, picture }) {
+  const letters = av(name);
+  letters.setAttribute('aria-hidden', 'true');
+  if (!picture) return letters;
+  const image = el('img', 'av');
+  image.alt = '';
+  image.addEventListener('error', () => image.replaceWith(letters));
+  image.src = picture;
+  return image;
+}
+
+/**
+ * One tile: every file of one camera, or nobody's file for a face alone. My own cameras share one, since only one is on
+ * at a time. Whose it is lies under the camera, so it is seen where the camera has no picture yet.
+ */
 class Cell {
-  constructor(key, own) {
+  constructor(key, { own = false, isWindow = false } = {}) {
     this.key = key;
     this.own = own;
+    this.isWindow = isWindow;
     this.files = [];
-    this.box = document.createElement('div');
-    this.box.className = 'cell';
-    this.label = document.createElement('span');
+    this.person = null;
+    this.box = el('div', 'cell');
+    this.face = el('div', 'face');
+    this.label = el('span', 'nm');
+    this.box.hidden = true;
+    this.box.append(this.face, this.label);
   }
 
-  get on() { return this.files.some((file) => file.on); }
+  get on() { return this.files.some((file) => file.on && !file.isOff); }
+  get isScreen() { return this.files.some((file) => file.on && file.isScreen); }
+  /** What it is known by while it changes from a camera to a face and back. */
+  get who() { return this.person?.key ?? this.key; }
+
+  wear(person, name) {
+    this.label.textContent = name;
+    if (this.person === person) return;
+    this.person = person;
+    this.face.replaceChildren(...(person ? [drawn(person)] : []));
+  }
 }
 
 export class Mosaic extends EventTarget {
-  #box; #ownName; #sounds = []; #cells = []; #names = []; #main = null;
+  #box; #ownName; #sounds = []; #cells = []; #names = []; #ownNames = []; #gone = []; #people = []; #main = null;
   #at = 0; #since = 0; #playing = false; #rate = 1; #muted = false; #timer = 0; #shape = '';
 
   constructor(box, ownName) {
@@ -93,27 +135,31 @@ export class Mosaic extends EventTarget {
     this.#ownName = ownName;
   }
 
-  /** `srcs` are the addresses of the recording's tracks, in their order. */
-  open(recording, srcs) {
+  /**
+   * `srcs` are the addresses of the recording's tracks, in their order, `faces` everybody who was in it, `screens` the
+   * names of the tracks that have a shared screen, and `own_names` what I am called on another device of mine.
+   */
+  open(recording, srcs, { faces = [], screens = [], own_names = [] } = {}) {
     this.close();
     this.duration = recording.duration / 1000;
     this.#names = recording.tiles;
+    this.#ownNames = own_names;
+    this.#gone = (recording.window_gone ?? []).map(({ from, to }) => [from, to]);
     recording.tracks.forEach((track, i) => {
       if (track.media === 'sound') { this.#sounds.push(new File(track, srcs[i], 'audio')); return; }
-      const own = track.media === 'own_camera', key = own ? 'own' : track.name.split('.')[0];
+      const isScreen = screens.includes(track.name), isWindow = track.media === 'window';
+      const own = track.media === 'own_camera', key = own ? (isScreen ? 'own screen' : 'own') : track.name.split('.')[0];
       let cell = this.#cells.find((c) => c.key === key);
-      if (!cell) { cell = new Cell(key, own); this.#cells.push(cell); }
-      const file = new File(track, srcs[i], 'video');
+      if (!cell) { cell = this.#place(new Cell(key, { own, isWindow })); this.#cells.push(cell); }
+      const off = (recording.cameras_off ?? []).filter((one) => one.track === track.name);
+      const file = new File(track, srcs[i], 'video', off);
       file.node.muted = true;
+      file.isScreen = isScreen;
       cell.files.push(file);
-      cell.box.append(file.node);
+      cell.label.before(file.node);
     });
-    for (const cell of this.#cells) {
-      cell.box.append(cell.label);
-      cell.box.title = t('Click on a person to see them larger');
-      cell.box.addEventListener('click', () => { this.#main = this.#main === cell ? null : cell; this.#shape = ''; this.#sync(); });
-    }
-    if (this.#cells.length === 0) {
+    this.meet(this.isEmpty ? [] : faces);
+    if (this.#cells.length === 0 && this.#people.length === 0) {
       const none = document.createElement('p');
       none.className = 'none';
       none.textContent = this.isEmpty && isHuddle(recording) ? t('The sound of this huddle is not ready yet.') : t('No camera in this recording, only the sound.');
@@ -127,13 +173,45 @@ export class Mosaic extends EventTarget {
     this.#say('change');
   }
 
+  /**
+   * Everybody who is in it. They can be told again while it plays, since the words of a huddle come later than its
+   * sound. Somebody else can have the name that I go by here, so a name alone does not say who it is.
+   */
+  meet(faces) {
+    const before = this.#people, last = this.duration * 1000;
+    this.#people = faces.map((face) => {
+      const key = face.is_user ? 'me' : 'face ' + face.name, name = face.is_user ? this.#ownName : face.name;
+      const known = before.find((one) => one.key === key);
+      const person = known ?? { key, name, picture: face.picture, cell: this.#place(new Cell(key)) };
+      person.cell.box.classList.add('alone');
+      const here = face.here.map(([from, to]) => [from, to < last ? to - LEFT_LATE_MS : to]);
+      const said = face.speaks.reduce((all, [from, to]) => all + to - from, 0);
+      return Object.assign(person, { here, speaks: face.speaks, said });
+    });
+    for (const person of before) if (!this.#people.includes(person)) person.cell.box.remove();
+    for (const person of this.#people) person.cell.wear(person, person.name);
+    if (this.#people.length) this.#box.querySelector('.none')?.remove();
+  }
+
+  #place(cell) {
+    this.#box.append(cell.box);
+    if (cell.isWindow) return cell;
+    cell.box.title = t('Click on a person to see them larger');
+    cell.box.addEventListener('click', () => {
+      const isLarge = this.#main !== null && cell.box.classList.contains('main');
+      this.#main = isLarge ? null : { key: cell.key, who: cell.who };
+      this.#sync();
+    });
+    return cell;
+  }
+
   close() {
     clearInterval(this.#timer);
     this.#playing = false;
     for (const { node } of this.#files()) { node.pause(); node.removeAttribute('src'); node.load(); }
-    this.#sounds = []; this.#cells = []; this.#main = null; this.#shape = ''; this.#at = 0;
+    this.#sounds = []; this.#cells = []; this.#people = []; this.#main = null; this.#shape = ''; this.#at = 0;
     this.#box.replaceChildren();
-    this.#box.classList.remove('solo');
+    this.#box.classList.remove('solo', 'beside');
   }
 
   #files() { return [...this.#sounds, ...this.#cells.flatMap((cell) => cell.files)]; }
@@ -208,30 +286,68 @@ export class Mosaic extends EventTarget {
     }
     for (const cell of this.#cells) {
       for (const file of cell.files) file.follow(at, this.#playing, this.#rate);
-      cell.label.textContent = cell.own ? this.#ownName : this.#names.filter((n) => n.tile === cell.key && n.at <= at * 1000 + 500).at(-1)?.name ?? '';
+      const { person, name } = this.#whose(cell, at * 1000);
+      cell.wear(person, name);
     }
-    this.#arrange();
+    this.#arrange(at * 1000);
     if (this.#playing) this.#say('time');
   }
 
-  /** Shows who is on now. The others leave the grid, so it never has holes. */
-  #arrange() {
-    const shown = this.#cells.filter((cell) => cell.on), main = shown.includes(this.#main) ? this.#main : null;
-    const shape = shown.map((cell) => cell.key).join() + '|' + (main?.key ?? '');
+  /** Whose picture a camera or a screen has, and what is written on it. I can be in the call with a phone too. */
+  #whose(cell, ms) {
+    const label = this.#names.filter((one) => one.tile === cell.key && one.at <= ms).at(-1)?.name ?? '';
+    const isMine = cell.own || this.#ownNames.includes(label), key = isMine ? 'me' : 'face ' + label;
+    const person = cell.isScreen ? null : this.#people.find((one) => one.key === key) ?? null;
+    return { person, name: isMine ? this.#ownName : label };
+  }
+
+  /**
+   * The tiles of a moment: the film of a huddle's window alone, or everybody at their own place, by their camera or else
+   * their face.
+   */
+  #due(ms) {
+    const on = this.#cells.filter((cell) => cell.on), film = on.find((cell) => cell.isWindow);
+    if (film && !isIn(this.#gone, ms)) return [film];
+    const theirs = this.#people.flatMap((person) => {
+      const cameras = on.filter((cell) => cell.person === person);
+      return cameras.length || !isIn(person.here, ms) ? cameras : [person.cell];
+    });
+    return [...theirs, ...on.filter((cell) => !cell.person && !cell.isWindow)];
+  }
+
+  /** Shows who is there now. The others leave the grid, so it never has holes. */
+  #arrange(ms) {
+    const due = this.#due(ms);
+    const main = this.#chosen(due) ?? due.findLast((cell) => cell.isScreen) ?? null;
+    const others = due.filter((cell) => cell !== main), room = main ? MOST_BESIDE : MOST;
+    const beside = withRoom(others, room), more = others.length - beside.length;
+    for (const cell of due) cell.box.classList.toggle('speaks', cell.person !== null && isIn(cell.person.speaks, ms));
+    const shape = beside.map((cell) => cell.key).join() + '|' + (main?.key ?? '') + '|' + more;
     if (shape === this.#shape) return;
     this.#shape = shape;
-    for (const cell of this.#cells) {
-      const inside = cell.box.parentNode === this.#box;
-      if (!inside && (shown.includes(cell) || !cell.placed)) { cell.placed = true; this.#box.append(cell.box); }
-      cell.box.hidden = !shown.includes(cell);
-      cell.box.classList.toggle('main', cell === main);
-      cell.box.style.removeProperty('bottom');
+    const shown = main ? [main, ...beside] : beside;
+    for (const { box } of [...this.#cells, ...this.#people.map((person) => person.cell)]) {
+      box.hidden = true;
+      box.classList.toggle('main', box === main?.box);
     }
+    this.#box.querySelector('.more')?.remove();
+    const boxes = shown.map((cell) => cell.box);
+    if (more) { boxes.push(el('div', 'cell more', '+' + more)); this.#box.append(boxes.at(-1)); }
+    // A camera that is moved in the page stops, so each stays where it is and only its place is told.
+    boxes.forEach((box, i) => { box.hidden = false; box.style.order = i; box.style.setProperty('--i', main ? i - 1 : i); });
     this.#box.classList.toggle('solo', main !== null);
-    const columns = main ? 1 : Math.ceil(Math.sqrt(shown.length || 1));
+    // A person who is large has the others over them, and a screen is seen whole.
+    this.#box.classList.toggle('beside', main?.isScreen === true && boxes.length > 1);
+    this.#box.style.setProperty('--n', boxes.length - 1);
+    const columns = main ? 1 : Math.ceil(Math.sqrt(boxes.length || 1));
     this.#box.style.gridTemplateColumns = 'repeat(' + columns + ', minmax(0, 1fr))';
     this.#box.style.gridAutoRows = 'minmax(0, 1fr)';
-    if (main) shown.filter((cell) => cell !== main).forEach((cell, i) => { cell.box.style.bottom = 'calc(12px + ' + i + ' * (18% + 6px))'; });
+  }
+
+  /** What was clicked, or whatever the same person has in sight by now. */
+  #chosen(due) {
+    const theirs = due.filter((cell) => cell.who === this.#main?.who);
+    return theirs.find((cell) => cell.key === this.#main.key) ?? theirs[0];
   }
 
   /** How far each camera in sight is from the sound, in milliseconds. */
@@ -239,4 +355,15 @@ export class Mosaic extends EventTarget {
     const at = this.currentTime;
     return this.#cells.flatMap((cell) => cell.files.filter((file) => file.on).map((file) => [file.track.name, Math.round((file.node.currentTime - (at - file.from)) * 1000)]));
   }
+}
+
+/**
+ * Those that have a tile when there is room for so many, in their order. A camera comes before a face, and then whoever
+ * speaks more in the whole call.
+ */
+function withRoom(cells, room) {
+  if (cells.length <= room) return cells;
+  const weight = (cell) => (cell.isScreen ? 2 : cell.on ? 1 : 0), said = (cell) => cell.person?.said ?? 0;
+  const first = [...cells].sort((a, b) => weight(b) - weight(a) || said(b) - said(a)).slice(0, room - 1);
+  return cells.filter((cell) => first.includes(cell));
 }

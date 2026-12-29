@@ -1,6 +1,7 @@
 use std::sync::{Mutex, MutexGuard};
 
-use crate::domain::huddle::{Heard, Sighting};
+use crate::domain::huddle::{Caught, Heard, Shown, Sighting};
+use crate::domain::EpochMs;
 use crate::ports::driven::huddle_feed::{Access, HuddleFeed, Need};
 
 /// Slack as somebody says it is. Until they say something there is none, as on a computer that cannot hear its huddles.
@@ -13,7 +14,7 @@ struct Slack {
     asked_for: Vec<Need>,
     now: Sighting,
     listens: bool,
-    heard: Vec<Heard>,
+    caught: Caught,
 }
 
 impl MemoryHuddles {
@@ -33,7 +34,23 @@ impl MemoryHuddles {
     pub fn say(&self, heard: Heard) {
         let mut slack = self.slack();
         if slack.listens {
-            slack.heard.push(heard);
+            slack.caught.heard.push(heard);
+        }
+    }
+
+    /// Something is seen in the huddle's window. When nobody films it, it is gone too.
+    pub fn film(&self, shown: Shown) {
+        let mut slack = self.slack();
+        if slack.listens {
+            slack.caught.shown.push(shown);
+        }
+    }
+
+    /// The window goes out of sight, or comes back.
+    pub fn see_window(&self, at: EpochMs, is_there: bool) {
+        let mut slack = self.slack();
+        if slack.listens {
+            slack.caught.sights.push((at, is_there));
         }
     }
 
@@ -63,12 +80,12 @@ impl HuddleFeed for MemoryHuddles {
         self.slack().listens = true;
     }
 
-    fn heard(&self) -> Vec<Heard> {
-        std::mem::take(&mut self.slack().heard)
+    fn caught(&self) -> Caught {
+        std::mem::take(&mut self.slack().caught)
     }
 
-    fn stop(&self) -> Vec<Heard> {
+    fn stop(&self) -> Caught {
         self.slack().listens = false;
-        self.heard()
+        self.caught()
     }
 }

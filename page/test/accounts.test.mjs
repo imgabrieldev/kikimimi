@@ -21,10 +21,10 @@ const answers = {
   settings: { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null },
   "save-settings": (settings) => { answers.settings = settings; },
   recordings: [],
-  recording: { recording: { duration: 25 * MINUTE, problems: [], tracks: [], tiles: [] }, transcript: { lines: [] }, files: [], deliveries: [] },
+  recording: { recording: { duration: 25 * MINUTE, problems: [], tracks: [], tiles: [] }, transcript: { lines: [] }, files: [], faces: [], screens: [], deliveries: [] },
   sending: { can_make: true, channels: [], meetings: [] },
   drives: [],
-  huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "given", words: { is: "ready", megabytes: 0 } },
+  huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "given", picture: "given", words: { is: "ready", megabytes: 0 } },
   accounts: book([HOME]),
   agenda: read(daily),
 };

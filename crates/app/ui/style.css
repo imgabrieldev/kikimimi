@@ -147,9 +147,21 @@ h1{font-size:25px;font-weight:700;letter-spacing:-.022em;line-height:1.15}
 .cell{position:relative;min-width:0;min-height:0;border-radius:8px;overflow:hidden;background:oklch(.12 .01 275)}
 .cell video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
 .cell video:not(.on){visibility:hidden}
-.cell span{color:#fff;position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px);padding:2px 9px;border-radius:99px;background:oklch(0 0 0/.62);font-size:12.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cell span:empty{display:none}
-.video.solo .cell:not(.main){position:absolute;right:12px;width:18%;height:auto;aspect-ratio:16/9;z-index:1;box-shadow:0 0 0 1px var(--line)}
-.video.solo .cell:not(.main) span{font-size:11px;left:4px;bottom:4px}
+.cell .nm{color:#fff;position:absolute;z-index:2;left:8px;bottom:8px;max-width:calc(100% - 16px);padding:2px 9px;border-radius:99px;background:oklch(0 0 0/.62);font-size:12.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cell .nm:empty{display:none}
+/* Whose tile it is, under their camera. */
+.cell .face{position:absolute;inset:0;display:grid;place-items:center;container-type:size}.cell .face:empty{display:none}
+.cell.alone{background:oklch(.27 .045 285)}
+/* In a low tile they move up from the name. */
+.cell .av{--s:64px;--nm:38px;display:grid;object-fit:cover}@supports (width:1cqh){.cell .av{--s:min(44cqw,44cqh);translate:0 calc(-1*clamp(0px,var(--nm) - 28cqh,28cqh - 3px))}}
+/* Whoever speaks. The player is black by day and by night, and so are its colours. The dark line is for a bright
+   camera. */
+.cell::after{content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .4s ease-out;box-shadow:inset 0 0 0 3px oklch(.8 .15 283),inset 0 0 0 4px oklch(0 0 0/.5)}
+.cell.speaks::after{opacity:1;transition-duration:.08s}
+@media (prefers-reduced-motion:reduce){.cell::after{transition:none}}
+.cell.more{display:grid;place-items:center;background:oklch(.27 .045 285);color:oklch(.92 .025 289);font-size:20px;font-weight:600}
+.video.solo .cell:not(.main){--h:min(18%,(100% - 18px - 6px*var(--n))/var(--n));position:absolute;right:12px;top:calc(12px + var(--i)*(var(--h) + 6px));height:var(--h);aspect-ratio:16/9;z-index:3;box-shadow:0 0 0 1px oklch(1 0 0/.18)}
+.video.solo .cell:not(.main) .nm{font-size:11px;left:4px;bottom:4px}.video.solo .cell:not(.main) .av{--nm:25px}
+.video.beside .cell.main{margin-right:calc(18% + 14px)}
 .video .none{color:oklch(.74 .03 288);place-self:center;padding:20px;text-align:center}
 .none .avs:not(:empty){--ring:#000;display:flex;justify-content:center;margin-bottom:14px}.none .av{--s:52px}
 .scrub{position:relative;height:4px;background:var(--rail-tr)}.scrub::before{content:"";position:absolute;inset:-8px 0}
@@ -262,7 +274,10 @@ dialog>div{display:grid;gap:2px;padding:20px 12px 14px}dialog h2{padding:0 12px 
 #huddles-steps li::before,#huddles-steps i{display:grid;place-items:center;height:24px;border-radius:50%;font-size:12.5px;font-weight:650;background:var(--raise)}
 #huddles-steps li::before{content:counter(step)}#huddles-steps .done::before{display:none}#huddles-steps i{background:var(--ok-bg);color:var(--ok-tx)}
 #huddles-steps .gbtn{display:flex;width:fit-content;margin-top:8px}#model{justify-self:stretch;background:none}
+#huddles-steps b{display:block;margin-top:8px;font-weight:600;color:var(--tx)}
+/* one line above the rest of a screen, with what can be done about it */
 .oncall{display:flex;align-items:center;gap:16px;margin-top:24px;padding:14px 22px;color:var(--tx2)}.oncall .btn{margin-left:auto}
+html.nw .oncall{margin-top:18px;padding-bottom:14px}#pictures{gap:8px}#pictures p{flex:1;min-width:0;text-wrap:pretty}#pictures .gbtn{margin-left:8px}
 #join{padding-bottom:18px}#join .line select{flex:1 1 200px}#agenda #join{grid-column:1/-1}
 /* Whatever sticks out of these is cut off, the ring around what has the keyboard too. */
 .m small select:focus-visible,.accs :focus-visible{outline-offset:-2px}

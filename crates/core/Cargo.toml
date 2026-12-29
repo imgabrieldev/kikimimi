@@ -23,9 +23,10 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Slack's huddles: what it plays, the microphone, and who stands in its window.
+# Slack's huddles: what it plays, the microphone, who stands in its window, and the pictures of that window.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", default-features = false }
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std", "objc2"] }
 objc2 = { version = "0.6", default-features = false }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -54,9 +55,33 @@ objc2-core-audio-types = { version = "0.3.2", default-features = false, features
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "CFArray",
+    "CFCGTypes",
     "CFDictionary",
     "CFNumber",
     "CFString",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGDirectDisplay",
+    "CGError",
+    "CGGeometry",
+    "CGWindow",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CMSampleBuffer",
+    "CMTime",
+    "objc2",
+    "objc2-core-video",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVReturn",
+    "objc2",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -67,6 +92,16 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSURL",
     "NSUUID",
     "NSValue",
+] }
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SCShareableContent",
+    "SCStream",
+    "block2",
+    "dispatch2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-media",
 ] }
 
 [dev-dependencies]

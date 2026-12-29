@@ -158,17 +158,22 @@ fn main() {
     // Whoever types in another app goes on typing there when this one comes back by itself.
     #[cfg(target_os = "macos")]
     let app = app.on_web_content_process_terminate(pages::lost).activate_ignoring_other_apps(opens == Sight::InFront);
-    app.invoke_handler(tauri::generate_handler![inbox::feed_event, inbox::feed_piece, screens::ui])
-        .setup(move |app| start(app.handle(), opens))
-        .build(tauri::generate_context!())
-        .expect("the app could not start")
-        .run(|_app, _event| {
-            // A click on the app in the Dock, where it goes on without its window.
-            #[cfg(target_os = "macos")]
-            if matches!(_event, tauri::RunEvent::Reopen { .. })
-                && shell::scene(_app).is_some_and(|scene| scene.sight == Sight::Out)
-            {
-                shell::show(_app);
-            }
-        });
+    app.invoke_handler(tauri::generate_handler![
+        inbox::feed_event,
+        inbox::feed_piece,
+        inbox::feed_portrait,
+        screens::ui
+    ])
+    .setup(move |app| start(app.handle(), opens))
+    .build(tauri::generate_context!())
+    .expect("the app could not start")
+    .run(|_app, _event| {
+        // A click on the app in the Dock, where it goes on without its window.
+        #[cfg(target_os = "macos")]
+        if matches!(_event, tauri::RunEvent::Reopen { .. })
+            && shell::scene(_app).is_some_and(|scene| scene.sight == Sight::Out)
+        {
+            shell::show(_app);
+        }
+    });
 }

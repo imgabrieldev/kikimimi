@@ -1,10 +1,12 @@
-//! Slack's app on a Mac, from the outside. Every app can see which ones use the sound. What they play, and what stands
-//! in their windows, is only for an app that the user allows to have it.
+//! Slack's app on a Mac, from the outside. Every app can see which ones use the sound. What they play, what stands in
+//! their windows, and the pictures of those are only for an app that the user allows to have them.
 
 mod clock;
+mod desktop;
 mod device;
 mod microphone;
 mod permissions;
+mod picture;
 mod processes;
 mod properties;
 mod recording;
@@ -19,12 +21,17 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 
+use self::desktop::is_covered;
 use self::permissions::leave;
 use self::processes::{slacks, SLACK};
-use self::recording::Recording;
+use self::recording::{Place, Recording};
 use self::tap::Taps;
 use self::window::Windows;
-use crate::domain::huddle::{Heard, Sighting, Window};
+use super::film::Sight;
+use super::page::is_drawn;
+use crate::adapters::driven::clock::SystemClock;
+use crate::domain::huddle::{Caught, Sighting, Window};
+use crate::ports::driven::clock::Clock;
 use crate::ports::driven::huddle_feed::{Access, HuddleFeed, Leave, Need};
 
 pub struct MacHuddles {
@@ -33,6 +40,8 @@ pub struct MacHuddles {
     windows: Mutex<Windows>,
     /// What the window showed last, for the thread that hears the others.
     others_speak: Arc<AtomicBool>,
+    /// Where it was then, for the thread that films it.
+    place: Place,
     recording: Mutex<Option<Recording>>,
 }
 
@@ -41,7 +50,21 @@ impl MacHuddles {
     pub fn new(unknown: PathBuf) -> Self {
         autoreleasepool(|_| stay_awake());
         let windows = Mutex::new(Windows::new(unknown));
-        Self { taps: Taps::find(), windows, others_speak: Arc::default(), recording: Mutex::default() }
+        let (others_speak, place) = (Arc::default(), Place::default());
+        Self { taps: Taps::find(), windows, others_speak, place, recording: Mutex::default() }
+    }
+
+    /// Reads who is there, and where the huddle is when somebody films it.
+    fn read(&self) -> Option<Window> {
+        let mut windows = self.windows.lock().expect("the windows' lock");
+        let window = windows.look();
+        let (at, scene) = (SystemClock.now(), windows.scene());
+        let is_filmed = self.recording().is_some() && leave(Need::Picture) == Leave::Given;
+        if let (true, Ok(scene)) = (is_filmed, scene) {
+            *self.place.lock().expect("the place's lock") = scene.map(|scene| Sight { at, scene });
+        }
+        let is_in_sight = is_drawn(scene, is_filmed, is_covered);
+        window.map(|window| windows.page.shows(window, is_in_sight, at))
     }
 
     fn recording(&self) -> MutexGuard<'_, Option<Recording>> {
@@ -67,8 +90,9 @@ impl HuddleFeed for MacHuddles {
     fn access(&self) -> Option<Access> {
         self.taps?;
         autoreleasepool(|_| {
-            let [sound, microphone, names] = [Need::Sound, Need::Microphone, Need::Names].map(leave);
-            Some(Access { slack: is_here(), sound, microphone, names })
+            let needs = [Need::Sound, Need::Microphone, Need::Names, Need::Picture];
+            let [sound, microphone, names, picture] = needs.map(leave);
+            Some(Access { slack: is_here(), sound, microphone, names, picture })
         })
     }
 
@@ -82,8 +106,7 @@ impl HuddleFeed for MacHuddles {
             let microphone = slack.iter().any(|process| process.listens);
             let playing = slack.iter().any(|process| process.plays);
             let is_readable = (microphone || playing) && leave(Need::Names) == Leave::Given;
-            let look = || self.windows.lock().expect("the windows' lock").look();
-            let window = is_readable.then(look).flatten();
+            let window = is_readable.then(|| self.read()).flatten();
             let others_speak = window.as_ref().is_some_and(Window::has_others_speaking);
             self.others_speak.store(others_speak, Ordering::Relaxed);
             Sighting { microphone, playing, window }
@@ -93,15 +116,17 @@ impl HuddleFeed for MacHuddles {
     fn listen(&self) {
         let mut recording = self.recording();
         if recording.is_none() {
-            *recording = self.taps.and_then(|taps| Recording::begin(taps, self.others_speak.clone()));
+            *self.place.lock().expect("the place's lock") = None;
+            let begin = |taps| Recording::begin(taps, self.others_speak.clone(), self.place.clone());
+            *recording = self.taps.and_then(begin);
         }
     }
 
-    fn heard(&self) -> Vec<Heard> {
-        self.recording().as_ref().map(Recording::heard).unwrap_or_default()
+    fn caught(&self) -> Caught {
+        self.recording().as_ref().map(Recording::caught).unwrap_or_default()
     }
 
-    fn stop(&self) -> Vec<Heard> {
+    fn stop(&self) -> Caught {
         let recording = self.recording().take();
         recording.map(Recording::stop).unwrap_or_default()
     }

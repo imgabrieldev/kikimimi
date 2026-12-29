@@ -1,12 +1,10 @@
-//! The threads of a recording, one for each side. To open a device can take seconds, and closing one has been seen to
-//! never end. Neither may hold up the other side, or whoever stops.
+//! The threads of a recording, one for each side and one for the film. To open a device can take seconds, and closing one
+//! has been seen to never end. Neither may hold up the others, or whoever stops.
 
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
-/// How often it is seen to that a side is heard.
-const TURN: Duration = Duration::from_millis(500);
 /// How long whoever stops waits for the devices to be closed.
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -24,15 +22,15 @@ impl Threads {
         Self { go_on: Vec::new(), over, are_over }
     }
 
-    /// Has `tend` called with the number of each turn. What it holds is closed on its thread. `None` when the system
-    /// gives no thread.
-    pub fn begin(&mut self, mut tend: impl FnMut(usize) + Send + 'static) -> Option<()> {
+    /// Has `tend` called again and again with the number of each turn, and as long as `turn` in between. What it holds is
+    /// closed on its thread. `None` when the system gives no thread.
+    pub fn begin(&mut self, turn: Duration, mut tend: impl FnMut(usize) + Send + 'static) -> Option<()> {
         let (goes_on, end) = channel();
         let over = self.over.clone();
         let work = move || {
-            for turn in 0.. {
-                tend(turn);
-                if end.recv_timeout(TURN) != Err(RecvTimeoutError::Timeout) {
+            for number in 0.. {
+                tend(number);
+                if end.recv_timeout(turn) != Err(RecvTimeoutError::Timeout) {
                     break;
                 }
             }
@@ -90,8 +88,8 @@ mod tests {
             let _ = hangs.recv();
         };
         let began = Instant::now();
-        threads.begin(hang).unwrap();
-        threads.begin(move |turn| user.says(turn)).unwrap();
+        threads.begin(Duration::from_millis(500), hang).unwrap();
+        threads.begin(Duration::from_millis(500), move |turn| user.says(turn)).unwrap();
         while next(&said) != "user 2" {}
         assert_eq!(began.elapsed().as_secs(), 1, "it is seen to twice a second");
         let asked = Instant::now();
@@ -108,7 +106,7 @@ mod tests {
         let mut threads = Threads::new();
         for name in ["others", "user"] {
             let side = Side(name, says.clone());
-            threads.begin(move |turn| side.says(turn)).unwrap();
+            threads.begin(Duration::from_millis(500), move |turn| side.says(turn)).unwrap();
         }
         let began = Instant::now();
         threads.stop();

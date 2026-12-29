@@ -2,12 +2,13 @@
 //! of the recording, and stays with them.
 
 use super::transcript_of;
+use crate::domain::faces::faces;
 use crate::domain::language::Language;
 use crate::domain::message::moment;
 use crate::domain::outbox::Trouble;
 use crate::domain::recording::{RecordingId, RecordingState};
 use crate::domain::video::{plan, Stretch};
-use crate::domain::voice::own_voice;
+use crate::domain::voice::{heard_by_all, own_voice};
 use crate::ports::driven::clock::Clock;
 use crate::ports::driven::recording_store::RecordingStore;
 use crate::ports::driven::video_maker::{VideoError, VideoMaker, VideoOrder};
@@ -55,12 +56,18 @@ fn make(
     let transcript = transcript_of(ports.store, id).map_err(unread)?;
     let events = ports.store.events(id).map_err(unread)?;
     let own_voice = own_voice(&recording, &events, &transcript);
+    // Nobody is shown speaking whom nobody hears.
+    let faces = faces(&recording, &events, &heard_by_all(&recording, &events, transcript), own_name);
     // In one file, whatever its size, and as good as it gets.
     let plan = plan(Stretch { from: 0, to: recording.duration }, u64::MAX);
     // Not the meeting's name: the user can give it another when the video is there already.
     let when = moment(&recording, ports.clock.local_offset(recording.started_at), language);
-    let order = VideoOrder { recording: &recording, own_name, when: &when, own_voice: &own_voice, plan: &plan };
-    ports.maker.make(&order, go_on)?.into_iter().try_for_each(|video| ports.store.save_video(id, video)).map_err(unread)
+    let order =
+        VideoOrder { recording: &recording, own_name, faces: &faces, when: &when, own_voice: &own_voice, plan: &plan };
+    let made = ports.maker.make(&order, go_on)?;
+    made.files.into_iter().try_for_each(|video| ports.store.save_video(id, video)).map_err(unread)?;
+    ports.store.change(id, &|recording| recording.cameras_off.clone_from(&made.cameras_off)).map_err(unread)?;
+    Ok(())
 }
 
 fn unread(error: StorageError) -> VideoError {

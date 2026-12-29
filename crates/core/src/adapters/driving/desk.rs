@@ -21,6 +21,7 @@ use crate::application::huddles::HuddlePorts;
 use crate::application::live::{LivePorts, LiveRecorder, Notice};
 use crate::application::{library, recover};
 use crate::domain::account::AccountId;
+use crate::domain::faces::{shows_screen, Face};
 use crate::domain::feed::{FeedEvent, TrackMedia};
 use crate::domain::language::Language;
 use crate::domain::pages::{Landed, Page};
@@ -28,6 +29,7 @@ use crate::domain::recording::{Recording, RecordingId};
 use crate::domain::schedule::{is_one_near, ScheduledMeeting};
 use crate::domain::settings::{Look, Settings};
 use crate::domain::update::{Moment, Scene};
+use crate::domain::video::Stretch;
 use crate::ports::driven::account_pages::AccountPages;
 use crate::ports::driven::account_store::AccountStore;
 use crate::ports::driven::backup::Backup;
@@ -453,13 +455,26 @@ impl Desk {
         if matches!(event, FeedEvent::Agenda { .. }) {
             self.new_agenda();
         } else if of_the_call {
-            self.with_recorder(|recorder| recorder.event(event));
+            let account = self.reception.name_of_calling();
+            self.with_recorder(|recorder| {
+                recorder.set_account(account);
+                recorder.event(event)
+            });
         }
     }
 
     pub fn piece(&self, from: AccountId, track: &str, seq: u64, bytes: &[u8]) {
         if self.reception.is_calling(from) {
             self.with_recorder(|recorder| recorder.piece(track, seq, bytes));
+        }
+    }
+
+    pub fn portrait(&self, from: AccountId, name: &str, picture: &[u8]) {
+        if self.reception.is_calling(from) {
+            self.with_recorder(|recorder| {
+                recorder.portrait(name, picture);
+                Vec::new()
+            });
         }
     }
 
@@ -732,10 +747,10 @@ impl Desk {
         Ok(items.collect())
     }
 
-    /// The camera that stands for a recording in the list: somebody else's, when there is one.
+    /// The file whose picture stands for a recording in the list: somebody else's camera, when there is one.
     fn cover(&self, recording: &Recording) -> Option<PathBuf> {
         let of = |media| recording.tracks.iter().find(|track| track.media == media && track.bytes > 0);
-        let track = of(TrackMedia::Camera).or_else(|| of(TrackMedia::OwnCamera))?;
+        let track = [TrackMedia::Camera, TrackMedia::OwnCamera, TrackMedia::Window].into_iter().find_map(of)?;
         Some(self.file(&recording.id, &track.file_name()))
     }
 
@@ -744,7 +759,18 @@ impl Desk {
         // Nobody can play one side alone. It becomes part of the sound soon after the huddle.
         opened.recording.tracks.retain(|track| track.side().is_none());
         let files: Vec<_> = opened.recording.tracks.iter().map(|track| self.file(id, &track.file_name())).collect();
+        for i in 0..opened.recording.tiles.len() {
+            opened.recording.tiles[i].at = opened.recording.named_from(&opened.recording.tiles[i]);
+        }
+        let own_name = self.settings().own_name;
+        let faces = library::faces(self.ports.store.as_ref(), &opened, &own_name).map_err(text)?;
+        let screens = opened.recording.tracks.iter().filter(|track| shows_screen(track)).map(|track| &track.name);
+        let screens = json!(screens.collect::<Vec<_>>());
+        let own_names = json!(opened.recording.own_names(&own_name));
         let mut answer = json!(opened);
+        answer["own_names"] = own_names;
+        answer["faces"] = faces.iter().map(|face| self.face(id, face)).collect();
+        answer["screens"] = screens;
         // The app's window opens it in the Finder.
         answer["folder"] = json!(self.ports.recordings.join(id.as_str()));
         answer["files"] = json!(files);
@@ -752,6 +778,18 @@ impl Desk {
         answer["words"] = self.words.of(id);
         answer["deliveries"] = self.sending.deliveries(id);
         Ok(answer)
+    }
+
+    /// With pairs of milliseconds, of which a long call has thousands.
+    fn face(&self, id: &RecordingId, face: &Face) -> Value {
+        let pairs = |stretches: &[Stretch]| stretches.iter().map(|one| json!([one.from, one.to])).collect::<Value>();
+        json!({
+            "name": face.name,
+            "is_user": face.is_user,
+            "here": pairs(&face.here),
+            "speaks": pairs(&face.speaks),
+            "picture": face.picture.as_ref().map(|picture| self.file(id, picture)),
+        })
     }
 
     fn save_settings(&self, data: &Value) -> Result<Value, String> {

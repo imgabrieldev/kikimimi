@@ -24,7 +24,7 @@ pub struct Way {
 /// nobody knows what they said. The system can keep a question to itself that it has asked once.
 pub fn way(leave: Leave, can_ask: bool, was_in_vain: bool) -> Way {
     match leave {
-        Leave::Given => Way { question: false, page: false },
+        Leave::Given | Leave::AfterReopening => Way { question: false, page: false },
         Leave::Refused => Way { question: false, page: true },
         Leave::Unknown => Way { question: can_ask, page: !can_ask || was_in_vain },
     }
@@ -51,6 +51,7 @@ mod tests {
         for (can_ask, was_in_vain) in [(true, true), (true, false), (false, true), (false, false)] {
             assert_eq!(shown(Leave::Refused, can_ask, was_in_vain), (false, true));
             assert_eq!(shown(Leave::Given, can_ask, was_in_vain), (false, false));
+            assert_eq!(shown(Leave::AfterReopening, can_ask, was_in_vain), (false, false));
         }
     }
 }

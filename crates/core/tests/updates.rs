@@ -41,7 +41,7 @@ use recorder_core::ports::driven::recording_store::RecordingStore;
 use recorder_core::ports::driven::settings_store::SettingsStore;
 use recorder_core::ports::driven::transcriber::{Transcriber, TranscriberError};
 use recorder_core::ports::driven::updates::Updates;
-use recorder_core::ports::driven::video_maker::{VideoError, VideoMaker, VideoOrder};
+use recorder_core::ports::driven::video_maker::{Made, VideoError, VideoMaker, VideoOrder};
 use recorder_core::ports::driven::{Content, StorageError};
 use serde_json::{json, Value};
 
@@ -93,9 +93,10 @@ impl VideoMaker for Held {
         true
     }
 
-    fn make(&self, order: &VideoOrder, _: &dyn Fn(u32) -> bool) -> Result<Vec<Content>, VideoError> {
+    fn make(&self, order: &VideoOrder, _: &dyn Fn(u32) -> bool) -> Result<Made, VideoError> {
         self.wait();
-        Ok(order.plan.parts.iter().map(|_| Content::Here(vec![0])).collect())
+        let files = order.plan.parts.iter().map(|_| Content::Here(vec![0])).collect();
+        Ok(Made { files, cameras_off: Vec::new() })
     }
 
     fn keep_only(&self, _: &[RecordingId]) {}

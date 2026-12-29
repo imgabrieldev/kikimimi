@@ -81,7 +81,7 @@ describe("the page, before a call", () => {
     t.mock.timers.enable({ apis: ["Date"], now: NOW });
     const { window, document } = home(body);
     const told: FeedEvent[] = [];
-    const app = { tell: async (event: FeedEvent) => void told.push(event), piece: async () => {} };
+    const app = { tell: async (event: FeedEvent) => void told.push(event), piece: async () => {}, portrait: async () => {} };
     const page = new MeetPage(document, app, { connected: () => false, any: () => false }, () => ({}) as Recorder, window.MutationObserver);
     const seconds = (n: number) => {
       for (let i = 0; i < n; i += 1) (t.mock.timers.tick(1000), page.look());

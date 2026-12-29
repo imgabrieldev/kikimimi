@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use crate::domain::feed::FeedEvent;
 use crate::domain::fragments::whole;
+use crate::domain::portrait::Portrait;
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
@@ -13,6 +14,7 @@ struct Kept {
     recording: Recording,
     events: Vec<FeedEvent>,
     media: BTreeMap<String, Vec<u8>>,
+    portraits: BTreeMap<String, Vec<u8>>,
     last_piece: Option<EpochMs>,
     transcript: Option<Transcript>,
     video: Option<Content>,
@@ -20,7 +22,15 @@ struct Kept {
 
 impl Kept {
     fn new(recording: Recording) -> Self {
-        Self { recording, events: Vec::new(), media: BTreeMap::new(), last_piece: None, transcript: None, video: None }
+        Self {
+            recording,
+            events: Vec::new(),
+            media: BTreeMap::new(),
+            portraits: BTreeMap::new(),
+            last_piece: None,
+            transcript: None,
+            video: None,
+        }
     }
 }
 
@@ -135,6 +145,16 @@ impl RecordingStore for MemoryRecordingStore {
 
     fn drop_track(&self, id: &RecordingId, track: &Track) -> Result<(), StorageError> {
         self.with(id, |kept| kept.media.remove(&track.file_name())).map(|_| ())
+    }
+
+    fn save_portrait(&self, id: &RecordingId, portrait: &Portrait, picture: &[u8]) -> Result<(), StorageError> {
+        self.note(id, |kept| kept.portraits.insert(portrait.file.clone(), picture.to_vec())).map(|_| ())
+    }
+
+    fn portrait(&self, id: &RecordingId, portrait: &Portrait) -> Result<Content, StorageError> {
+        self.with(id, |kept| kept.portraits.get(&portrait.file).cloned())?
+            .map(Content::Here)
+            .ok_or(StorageError::Missing)
     }
 
     fn save_transcript(&self, id: &RecordingId, transcript: &Transcript) -> Result<(), StorageError> {

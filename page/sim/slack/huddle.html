@@ -1,32 +1,14 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<link rel="stylesheet" href="tiles.css">
 <style>
-  body { margin: 0; padding: 40px 20px; background: #2c1534; color: #fff; font: 16px system-ui; }
-  [role=row] { display: flex; gap: 12px; }
-  .p-huddle_peer_tile { position: relative; width: 200px; height: 200px; border-radius: 12px; background: #573a63; }
-  .p-huddle_peer_tile__name_overlay { position: absolute; left: 10px; bottom: 8px; }
-  .p-huddle_peer_tile__overlay { position: absolute; inset: 0; border-radius: 12px; }
-  .p-huddle_peer_tile__overlay--active_speaker { box-shadow: inset 0 0 0 4px #7be0a1; }
+  body { margin: 0; padding: 20px; background: #2c1534; --tile: 200px; --screen: 480px; }
 </style>
-<main class="p-huddle_grid"><div role="grid" aria-label="Huddle"><div role="row"></div></div></main>
+<body>
 <script>
-  // The names of the classes and the form of the ids are Slack's own, as hex's tests have them.
-  const { title, people } = require(new URLSearchParams(location.search).get("file"));
-  const SPEAKS = "p-huddle_peer_tile__overlay--active_speaker";
-
-  document.title = title;
-  const overlays = new Map(people.map((name, i) => {
-    const cell = document.createElement("div"), user = `U0AAAAAAA0${i}`;
-    cell.id = `huddle-grid-gridcell-${i ? `5b1f0c52-7d1e-4a55-9a37-0d6f6f3c2e1${i}` : "self"}_${user}`;
-    cell.className = "p-huddle_peer_tile";
-    cell.setAttribute("role", "gridcell");
-    cell.innerHTML = `<button aria-label="View ${name}'s profile"></button>
-      <div class="p-huddle_peer_tile__name_overlay">${name}</div>
-      <div class="p-huddle_peer_tile__overlay" role="group" aria-label="${name}"></div>`;
-    document.querySelector("[role=row]").append(cell);
-    return [name, cell.lastElementChild];
-  }));
-  require("electron").ipcRenderer.on("shows", (_from, who, speaks) => overlays.get(who)?.classList.toggle(SPEAKS, speaks));
+  const { enter, show } = require("./tiles.cjs");
+  document.title = require(new URLSearchParams(location.search).get("file")).title;
+  enter(document.body);
 </script>
 </html>

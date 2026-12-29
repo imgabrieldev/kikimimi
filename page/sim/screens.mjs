@@ -4,12 +4,15 @@
 //   npm run screens -- <folder of recordings> [--shots=<folder>]
 //
 // It takes two calls: one of `scripts/simulate.sh --keep=<folder>`, and then another with `--dead`.
+import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { openApp } from "./app.mjs";
 import { channels, TOKEN, WEBHOOK } from "./channel.mjs";
 
+const run = promisify(execFile);
 const [source, ...flags] = process.argv.slice(2);
 const shots = flags.find((f) => f.startsWith("--shots="))?.slice(8);
 if (shots) await mkdir(shots, { recursive: true });
@@ -82,25 +85,34 @@ const openFirst = async () => {
   await page.locator("#days .rc").first().click();
   await page.waitForTimeout(1200);
 };
-/** Goes through the screens in a window of this width, which nothing may stick out of. */
-const fits = async (width, wide) => {
-  await page.setViewportSize({ width, height: 780 });
+const language = () => page.getAttribute("html", "lang");
+/** A window of this width, wide or narrow as the app calls it. */
+const shape = async (width, wide, height = 780) => {
+  await page.setViewportSize({ width, height });
   await page.evaluate((is) => window.__shell.on({ kind: "shape", wide: is, pad: 0, seq: 2 }), wide);
+};
+/** Nothing of the screen in sight may stick out of the window. */
+const isInside = async (name, width) => {
+  const over = await page.evaluate(() => {
+    const out = ["#main", ".accs"].flatMap((name) => {
+      const box = document.querySelector(name), { right } = box.getBoundingClientRect();
+      return [...box.querySelectorAll("*")].filter((e) => e.checkVisibility() && !e.closest("svg, .strip, .trk, option") && e.getBoundingClientRect().right > right + 1);
+    });
+    // What is said of the recording, of the next meeting and of Slack is there to its last word.
+    const said = [...document.querySelectorAll("#lamp-s, .m.nx small, .slack small")].filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth);
+    out.push(...said);
+    return out.map((e) => e.id || e.className || e.tagName).slice(0, 3);
+  });
+  expect(over.length === 0, `at ${width} points ${name} is wider than the window: ${over}`);
+};
+/** Goes through the screens in a window of this width. */
+const fits = async (width, wide) => {
+  await shape(width, wide);
   const look = async (name) => {
     // With a video being made, which has more to show than one that is there.
     await film({ is: "making", share: 42 });
-    const over = await page.evaluate(() => {
-      const out = ["#main", ".accs"].flatMap((name) => {
-        const box = document.querySelector(name), { right } = box.getBoundingClientRect();
-        return [...box.querySelectorAll("*")].filter((e) => e.checkVisibility() && !e.closest("svg, .strip, .trk, option") && e.getBoundingClientRect().right > right + 1);
-      });
-      // What is said of the recording, of the next meeting and of Slack is there to its last word.
-      const said = [...document.querySelectorAll("#lamp-s, .m.nx small, .slack small")].filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth);
-      out.push(...said);
-      return out.map((e) => e.id || e.className || e.tagName).slice(0, 3);
-    });
-    expect(over.length === 0, `at ${width} points ${name} is wider than the window: ${over}`);
-    await shot(`${name}-${width}-${await page.getAttribute("html", "lang")}`);
+    await isInside(name, width);
+    await shot(`${name}-${width}-${await language()}`);
   };
   for (const name of TABS) {
     await tab(name);
@@ -189,7 +201,7 @@ await page.locator("#days .rc").last().click();
 await until("the recording opens", async () => (await page.locator(".cell").count()) > 0);
 const at = () => page.evaluate(async () => (await import("./app.js")).player.currentTime);
 await until("a result opens at the words found", async () => Math.abs((await at()) - 10.3) < 1.5);
-expect((await page.locator("#lines .ln").count()) === 7, "the transcript has its seven lines");
+expect((await page.locator("#lines .ln").count()) === 8, "the transcript has its eight lines");
 expect((await text("#lines")).includes("Você"), "the user's own lines say Você");
 await page.waitForTimeout(800);
 await shot("recording-paused");
@@ -199,7 +211,8 @@ await page.waitForTimeout(4000);
 const drift = await page.evaluate(async () => (await import("./app.js")).player.drift());
 console.log("cameras against the sound, in ms:", JSON.stringify(drift));
 expect(drift.length === 3 && drift.every(([, ms]) => Math.abs(ms) <= 100), `the three cameras play in step: ${JSON.stringify(drift)}`);
-expect((await page.locator(".cell:visible").count()) === 3, "the three cameras are in sight");
+const inSight = () => page.locator(".cell:visible").count();
+expect((await page.locator(".cell:visible video.on").count()) === 3 && (await inSight()) === 4, "the three cameras are in sight, and who has none");
 expect((await page.locator("#lines .ln.cur").count()) === 1, "the line being said is marked");
 await shot("recording-playing");
 await page.locator(".cell:visible").first().click();
@@ -207,12 +220,44 @@ await until("a click puts one person in front", () => page.isVisible("#mosaic.so
 await shot("recording-solo");
 await page.locator(".cell.main").click();
 
-// The seat changes hands at 12 s, and the tile is named for who is in it. My camera is off from 14 to 18 s.
-await page.evaluate(async () => { (await import("./app.js")).player.currentTime = 15.5; });
+// The seat changes hands at 12 s, and the tile is named for who is in it. My camera is off from 14 to 18 s, and Duda,
+// who has none, speaks then and leaves at 19 s.
+const goTo = (seconds) => page.evaluate(async (to) => { (await import("./app.js")).player.currentTime = to; }, seconds);
+const names = async () => (await page.locator(".cell:visible .nm").allInnerTexts()).sort().join();
+await page.click("#pp");
+await goTo(15.6);
 await page.waitForTimeout(1200);
-const names = async () => (await page.locator(".cell:visible span").allInnerTexts()).sort().join();
-expect((await names()).includes("Ana Lima") && !(await names()).includes("Você"), `at 15.5 s the tiles are ${await names()}`);
-await page.evaluate(async () => { (await import("./app.js")).player.currentTime = 22; });
+expect((await names()) === "Ana Lima,Caio Reis,Duda Ramos,Você", `at 15.6 s the tiles are ${await names()}`);
+// All along the call the tiles are of whoever the core says is there, and the marks of whoever it says speaks.
+const { faces: everybody } = await desk("recording", { id: (await desk("recordings")).at(-1).id });
+const during = (stretches, ms, near) => stretches.map(([from, to]) => [from - near, to + near]).some(([from, to]) => from <= ms && ms < to);
+for (let second = 1.5; second < 25; second += 1) {
+  await goTo(second);
+  const { there, marked } = await page.evaluate(() => {
+    const shown = [...document.querySelectorAll(".cell:not([hidden])")].map((one) => [one.querySelector(".nm").textContent, one.classList.contains("speaks")]);
+    return { there: shown.map(([name]) => name), marked: shown.filter(([, speaks]) => speaks).map(([name]) => name) };
+  });
+  for (const { name, is_user, here, speaks } of everybody) {
+    const called = is_user ? "Você" : name, isThere = there.includes(called), isMarked = marked.includes(called);
+    if (during(here, second * 1000, -700)) expect(isThere, `${called} is there at ${second} s: ${there}`);
+    if (!during(here, second * 1000, 700)) expect(!isThere, `${called} is not there at ${second} s: ${there}`);
+    if (during(speaks, second * 1000, -100)) expect(isMarked, `${called} speaks at ${second} s: ${marked}`);
+    if (!during(speaks, second * 1000, 100)) expect(!isMarked, `${called} does not speak at ${second} s: ${marked}`);
+  }
+}
+await goTo(15.6);
+await page.waitForTimeout(1200);
+const cell = (name) => page.locator(".cell:visible", { hasText: name });
+expect(await cell("Duda Ramos").locator("img").evaluate((image) => image.naturalWidth === 256), "who has a picture in Meet is there with it");
+expect(await cell("Você").locator(".av svg").isVisible(), "and I am a face while my camera is off");
+expect((await page.locator(".cell.speaks:visible .nm").allInnerTexts()).join() === "Duda Ramos", "whoever speaks is marked, and nobody else");
+await shot("recording-faces");
+await cell("Duda Ramos").click();
+await until("a face can be in front as a camera can", async () => (await page.locator(".cell.main .nm").innerText()) === "Duda Ramos");
+await shot("recording-face-solo");
+await cell("Duda Ramos").click();
+await page.click("#pp");
+await goTo(22);
 await until("Caio and I are back at 22 s", async () => (await names()) === "Ana Lima,Caio Reis,Você");
 await until("the call ends where it ended, and not where the files do", async () => (await page.evaluate(async () => { const { player } = await import("./app.js"); return player.paused && Math.abs(player.currentTime - player.duration) < 0.2; })));
 expect((await text("#t-now")) === (await text("#t-all")), `and says so: ${await text(".ctl .t")}`);
@@ -324,7 +369,7 @@ if (kept.length > 1) {
   await until("the list is whole again", async () => (await page.locator("#days .rc").count()) === kept.length - 1);
   await page.locator("#days .rc").first().click();
   await page.waitForTimeout(1500);
-  expect((await page.locator(".cell:visible").count()) === 3, "a recording opens with its pictures in sight");
+  expect((await inSight()) === 4, "a recording opens with everybody in sight");
   expect((await text("#notes")).includes("retomada"), "what went wrong in a recording is said");
   await shot("recording-other");
 }
@@ -333,7 +378,7 @@ if (kept.length > 1) {
 // what the user allows and what goes on in it, and its huddle is recorded, put together and written down as any other.
 await tab("home");
 expect(!(await page.isVisible("#side .slack")), "nothing is said of Slack on a computer without its app");
-const allow = (given) => tell({ slack: { slack: true, sound: "unknown", microphone: "given", names: "refused", ...given } });
+const allow = (given) => tell({ slack: { slack: true, sound: "unknown", microphone: "given", names: "refused", picture: "unknown", ...given } });
 allow({});
 await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 await until("Slack stands with the accounts where its app is", async () => (await page.isVisible("#side .slack")) && (await text("#side .slack")).includes("Huddles ainda não estão configurados"));
@@ -342,9 +387,26 @@ const topOf = async (selector) => (await page.locator(selector).boundingBox())?.
 await until("and leads to what is left to do", async () => (await page.isVisible("#huddles-steps")) && (await topOf("#huddles-card")) >= 0 && (await topOf("#huddles-card")) < 60);
 await shot("huddles");
 await page.click("#huddles-steps li[data-need=sound] button");
-allow({ sound: "given", names: "given" });
-await until("which the card sees done by itself", async () => (await text("#side .slack")).includes("Huddles são gravados") && !(await page.isVisible("#huddles-steps")));
+const rest = { sound: "given", names: "given" }, ofPicture = "#huddles-steps li[data-need=picture] button";
+allow(rest);
+await until("which the card sees done by itself, and a huddle is recorded without its pictures", async () => (await text("#side .slack")).includes("Huddles são gravados sem imagem") && (await page.isVisible("#huddles-ready")));
+await tab("home");
+await until("which can be had, as Home says", () => page.isVisible("#pictures"));
+await shot("home-pictures");
+await page.click("#pictures-set-up");
+await until("where it leads to how", async () => (await page.isVisible(ofPicture)) && (await topOf("#huddles-card")) >= 0 && (await topOf("#huddles-card")) < 60);
+await shot("huddles-pictures");
+await page.click(ofPicture);
+allow({ ...rest, picture: "after_reopening" });
+await until("the card says what is left when macOS waits for the app to be opened again", async () => (await page.isVisible("#reopen")) && !(await page.isVisible(ofPicture)));
+expect(hasAsked("allow-huddles", { need: "picture" }), "after macOS was asked for them");
+await shot("huddles-reopen");
+allow({ ...rest, picture: "given" });
+await until("and then nothing is left to do", async () => (await text("#side .slack small")) === "Huddles são gravados" && !(await page.isVisible("#huddles-steps")));
 await shot("huddles-ready");
+await tab("home");
+expect(!(await page.isVisible("#pictures")), "and Home says no more of it");
+await tab("settings");
 await page.click("#huddles-on");
 await until("nobody has to have them recorded", async () => (await desk("settings")).huddles === false && (await text("#accounts .slack")).includes("Huddles não são gravados") && !(await page.isVisible("#side .slack")));
 await page.click("#huddles-on");
@@ -378,8 +440,29 @@ clearInterval(over);
 expect(/Ana Lima\s+Vamos publicar hoje\?\s+[\s\S]*Você\s+Vamos sim\./.test(await text("#lines")), `each with who said it: ${await text("#lines")}`);
 const lasts = () => page.evaluate(async () => (await import("./app.js")).player.duration);
 await until("and both sides as one sound", async () => Math.abs((await lasts()) - 4) < 0.5 && (await desk("recording", { id: (await desk("recordings"))[0].id })).files.length === 1);
+expect((await names()) === "Ana Lima,Você", `and everybody who was in it: ${await names()}`);
+// What Slack showed is no more what marks them. It was their words that came.
+await until("whoever speaks is marked by the words", async () => (await page.locator(".cell.speaks").count()) === 0);
+await page.waitForTimeout(500);
 await shot("huddle");
-await desk("delete", { id: (await desk("recordings"))[0].id });
+// On a Mac it has a film of its window, which here was out of sight for its last two seconds.
+const { id: ofHuddle } = (await desk("recordings"))[0], its = (name) => join(folder, ofHuddle, name);
+const people = ["0x5b8def", "0x58a27c", "0xc07a4a"].map((colour, i) => `drawbox=${140 + i * 560}:360:520:360:${colour}:fill`);
+const drawn = `color=0x2f1b36:s=1920x1080:r=15:d=4,${people}`;
+await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", drawn, "-pix_fmt", "yuv420p", its("window.mp4")]);
+const heard = JSON.parse(await readFile(its("recording.json"), "utf8")), window_gone = [{ from: 2000, to: 4000 }];
+const itsFilm = { name: "window", media: "window", mime: "video/mp4", offset: 0, width: 1920, height: 1080, bytes: 1, end: 4000 };
+await writeFile(its("recording.json"), JSON.stringify({ ...heard, tracks: [...heard.tracks, itsFilm], window_gone }));
+await tab("home");
+await page.locator("#recent .rc").first().click();
+await goTo(1);
+await until("a huddle has the film of its window", async () => (await inSight()) === 1 && (await page.isVisible("#mosaic video.on")) && (await names()) === "");
+await page.waitForTimeout(500);
+await shot("huddle-film");
+await goTo(3);
+await until("and everybody's face where the window was out of sight", async () => (await names()) === "Ana Lima,Você" && !(await page.isVisible("#mosaic video.on")));
+await shot("huddle-film-gone");
+await desk("delete", { id: ofHuddle });
 await tab("home");
 await until("and it can be deleted as any other", async () => !(await text("#recent")).includes("#deploy"));
 
@@ -411,6 +494,8 @@ expect((await ground()) !== byDay, "the page follows the window into the dark");
 await tab("library");
 if (await page.isVisible("#lib-rec")) await tab("library");
 await openFirst();
+await goTo(15.6);
+await page.waitForTimeout(1200);
 await shot("dark-recording");
 await tab("library");
 for (const name of TABS) {
@@ -502,7 +587,7 @@ const three = [one, { ...one, id: 2, address: `davi@${LONG}.example`, is: "signe
 const ways = three.map(({ id }) => ({ account: id, card: `d_${id}` }));
 const theirs = (title, from, to, ...ways) => ({ title, start: now + from * HOUR, end: now + to * HOUR, code: null, people: [], ways });
 /** Whoever has everything still to allow for huddles, and no speech model. */
-const noHuddles = { can: true, slack: true, sound: "refused", microphone: "unknown", names: "refused", words: { is: "failed", why: { kind: "offline" }, megabytes: 672 } };
+const noHuddles = { can: true, slack: true, sound: "refused", microphone: "unknown", names: "refused", picture: "refused", words: { is: "failed", why: { kind: "offline" }, megabytes: 672 } };
 const oneDay = { state: "read", from: "meet", at: now, meetings: [theirs("Weekly", -2, -1, ways[0]), theirs(`Planejamento${LONG}`, 0.2, 1, ...ways), theirs("Almoço", 2, 3, ways[1])] };
 const fitsEverywhere = async () => {
   Object.assign(windowAnswers, { accounts: () => ({ accounts: three, signing_in: null, waits_for: 2, call: null }), agenda: () => oneDay, huddles: () => noHuddles });
@@ -522,7 +607,54 @@ const fitsEverywhere = async () => {
   windowAnswers.agenda = () => agenda ?? desk("agenda");
   await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
 };
+/** Whoever has all of a huddle but its pictures: how each answer of macOS looks in the settings, and Home's line. */
+const picturesEverywhere = async () => {
+  const has = { can: true, slack: true, sound: "given", microphone: "given", names: "given", picture: "unknown", words: { is: "ready", megabytes: 0 } };
+  const answers = { unknown: {}, refused: { picture: "refused" }, after_reopening: { picture: "after_reopening" }, given: { names: "refused", picture: "given" } };
+  const say = async (now) => {
+    windowAnswers.huddles = () => ({ ...has, ...now });
+    await page.evaluate(() => window.__shell.on({ kind: "huddles" }));
+    await page.waitForTimeout(150);
+  };
+  /** Of one part of the screen, by day and by night. */
+  const looks = async (name, part) => {
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      if (shots) await page.locator(part).screenshot({ path: join(shots, `${name}-${colorScheme}-${await language()}.png`) });
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+  };
+  const placeOf = async (what) => { const { x, y } = await page.locator(what).boundingBox(); return `${Math.round(x)} ${Math.round(y)}`; };
+  for (const [width, wide] of [[1180, true], [960, true], [959, false], [760, false], [380, false]]) {
+    // As high as the card is, so that all of it is in the picture.
+    await shape(width, wide, 1300);
+    await tab("settings");
+    await page.evaluate(() => document.querySelector("#huddles-card").scrollIntoView({ block: "start" }));
+    const places = [];
+    for (const [answer, now] of Object.entries(answers)) {
+      await say(now);
+      await isInside(`the step for the pictures (${answer})`, width);
+      if (answer !== "given") places.push(await placeOf(answer === "after_reopening" ? "#reopen" : ofPicture));
+      await looks(`huddles-${answer}-${width}`, "#huddles-card");
+    }
+    expect(new Set(places).size === 1, `at ${width} points what stands under the step stays where it is: ${places}`);
+    await shape(width, wide);
+    await page.evaluate(() => localStorage.removeItem("told of the pictures of huddles"));
+    await say({});
+    await tab("home");
+    await until(`at ${width} points Home says that there are pictures`, () => page.isVisible("#pictures"));
+    await isInside("the line on Home", width);
+    await looks(`home-pictures-${width}`, "body");
+  }
+  await page.click("#pictures-no");
+  expect(!(await page.isVisible("#pictures")), "whoever closes that line sees it no more");
+  await page.reload();
+  await until("the app opens again", () => page.isVisible("#side .slack"));
+  expect((await text("#side .slack small")).length > 0 && !(await page.isVisible("#pictures")), "and not when the app is opened again either");
+  delete windowAnswers.huddles;
+};
 await fitsEverywhere();
+await picturesEverywhere();
 
 await page.setViewportSize({ width: 1360, height: 860 });
 await tab("settings");
@@ -533,6 +665,7 @@ await until("where it was", () => page.isVisible("#settings"));
 expect((await page.locator("[role=tab] span").allInnerTexts()).join() === "Home,Call,Recordings,Meetings,Settings", "with its tabs in English");
 await until("and what it records is said in English", async () => (await text("#lamp-b")).startsWith("Recording 01:") && /^Goes to daily.* when it ends\.$/.test(await text("#lamp-s")));
 await fitsEverywhere();
+await picturesEverywhere();
 
 await page.setViewportSize({ width: 1360, height: 860 });
 await tab("settings");

@@ -26,7 +26,7 @@ use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::desk::{Desk, DeskPorts};
 use recorder_core::domain::account::AccountId;
 use recorder_core::domain::feed::TrackMedia;
-use recorder_core::domain::huddle::{Heard, Side, Sighting, Tile, Window};
+use recorder_core::domain::huddle::{Caught, Heard, Side, Sighting, Tile, Window};
 use recorder_core::domain::language::Language;
 use recorder_core::domain::meeting::MeetingCode;
 use recorder_core::domain::outbox::{Channel, ChannelId, Outbox, Secret, Service, Trouble};
@@ -36,6 +36,7 @@ use recorder_core::domain::schedule::ScheduledMeeting;
 use recorder_core::domain::speech::{Speech, Word};
 use recorder_core::domain::transcript::{Line, Transcript};
 use recorder_core::domain::update::Scene;
+use recorder_core::domain::video::Size;
 use recorder_core::ports::driven::huddle_feed::{Access, HuddleFeed, Leave, Need};
 use recorder_core::ports::driven::media_finisher::MediaFinisher;
 use recorder_core::ports::driven::outbox_store::OutboxStore;
@@ -359,6 +360,53 @@ fn where_a_call_goes_is_settled_when_it_ends_and_not_after_its_copy() {
 }
 
 #[test]
+fn the_player_is_told_who_was_there_and_which_picture_is_a_screen() {
+    let b = bench(MemoryRecordingStore::default());
+    b.call();
+    let say = |at: i64, event: Value| {
+        b.clock.set(T0 + at);
+        let mut event = event;
+        event["t"] = json!(T0 + at);
+        b.desk.event(Page::Own(AccountId::FIRST), serde_json::from_value(event).unwrap());
+    };
+    let started = |track: &str, width: u32, height: u32| {
+        let what = json!({ "kind": "track_started", "track": track, "media": "camera", "mime": "video/mp4" });
+        let size = json!({ "width": width, "height": height });
+        Value::Object([what, size].iter().flat_map(|part| part.as_object().unwrap().clone()).collect())
+    };
+    let tile = |name: &str| json!({ "kind": "tile", "participant": name, "name": name });
+    say(1000, tile("Você"));
+    say(2000, tile("Bia"));
+    say(2500, started("camera-01", 1920, 1080));
+    say(2500, started("camera-02", 640, 360));
+    say(3400, json!({ "kind": "tile", "participant": "Caio", "name": "Caio", "track": "camera-02" }));
+    for track in ["camera-01", "camera-02"] {
+        b.desk.piece(AccountId::FIRST, track, 0, b"cam");
+    }
+    b.desk.portrait(AccountId::FIRST, "Bia", b"\xff\xd8\xff");
+    b.desk.portrait(AccountId(7), "Você", b"\xff\xd8\xff");
+    say(9000, json!({ "kind": "captions", "rows": [{ "row": 1, "speaker": "Bia", "text": "Bom dia" }] }));
+    say(20_000, json!({ "kind": "tile_gone", "participant": "Bia" }));
+    b.page_lost(T0 + 60_000);
+    let id = b.ask("recordings", Value::Null).unwrap()[0]["id"].clone();
+    let opened = b.ask("recording", json!({ "id": id })).unwrap();
+    assert_eq!(opened["screens"], json!(["camera-01"]));
+    assert_eq!(opened["own_names"], json!(["Ana"]));
+    let tiles = json!([{ "at": 2500, "tile": "camera-02", "name": "Caio" }]);
+    assert_eq!(opened["recording"]["tiles"], tiles, "since the camera is there, and not since the page looked");
+    let picture = format!("/recordings/{}/face-00.jpg", id.as_str().unwrap());
+    let length = opened["recording"]["duration"].clone();
+    assert_eq!(
+        opened["faces"],
+        json!([
+            { "name": "Ana", "is_user": true, "here": [[0, length]], "speaks": [[0, 500]], "picture": null },
+            { "name": "Bia", "is_user": false, "here": [[2000, 20_000]], "speaks": [[8000, 9500]], "picture": picture },
+            { "name": "Caio", "is_user": false, "here": [[3400, length]], "speaks": [], "picture": null },
+        ])
+    );
+}
+
+#[test]
 fn a_call_has_its_video_soon_after_it_ends() {
     let b = bench(MemoryRecordingStore::default());
     b.call();
@@ -644,7 +692,7 @@ fn there_are_no_huddles_while_the_user_wants_none() {
 /// Slack's app is there, and the user allows some of what is needed.
 fn allowed(sound: Leave) -> MemoryHuddles {
     let huddles = MemoryHuddles::default();
-    huddles.allow(Access { slack: true, sound, microphone: Leave::Given, names: Leave::Unknown });
+    huddles.allow(Access { slack: true, sound, microphone: Leave::Given, ..Access::default() });
     huddles
 }
 
@@ -668,15 +716,15 @@ fn the_screens_learn_what_huddles_still_need() {
     huddles.allow(Access { slack: false, sound: Leave::Refused, ..Access::default() });
     let b = Found { huddles, transcriber: Some(transcriber.clone()), ..Found::default() }.open();
     let expected = json!({
-        "can": true, "slack": false, "sound": "refused", "microphone": "unknown", "names": "unknown",
+        "can": true, "slack": false, "sound": "refused", "microphone": "unknown", "names": "unknown", "picture": "unknown",
         "words": { "is": "missing", "megabytes": 672 },
     });
     assert_eq!(b.ask("huddles", Value::Null).unwrap(), expected);
-    for need in ["sound", "names", "microphone"] {
+    for need in ["sound", "names", "microphone", "picture"] {
         b.ask("allow-huddles", json!({ "need": need })).unwrap();
     }
     assert!(b.ask("allow-huddles", json!({ "need": "screen" })).is_err());
-    assert_eq!(b.huddles.asked_for(), [Need::Sound, Need::Names, Need::Microphone]);
+    assert_eq!(b.huddles.asked_for(), [Need::Sound, Need::Names, Need::Microphone, Need::Picture]);
 }
 
 #[test]
@@ -804,11 +852,11 @@ impl HuddleFeed for Slow {
         self.slack.listen();
     }
 
-    fn heard(&self) -> Vec<Heard> {
-        self.slack.heard()
+    fn caught(&self) -> Caught {
+        self.slack.caught()
     }
 
-    fn stop(&self) -> Vec<Heard> {
+    fn stop(&self) -> Caught {
         self.closes.fetch_add(1, Ordering::SeqCst);
         drop(self.in_use.lock().unwrap());
         self.slack.stop()
@@ -1194,6 +1242,30 @@ fn a_call_is_told_to_the_screens_and_ends_in_the_list() {
 }
 
 #[test]
+fn what_stands_for_a_recording_is_a_camera_or_a_huddles_window() {
+    let cover = |media: &[TrackMedia]| {
+        let store = MemoryRecordingStore::default();
+        let mut one = Recording::begin(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), "Weekly".into(), T0);
+        one.state = RecordingState::Finished;
+        let size = Size { width: 1280, height: 720 };
+        let track = |media: &TrackMedia| Track {
+            media: *media,
+            bytes: 1,
+            ..Track::of_window(format!("{media:?}").to_lowercase(), size, 0)
+        };
+        one.tracks = media.iter().map(track).collect();
+        store.create(&one).unwrap();
+        let list = bench(store).ask("recordings", Value::Null).unwrap();
+        list[0]["cover"].as_str().map(|path| path.rsplit('/').next().unwrap().to_string())
+    };
+    use TrackMedia::{Camera, OwnCamera, Sound};
+    assert_eq!(cover(&[Sound]), None);
+    assert_eq!(cover(&[Sound, OwnCamera, Camera]).as_deref(), Some("camera.mp4"), "somebody else's, when there is one");
+    assert_eq!(cover(&[Sound, OwnCamera]).as_deref(), Some("owncamera.mp4"));
+    assert_eq!(cover(&[Sound, TrackMedia::Window]).as_deref(), Some("window.mp4"));
+}
+
+#[test]
 fn what_is_copied_has_the_name_that_the_user_goes_by_now() {
     let store = MemoryRecordingStore::default();
     let mut old = Recording::begin(MeetingCode::parse("aaa-aaaa-aaa").unwrap(), "Weekly".into(), T0);
@@ -1257,6 +1329,21 @@ fn a_calendar_is_of_one_account_and_the_others_meetings_are_beside_it() {
     let agenda = b.ask("agenda", Value::Null).unwrap();
     let day: Vec<_> = agenda["meetings"].as_array().unwrap().iter().map(|m| (&m["title"], &m["ways"])).collect();
     assert_eq!(day, [(&json!("Standup"), &json!([{ "account": 2, "card": "s_1" }])), (&json!("Weekly"), &json!([]))]);
+}
+
+#[test]
+fn a_call_keeps_the_name_that_its_account_has_in_meet() {
+    let b = bench(MemoryRecordingStore::default());
+    let is = |name: &str| json!({ "kind": "account", "t": T0, "name": name, "address": format!("{name}@example.com") });
+    b.says(is("Ana"));
+    b.ask("connect-account", Value::Null).unwrap();
+    let work = AccountId(2);
+    b.desk.event(Page::SignIn(work), serde_json::from_value(is("Ana Lima")).unwrap());
+    b.ask("open", json!({ "link": "aaa-aaaa-aaa", "account": 2 })).unwrap();
+    let call = json!({ "kind": "presence", "t": T0, "code": "aaa-aaaa-aaa", "title": "Meet", "in_call": true });
+    b.desk.event(Page::Own(work), serde_json::from_value(call).unwrap());
+    let id = b.ask("state", Value::Null).unwrap()["now"]["id"].clone();
+    assert_eq!(b.ask("recording", json!({ "id": id })).unwrap()["own_names"], json!(["Ana", "Ana Lima"]));
 }
 
 #[test]

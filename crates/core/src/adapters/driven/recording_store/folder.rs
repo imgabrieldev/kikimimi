@@ -7,6 +7,7 @@
 //!   pieces.jsonl      when each piece of media arrived
 //!   sound.mp4, camera-00.mp4, ...
 //!   others.pcm, own.pcm    the sides of a huddle, until they are one sound
+//!   face-00.jpg, ...  the pictures of who had one in Meet and no camera on
 //!   transcript.json, transcript.md
 //!   video.mp4         the whole call as one video, made out of the rest
 //! ```
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::driven::storage_error;
 use crate::domain::feed::FeedEvent;
 use crate::domain::fragments::whole;
+use crate::domain::portrait::Portrait;
 use crate::domain::recording::{Recording, RecordingId, Track};
 use crate::domain::transcript::Transcript;
 use crate::domain::EpochMs;
@@ -226,6 +228,16 @@ impl RecordingStore for FolderRecordingStore {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(storage_error(error)),
             _ => Ok(()),
         }
+    }
+
+    fn save_portrait(&self, id: &RecordingId, portrait: &Portrait, picture: &[u8]) -> Result<(), StorageError> {
+        let _alone = self.replacing();
+        replace(&self.existing(id)?.join(&portrait.file), picture)
+    }
+
+    fn portrait(&self, id: &RecordingId, portrait: &Portrait) -> Result<Content, StorageError> {
+        let path = self.existing(id)?.join(&portrait.file);
+        path.is_file().then_some(Content::OnDisk(path)).ok_or(StorageError::Missing)
     }
 
     fn save_transcript(&self, id: &RecordingId, transcript: &Transcript) -> Result<(), StorageError> {

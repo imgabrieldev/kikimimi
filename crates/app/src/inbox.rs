@@ -11,6 +11,7 @@ use recorder_core::adapters::driving::desk::Desk;
 use recorder_core::domain::account::AccountId;
 use recorder_core::domain::feed::FeedEvent;
 use recorder_core::domain::pages::{Landed, Page};
+use recorder_core::domain::portrait::MOST_BYTES;
 use tauri::{State, Webview};
 
 use crate::pages::page_of;
@@ -21,6 +22,11 @@ pub enum Said {
         from: AccountId,
         track: String,
         seq: u64,
+        bytes: Vec<u8>,
+    },
+    Portrait {
+        from: AccountId,
+        name: String,
         bytes: Vec<u8>,
     },
     /// The page and its recorders are gone.
@@ -39,6 +45,7 @@ impl Inbox {
                 match said {
                     Said::Event(from, event) => desk.event(from, event),
                     Said::Piece { from, track, seq, bytes } => desk.piece(from, &track, seq, &bytes),
+                    Said::Portrait { from, name, bytes } => desk.portrait(from, &name, &bytes),
                     Said::Lost(from) => desk.page_lost(from),
                     Said::Landed(page, landed) => desk.landed(page, landed),
                     Said::SignInClosed(id) => desk.sign_in_closed(id),
@@ -53,7 +60,7 @@ impl Inbox {
     }
 }
 
-// Neither command is async: Tauri then calls them one after the other, in the order the page did.
+// None of the commands is async: Tauri then calls them one after the other, in the order the page did.
 #[tauri::command]
 pub fn feed_event(event: FeedEvent, webview: Webview, inbox: State<'_, Inbox>) -> Result<(), String> {
     let from = page_of(webview.label()).ok_or("that is not an account's page")?;
@@ -71,4 +78,14 @@ pub fn feed_piece(
     let Some(Page::Own(from)) = page_of(webview.label()) else { return Err("no call is recorded there".into()) };
     let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
     inbox.put(Said::Piece { from, track, seq, bytes })
+}
+
+#[tauri::command]
+pub fn feed_portrait(name: String, data: &str, webview: Webview, inbox: State<'_, Inbox>) -> Result<(), String> {
+    let Some(Page::Own(from)) = page_of(webview.label()) else { return Err("no call is recorded there".into()) };
+    if data.len() > MOST_BYTES * 2 {
+        return Err("that is no small picture".into());
+    }
+    let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
+    inbox.put(Said::Portrait { from, name, bytes })
 }

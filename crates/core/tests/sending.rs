@@ -12,6 +12,7 @@ use recorder_core::adapters::driven::recording_store::memory::MemoryRecordingSto
 use recorder_core::adapters::driven::video_maker::memory::MemoryVideoMaker;
 use recorder_core::adapters::driving::sending::{Sending, SendingPorts};
 use recorder_core::application::send::{send, Errand, News, SendPorts};
+use recorder_core::domain::faces::faces;
 use recorder_core::domain::feed::FeedEvent;
 use recorder_core::domain::huddle::{Sighting, Tile, Window};
 use recorder_core::domain::language::Language::{English, Portuguese};
@@ -736,6 +737,9 @@ fn what_the_user_said_while_muted_in_a_huddle_stays_here() {
     b.turn();
     let own_voice = b.maker.made.lock().unwrap()[&call.id].own_voice.clone();
     assert_eq!(own_voice, [Stretch { from: 9500, to: 12_000 }], "nor is it in the video");
+    let heard = Transcript { lines: b.store.transcript(&call.id).unwrap().lines[..2].to_vec() };
+    let seen = faces(&b.store.load(&call.id).unwrap(), &b.store.events(&call.id).unwrap(), &heard, "Davi");
+    assert_eq!(b.maker.made.lock().unwrap()[&call.id].faces, seen, "nor is it shown that they spoke");
     b.clock.set(T0 + 60 * MINUTE);
     assert!(b.turn());
     let files = &b.posted()[0].files;

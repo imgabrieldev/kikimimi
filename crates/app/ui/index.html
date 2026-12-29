@@ -38,6 +38,7 @@
       <div><h1 id="hello"></h1><p id="today"></p></div>
       <form class="search" id="seek" data-ic="search" role="search"><input id="q-home" type="search" placeholder="Search what was said" aria-label="Search what was said" autocomplete="off" spellcheck="false"></form>
     </header>
+    <section class="card oncall" id="pictures" hidden><p>Huddles can be recorded with cameras and shared screens too.</p><button class="gbtn" id="pictures-set-up">Set up</button><button class="get" id="pictures-no" data-ic="close" title="Close"></button></section>
     <div class="grid">
       <div class="col">
         <section class="card"><h2>Today’s meetings<button class="more" data-go="agenda">Open Meetings</button></h2>
@@ -152,12 +153,13 @@
             <li data-need="sound"><i data-ic="done" role="img" aria-label="Done" hidden></i><div>To hear the others: what Slack plays, and nothing else of the Mac. <button class="gbtn"></button></div></li>
             <li data-need="microphone"><i data-ic="done" role="img" aria-label="Done" hidden></i><div>To hear you: the microphone, while Slack uses it. <button class="gbtn"></button></div></li>
             <li data-need="names"><i data-ic="done" role="img" aria-label="Done" hidden></i><div>To know who is speaking: what stands in Slack’s window. macOS calls that Accessibility. If Kikimimi is on there already, turn it off and on again. <button class="gbtn"></button></div></li>
+            <li data-need="picture"><i data-ic="done" role="img" aria-label="Done" hidden></i><div>To see cameras and shared screens: the huddle, and nothing else of the screen. macOS calls that Screen Recording. It shows a purple sign while Kikimimi films, and asks about once a month if that is still all right. <button class="gbtn"></button><b id="reopen" hidden>You allowed it. For it to work, quit Kikimimi with ⌘Q and open it again.</b></div></li>
           </ol>
           <p id="huddles-ready">Every huddle with somebody else in it is recorded while Kikimimi is open, also with its window closed. To have it open together with the Mac, right-click its icon in the Dock and choose Options, Open at Login.</p>
           <div class="film" id="model"><span id="model-t"></span><span class="load" id="model-bar" role="progressbar" aria-labelledby="model-t"><i></i></span><button class="lk" id="model-again">Try again</button></div>
           <button class="switch" id="huddles-on" role="switch" aria-checked="true"><i></i>Record huddles</button>
-          <p class="state">Leave the huddle’s window open and use headphones, so that it is clear who is speaking. A huddle has no pictures here. Kikimimi tells nobody in it: telling the other people is up to you.</p>
-          <p class="error" id="no-sound" hidden>A huddle has no sound and no transcript without ffmpeg, which is missing here. Open Terminal and run: <code translate="no">brew install ffmpeg</code></p>
+          <p class="state">Leave the huddle’s window open and use headphones, so that it is clear who is speaking. The window may lie under others, but while it is minimized or hidden it is not filmed. Kikimimi tells nobody in the huddle: telling the other people is up to you.</p>
+          <p class="error" id="no-sound" hidden>A huddle has no sound, no pictures and no transcript without ffmpeg, which is missing here. Open Terminal and run: <code translate="no">brew install ffmpeg</code></p>
         </div>
       </section>
       <section class="card"><h2>Recording calls</h2>

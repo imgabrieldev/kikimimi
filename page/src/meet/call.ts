@@ -1,5 +1,6 @@
 import type { Connections } from "../call/connections.ts";
 import { buttonWith, clean, CONTROL, findIcon, ICON, ICONS, looksLikeIcon, PARTICIPANT } from "./dom.ts";
+import { portraitOf } from "./portrait.ts";
 
 export function meetingCode(path: string): string | null {
   return /^\/([a-z]{3}-[a-z]{4}-[a-z]{3})\/?$/.exec(path)?.[1] ?? null;
@@ -38,6 +39,8 @@ export interface Tile {
   name: string;
   /** The picture in the tile, if it shows one. */
   picture: MediaStreamTrack | null;
+  /** Where the picture that stands for a camera comes from. */
+  portrait: string | null;
 }
 
 export function readTiles(document: Document): Tile[] {
@@ -45,7 +48,7 @@ export function readTiles(document: Document): Tile[] {
   for (const tile of document.querySelectorAll(`[${PARTICIPANT}]`)) {
     const participant = tile.getAttribute(PARTICIPANT) ?? "";
     if (participant === "") continue;
-    tiles.push({ participant, name: nameOf(tile) ?? "", picture: pictureOf(tile) });
+    tiles.push({ participant, name: nameOf(tile) ?? "", picture: pictureOf(tile), portrait: portraitOf(tile) });
   }
   return tiles;
 }

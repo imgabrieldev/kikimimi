@@ -11,6 +11,7 @@ use block2::{DynBlock, RcBlock};
 use objc2::runtime::Bool;
 use objc2_application_services::{kAXTrustedCheckOptionPrompt, AXIsProcessTrusted, AXIsProcessTrustedWithOptions};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFString};
+use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::{NSBundle, NSString};
 
 use super::super::asking::{answer, way};
@@ -61,14 +62,17 @@ struct Service {
 
 const SOUND: Service = Service { name: "kTCCServiceAudioCapture", reason: "NSAudioCaptureUsageDescription" };
 const MICROPHONE: Service = Service { name: "kTCCServiceMicrophone", reason: "NSMicrophoneUsageDescription" };
+/// This one is asked for without a reason.
+const PICTURE: &str = "kTCCServiceScreenCapture";
+
+/// What the list says of this app.
+fn listed(service: &'static str) -> Leave {
+    let Some(tcc) = Tcc::get() else { return Leave::Unknown };
+    // SAFETY: the name is a string that outlives the call, and there are no options.
+    answer(unsafe { (tcc.preflight)(&CFString::from_static_str(service), null()) })
+}
 
 impl Service {
-    fn leave(&self) -> Leave {
-        let Some(tcc) = Tcc::get() else { return Leave::Unknown };
-        // SAFETY: the name is a string that outlives the call, and there are no options.
-        answer(unsafe { (tcc.preflight)(&CFString::from_static_str(self.name), null()) })
-    }
-
     /// The system ends an app that asks without a reason.
     fn can_ask(&self) -> bool {
         let reason = NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(self.reason));
@@ -94,8 +98,14 @@ fn ask_for_windows() {
 
 pub fn leave(need: Need) -> Leave {
     match need {
-        Need::Sound => SOUND.leave(),
-        Need::Microphone => MICROPHONE.leave(),
+        Need::Sound => listed(SOUND.name),
+        Need::Microphone => listed(MICROPHONE.name),
+        Need::Picture if CGPreflightScreenCaptureAccess() => Leave::Given,
+        // For this one an app keeps the answer that it had when it was opened.
+        Need::Picture => match listed(PICTURE) {
+            Leave::Given => Leave::AfterReopening,
+            leave => leave,
+        },
         // SAFETY: it takes nothing, and any thread can ask.
         Need::Names if unsafe { AXIsProcessTrusted() } => Leave::Given,
         // The system does not say whether they refused or were never asked.
@@ -105,10 +115,12 @@ pub fn leave(need: Need) -> Leave {
 
 pub fn ask_for(need: Need) {
     static ASKED_FOR_WINDOWS: AtomicBool = AtomicBool::new(false);
+    static ASKED_FOR_PICTURE: AtomicBool = AtomicBool::new(false);
     let (page, can_ask, was_in_vain) = match need {
         Need::Sound => ("AudioCapture", SOUND.can_ask(), false),
         Need::Microphone => ("Microphone", MICROPHONE.can_ask(), false),
         Need::Names => ("Accessibility", true, ASKED_FOR_WINDOWS.swap(true, Ordering::Relaxed)),
+        Need::Picture => ("ScreenCapture", true, ASKED_FOR_PICTURE.swap(true, Ordering::Relaxed)),
     };
     let way = way(leave(need), can_ask, was_in_vain);
     if way.question {
@@ -116,6 +128,7 @@ pub fn ask_for(need: Need) {
             Need::Sound => SOUND.ask(),
             Need::Microphone => MICROPHONE.ask(),
             Need::Names => ask_for_windows(),
+            Need::Picture => drop(CGRequestScreenCaptureAccess()),
         }
     }
     if way.page {
