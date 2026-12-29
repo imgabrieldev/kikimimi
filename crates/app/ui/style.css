@@ -123,6 +123,8 @@ h1{font-size:25px;font-weight:700;letter-spacing:-.022em;line-height:1.15}
 .rc .l1 .tag{flex:none}
 .rc:hover .l1 b{color:var(--ac-tx)}
 .rc p{color:var(--tx2);font-size:13.5px;margin:3px 0 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em}.rc p.none{color:var(--tx3)}
+/* One that has words keeps them while it is written down. The bar is then below, in the room that every row has there. */
+.rc>div{position:relative}.rc .strip:not([hidden])+.load{position:absolute;inset:calc(100% + 4px) 0 auto;height:3px}
 .rc .dur{color:var(--tx2);font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
 .days{display:grid;gap:22px;margin-top:24px;max-width:1040px}#lib-list .top{max-width:1040px}
 .hint{color:var(--tx2);font-size:13.5px;margin:-2px 0 12px;max-width:80ch}
@@ -186,7 +188,10 @@ h1{font-size:25px;font-weight:700;letter-spacing:-.022em;line-height:1.15}
 .lines{flex:1;min-height:0;overflow-y:auto;padding-bottom:40px;-webkit-mask-image:linear-gradient(#000 calc(100% - 44px),transparent);mask-image:linear-gradient(#000 calc(100% - 44px),transparent)}
 .lines:empty{flex:none;padding:0}
 .find{margin:0 6px 8px;height:36px;border-radius:9px;background:var(--raise);display:flex;align-items:center;gap:9px;padding:0 12px;color:var(--tx2);flex:none}
-.nolines{display:grid;gap:12px;justify-items:start;padding:16px 6px;color:var(--tx3);line-height:1.5;font-variant-numeric:tabular-nums}.nolines .load{justify-self:stretch}
+.words{display:grid;gap:12px;justify-items:start;padding:16px 6px;color:var(--tx3);line-height:1.5;font-variant-numeric:tabular-nums}.words .load{justify-self:stretch}
+/* Under a transcript it has room for two lines and the bar, whatever it says, so that nothing moves when that changes. */
+.words.under{display:flex;flex-wrap:wrap;align-items:center;align-content:center;justify-content:space-between;gap:5px 14px;min-height:58px;margin:auto 10px 0;padding:5px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.35;flex:none}
+.words.under .load{flex-basis:100%}
 .ln{display:grid;grid-template-columns:40px 22px minmax(0,1fr);gap:0 10px;width:100%;padding:9px 10px;border-radius:10px;align-items:start}
 .ln:hover{background:var(--hover)}
 .ln time{font-variant-numeric:tabular-nums;color:var(--tx3);font-size:12.5px;padding-top:2px}.ln .av{--s:22px}
@@ -273,8 +278,10 @@ dialog>div{display:grid;gap:2px;padding:20px 12px 14px}dialog h2{padding:0 12px 
 #huddles-steps li{counter-increment:step;display:grid;grid-template-columns:24px minmax(0,1fr);gap:0 12px}#huddles-steps div{padding-top:2px}
 #huddles-steps li::before,#huddles-steps i{display:grid;place-items:center;height:24px;border-radius:50%;font-size:12.5px;font-weight:650;background:var(--raise)}
 #huddles-steps li::before{content:counter(step)}#huddles-steps .done::before{display:none}#huddles-steps i{background:var(--ok-bg);color:var(--ok-tx)}
-#huddles-steps .gbtn{display:flex;width:fit-content;margin-top:8px}#model{justify-self:stretch;background:none}
+#huddles-steps .gbtn{display:flex;width:fit-content;margin-top:8px}#unwritten{justify-self:stretch;background:none}
 #huddles-steps b{display:block;margin-top:8px;font-weight:600;color:var(--tx)}
+/* who writes down what was said, how that stands, and in which language */
+#transcription-card{text-wrap:pretty}#scribe-t{margin:10px 0 0}#model{margin-top:12px;background:none}#language-t{margin-top:20px}
 /* one line above the rest of a screen, with what can be done about it */
 .oncall{display:flex;align-items:center;gap:16px;margin-top:24px;padding:14px 22px;color:var(--tx2)}.oncall .btn{margin-left:auto}
 html.nw .oncall{margin-top:18px;padding-bottom:14px}#pictures{gap:8px}#pictures p{flex:1;min-width:0;text-wrap:pretty}#pictures .gbtn{margin-left:8px}

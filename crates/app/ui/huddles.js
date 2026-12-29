@@ -1,11 +1,10 @@
 // The huddles of Slack, which runs them in an app of its own. Kikimimi listens to it and films it from the outside.
-// Here is how that stands: what the user has to allow first, the model that writes down what was said, the card in the
-// settings that has both, and the line on the home screen for whoever has everything but the pictures.
+// Here is how that stands: what the user has to allow first, the card in the settings that has it, and the line on the
+// home screen for whoever has everything but the pictures. Who writes down what was said is in transcription.js.
 import { ask } from './bridge.js';
 import { t } from './language.js';
 import { inTurn, toSettings, write } from './parts.js';
-import { fill } from './video.js';
-import { $, el, ICON, inWords, weight } from './words.js';
+import { $, el, ICON } from './words.js';
 
 /** What the app last said of them, and what this card asks of the settings: whether the user wants them recorded. */
 export const huddles = { known: false, can: false, slack: false, sound: 'unknown', microphone: 'unknown', names: 'unknown', picture: 'unknown', words: { is: 'ready' }, wanted: () => true };
@@ -46,13 +45,6 @@ export function huddleFace() {
   face.innerHTML = ICON.huddle;
   return face;
 }
-/** What the app is doing about the words of one that is over, in words and in hundredths. */
-export function writing({ is, share }) {
-  if (is === 'writing') return { says: t('Writing down what was said, {n}%', { n: share }), share };
-  if (is === 'after_the_call') return { says: t('What was said waits for the call or huddle to end'), share };
-  if (is === 'fetching') return { says: t('What was said waits for the speech model'), share: 0 };
-  return is === 'waiting' ? { says: t('What was said is not written down yet'), share: 0 } : null;
-}
 
 // ---- the card
 function drawCard() {
@@ -68,18 +60,10 @@ function drawCard() {
     write(allow, leave === 'refused' ? t('Open System Settings') : t('Allow'));
   }
   $('reopen').hidden = huddles.picture !== 'after_reopening';
-  drawModel(on);
-}
-/** What writes them down is fetched once, and is said here until it is there. */
-function drawModel(on) {
-  const { is, share, why, megabytes } = huddles.words, left = { n: share, size: weight(megabytes * 1e6) };
-  $('model').hidden = !on || is === 'ready';
-  write($('model-t'), is === 'coming' ? t('Fetching the speech model, {n}%. Still to come: {size}.', left) : is === 'failed' ? t('The speech model could not be fetched. {why} The app tries again by itself.', { why: inWords(why) }) : t('The speech model is fetched once, by itself: {size}.', left));
-  $('model').classList.toggle('bad', is === 'failed'); $('model-again').hidden = is !== 'failed';
-  fill($('model-bar'), is === 'coming' ? share : null);
+  $('unwritten').hidden = !on || huddles.words.is !== 'failed';
 }
 for (const step of $('huddles-steps').children) step.querySelector('button').addEventListener('click', () => { ask('allow-huddles', { need: step.dataset.need }).then(readHuddles, () => {}); });
-$('model-again').addEventListener('click', () => { ask('fetch-again').catch(() => {}); });
+$('unwritten-why').addEventListener('click', () => toSettings('transcription-card'));
 // Whoever comes back from the System Settings may have changed something there, and macOS says nothing of an answer.
 const LOOK_EVERY = 2000;
 window.addEventListener('focus', () => { readHuddles(); });

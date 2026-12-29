@@ -47,7 +47,7 @@ const answers = {
   accounts: { accounts: ["connected", "reading", "signing_in", "signed_out", "silent", "leaving"].map((is, i) => account(i + 1, is)), signing_in: 3, waits_for: 3, call: null },
   state: { now: null, in_call: false, goes_to: null },
   window: { wide: true, pad: 0, seq: 1, tab: "home" },
-  settings: { own_name: "Bia", record_automatically: true, huddles: true, backup_folder: "", caption_language: "en-US", look: "system", language: null },
+  settings: { own_name: "Bia", record_automatically: true, huddles: true, backup_folder: "", caption_language: "en-US", transcription: "apple", look: "system", language: null },
   agenda: { state: "read", from: "meet", at: now, can_connect: true, meetings: [
     { title: "Weekly", start: now - HOUR / 60, end: now + HOUR / 60, code: "abc-defg-hij", people: ["Ana Lima", "Caio Reis"], ways: [{ account: 1, card: null }, { account: 4, card: null }] },
     { title: "", start: now + HOUR / 30, end: now + HOUR / 20, code: null, people: [], ways: [{ account: 1, card: null }] },
@@ -58,13 +58,14 @@ const answers = {
     { id: huddle, title: "", code: "slack-huddle", started_at: new Date(2024, 10, 20, 10, 15).getTime(), duration: 600_000, people: ["Bia", "Others"], first_words: "", bytes: 30, cover: null, video: { is: "none" }, words: { is: "none" } },
   ],
   recording: (asked) => ({
-    recording: { id, title: "", duration: 1_560_000, tracks: [], tiles: [], problems: asked.id === huddle ? ["Nothing was heard of the others."] : ["camera-00 stopped giving pieces. Its recorder was started again."] },
+    recording: { id, title: "", duration: 1_560_000, tracks: [{ name: "sound", media: "sound", mime: "audio/mp4", offset: 0, end: 1_560_000, bytes: 1_250_000_000 }], tiles: [], problems: asked.id === huddle ? ["Nothing was heard of the others."] : ["camera-00 stopped giving pieces. Its recorder was started again."] },
     transcript: { lines: asked.id === id ? [{ speaker: "Ana Lima", is_self: false, start: 1000, end: 2000, text: "Hello." }, { speaker: "x", is_self: true, start: 3000, end: 4000, text: "Hi." }] : [] },
-    files: [], faces: [], screens: [], deliveries: [],
+    files: [], faces: [], screens: [], deliveries: [], by: asked.id === id ? "captions" : null,
   }),
   sending: { can_make: false, channels: [channel], meetings: [{ code: "abc-defg-hij", title: "Weekly", rhythm: { every: "day" }, minute: 690, days: 4, last: now, channel: channel.id, transcript: true, last_sent: null }] },
   drives: ["/Users/someone/Library/CloudStorage/GoogleDrive-someone/My Drive"],
   huddles: { can: true, slack: true, sound: "given", microphone: "given", names: "refused", picture: "refused", words: { is: "failed", why: { kind: "disk_full" }, megabytes: 672 } },
+  transcription: { calls: null, huddles: "parakeet", apple: { is: "cannot", why: "computer" }, parakeet: { is: "failed", why: { kind: "disk_full" }, megabytes: 672 } },
 };
 
 it("is all in English when it is opened in English", async () => {
@@ -98,6 +99,7 @@ it("is all in English when it is opened in English", async () => {
   assert.match(text("accounts"), /meetings read today at \d\d:\d\d.*looking for meetings….*Waiting for you to sign in….*Show the window.*Signed out.*It did not answer.*Signing out…/);
   assert.equal(document.querySelector("#side .slack").textContent, "SlackHuddles are recorded without names");
   assert.equal(document.querySelector("#huddles-steps li:last-child button").textContent, "Open System Settings");
+  assert.equal(text("scribe-t"), "It needs a Mac with an Apple chip. Kikimimi’s own writes down the huddles instead, and calls keep Meet’s captions.");
   assert.equal(text("model-t"), "The speech model could not be fetched. The disk is full. The app tries again by itself.");
   assert.equal(text("lib-sum"), "3 recordings, 37 min in all");
   document.querySelector("#days .rc").click();
@@ -105,13 +107,14 @@ it("is all in English when it is opened in English", async () => {
   assert.equal(text("rec-size"), "On this computer, 1.3 GB");
   assert.equal(text("notes-list"), "A camera stopped coming for a few seconds, and went on being recorded after that.");
   assert.deepEqual([...document.querySelectorAll("#lines b")].map((b) => b.textContent), ["Ana Lima", "You"]);
+  assert.equal(text("words-t"), "Meet’s captions");
   $("speed").click();
   assert.equal(text("speed"), "1.25×");
 
   $("back").click();
   document.querySelectorAll("#days .rc")[2].click();
   await settled();
-  assert.deepEqual([text("rec-title"), text("no-lines-t")], ["Slack huddle", "This huddle has no transcript."]);
+  assert.deepEqual([text("rec-title"), text("words-t")], ["Slack huddle", "This huddle has no transcript."]);
   assert.equal(text("notes-list"), "Nothing was heard of the others. If they did speak, see in Settings that Kikimimi may hear Slack.");
   $("back").click();
   document.querySelector("#days .rc").click();

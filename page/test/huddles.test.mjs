@@ -14,7 +14,7 @@ const SET_UP = { can: true, slack: true, sound: "given", microphone: "given", na
 /** Whoever had huddles recorded before their pictures were one of the things to allow. */
 const NO_PICTURES = { ...SET_UP, picture: "unknown" };
 const NOT_SET_UP = { ...NO_PICTURES, sound: "unknown", microphone: "unknown", names: "unknown", words: { is: "missing", megabytes: 672 } };
-const settings = { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", look: "system", language: null };
+const settings = { own_name: "", record_automatically: true, huddles: true, backup_folder: "", caption_language: "pt-BR", transcription: "apple", look: "system", language: null };
 
 const line = (speaker, start, end, text) => ({ speaker, is_self: speaker === "Bia", start, end, text });
 const LINES = [line("Ana Lima", 1000, 9000, "Oi."), line("Bia", 10_000, 14_000, "Oi, Ana."), line("Outros", 15_000, 17_000, "Bom dia.")];
@@ -74,7 +74,7 @@ const tab = async (name) => {
 /** What the screens show when this is how it is with huddles. */
 const shown = async (huddles) => {
   answers.huddles = huddles;
-  await tell({ kind: "huddles" });
+  await tell({ kind: "transcription" });
 };
 /** Leaves a question open. The answer that whoever asks it gets later is one from that moment. */
 const leaveOpen = (question) => {
@@ -125,7 +125,7 @@ it("asks by itself how it is with Slack's huddles, and says nothing of Slack bef
 it("shows how it is with huddles by what was asked last", async () => {
   await tab("settings");
   const answer = leaveOpen("huddles");
-  window.__shell.on({ kind: "huddles" });
+  window.__shell.on({ kind: "transcription" });
   await settled();
   await shown(SET_UP);
   await answer(NOT_SET_UP);
@@ -299,34 +299,17 @@ it("is done with that line for good when the user closes it, or has allowed the 
   }
 });
 
-it("says how far the speech model is, and has it fetched again", async () => {
-  await tab("settings");
-  const says = () => isInSight($("#model")) && [text("#model-t"), $("#model").classList.contains("bad"), isInSight($("#model-bar")), isInSight($("#model-again"))];
-  assert.deepEqual(says(), ["O modelo de fala é baixado uma vez só, sozinho: 672 MB.", false, false, false]);
-  await shown({ ...SET_UP, words: { is: "coming", share: 42, megabytes: 390 } });
-  assert.deepEqual(says(), ["Baixando o modelo de fala, 42%. Ainda falta: 390 MB.", false, true, false]);
-  assert.equal($("#model-bar").getAttribute("aria-valuenow"), "42");
-  await shown({ ...SET_UP, words: { is: "failed", why: { kind: "offline" }, megabytes: 390 } });
-  assert.deepEqual(says(), ["Não foi possível baixar o modelo de fala. Sem conexão. O app tenta de novo sozinho.", true, false, true]);
-  asked.length = 0;
-  $("#model-again").click();
-  await settled();
-  assert.deepEqual(asked, [["fetch-again", null]], "the app says by itself how that goes");
-  await shown(SET_UP);
-  assert.equal(says(), false);
-});
-
 it("lets the user have no huddle recorded, and asks for nothing then", async () => {
   await tab("settings");
   const on = () => $("#huddles-on").getAttribute("aria-checked");
-  const seen = () => ["#huddles-steps", "#huddles-ready", "#model", "#huddles-on"].map((part) => isInSight($(part)));
-  assert.deepEqual([on(), seen()], ["true", [true, false, true, true]]);
+  const seen = () => ["#huddles-steps", "#huddles-ready", "#huddles-on"].map((part) => isInSight($(part)));
+  assert.deepEqual([on(), seen()], ["true", [true, false, true]]);
   $("#huddles-on").click();
   await settled();
   assert.deepEqual(asked.find(([what]) => what === "save-settings"), ["save-settings", { ...settings, huddles: false }]);
-  assert.deepEqual([on(), seen(), $("#side .slack")], ["false", [false, false, false, true], null]);
+  assert.deepEqual([on(), seen(), $("#side .slack")], ["false", [false, false, true], null]);
   await shown(SET_UP);
-  assert.deepEqual(seen(), [false, false, false, true], "and promises none");
+  assert.deepEqual(seen(), [false, false, true], "and promises none");
   $("#huddles-on").click();
   await settled();
   assert.deepEqual([on(), answers.settings.huddles, text("#side .slack small")], ["true", true, "Huddles são gravados"]);
@@ -345,7 +328,7 @@ it("looks again whenever it may have changed, and leaves Slack's row where it is
     return count("huddles") - before;
   };
   assert.equal(await reads(() => window.dispatchEvent(new window.Event("focus"))), 1, "the user comes back from the System Settings");
-  assert.equal(await reads(() => tell({ kind: "huddles" })), 1);
+  assert.equal(await reads(() => tell({ kind: "transcription" })), 1);
   assert.deepEqual([$("#side .slack") === row, row.querySelector("b").firstChild === name, document.activeElement === row], [true, true, true]);
   assert.equal(await reads(() => tab("settings")), 1);
 });
@@ -578,22 +561,19 @@ it("says what is under way of a huddle, and not what waits beside it", async () 
 });
 
 it("says why a huddle has no transcript, or how far it is, where the transcript would be", async () => {
-  const says = () => [text("#no-lines-t"), bar($("#no-lines-bar")), isInSight($("#write-down"))];
+  const says = () => [text("#words-t"), bar($("#words-bar")), isInSight($("#write-down")) && text("#write-down")];
   const tells = (words) => tell({ kind: "words", id: NEW.id, words });
   await open({ ...NEW, words: writes(1) }, { transcript: { lines: [] } });
-  assert.deepEqual([isInSight($("#no-lines")), says()], [true, ["Escrevendo o que foi dito, 1%", "1", false]]);
+  assert.deepEqual([isInSight($("#words")), says()], [true, ["Escrevendo o que foi dito, 1%", "1", false]]);
   await tells(writes(2));
   assert.deepEqual(says(), ["Escrevendo o que foi dito, 2%", "2", false]);
   await tells({ is: "fetching" });
   assert.deepEqual(says(), ["A transcrição espera o modelo de fala", "0", false]);
   await tells({ is: "failed", why: { kind: "disk_full" } });
-  assert.deepEqual(says(), ["Não foi possível escrever o que foi dito. O disco está cheio.", false, true]);
+  assert.deepEqual(says(), ["Não foi possível escrever o que foi dito. O disco está cheio.", false, "Tentar de novo"]);
   assert.deepEqual(lamp().slice(0, 2), ["O huddle não foi transcrito", "O disco está cheio."]);
   await tells({ is: "none" });
-  assert.deepEqual(says(), ["Este huddle não tem transcrição.", false, true], "nobody said anything in it");
-  $("#back").click();
-  await open({ ...CALL, id: "20261221T103000Z-abc-defg-hij" }, { transcript: { lines: [] } });
-  assert.deepEqual(says(), ["Esta gravação não tem transcrição: nenhuma legenda do Meet foi lida nesta chamada.", false, false]);
+  assert.deepEqual(says(), ["Este huddle não tem transcrição.", false, "Transcrever"], "nobody said anything in it");
 });
 
 it("writes a huddle down when it is asked again, and says when it cannot", async () => {
@@ -604,15 +584,15 @@ it("writes a huddle down when it is asked again, and says when it cannot", async
   await settled();
   assert.deepEqual(asked.at(-1), ["write-down", { id: NEW.id }]);
   await tell({ kind: "words", id: NEW.id, words: { is: "waiting" } });
-  assert.deepEqual([text("#no-lines-t"), isInSight($("#write-down"))], ["A transcrição ainda não foi escrita", false]);
+  assert.deepEqual([text("#words-t"), isInSight($("#write-down"))], ["A transcrição ainda não foi escrita", false]);
   await tell({ kind: "words", id: NEW.id, words: writes(3) });
   await answer(null);
-  assert.equal(text("#no-lines-t"), "Escrevendo o que foi dito, 3%", "that it was heard is no news");
+  assert.equal(text("#words-t"), "Escrevendo o que foi dito, 3%", "that it was heard is no news");
   await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
   answers["write-down"] = () => Promise.reject("it is not there");
   $("#write-down").click();
   await settled();
-  assert.deepEqual([text("#no-lines-t"), isInSight($("#write-down"))], ["Não foi possível escrever o que foi dito. Não está mais na pasta do app.", true]);
+  assert.deepEqual([text("#words-t"), isInSight($("#write-down"))], ["Não foi possível escrever o que foi dito. Não está mais na pasta do app.", true]);
 });
 
 it("does not say that it could not be written down while it is being written down", async () => {
@@ -624,7 +604,7 @@ it("does not say that it could not be written down while it is being written dow
   $("#write-down").click();
   await settled();
   await tell({ kind: "words", id: NEW.id, words: writes(42) });
-  assert.deepEqual([text("#no-lines-t"), isInSight($("#notes"))], ["Escrevendo o que foi dito, 42%", false]);
+  assert.deepEqual([text("#words-t"), isInSight($("#notes"))], ["Escrevendo o que foi dito, 42%", false]);
 });
 
 it("puts the transcript in the page that is open as soon as it is there, and takes nothing out of the user's hands", async () => {
@@ -639,7 +619,7 @@ it("puts the transcript in the page that is open as soon as it is there, and tak
   title.textContent = "Dep";
   Object.assign(answers, { recordings: [{ ...NEW, first_words: "Oi." }], recording: { ...opened, ...sound } });
   await tell({ kind: "words", id: NEW.id, words: { is: "none" } });
-  assert.deepEqual([all("#lines .ln").length, isInSight($("#no-lines"))], [3, false]);
+  assert.deepEqual([all("#lines .ln").length, isInSight($("#words"))], [3, false]);
   assert.deepEqual([$("#find").disabled, $("#copy").disabled], [false, false]);
   assert.deepEqual([text("#lamp-b"), text("#lamp-k")], ["A transcrição está pronta", "Ver em Gravações"]);
   assert.equal(player.currentTime, 7, "whatever plays goes on");

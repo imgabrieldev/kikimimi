@@ -586,12 +586,14 @@ const one = { id: 1, service: "google", name: "Davi Melo", address: "davi@exampl
 const three = [one, { ...one, id: 2, address: `davi@${LONG}.example`, is: "signed_out" }, { ...one, id: 3, address: "davi@example.org", is: "silent" }];
 const ways = three.map(({ id }) => ({ account: id, card: `d_${id}` }));
 const theirs = (title, from, to, ...ways) => ({ title, start: now + from * HOUR, end: now + to * HOUR, code: null, people: [], ways });
-/** Whoever has everything still to allow for huddles, and no speech model. */
-const noHuddles = { can: true, slack: true, sound: "refused", microphone: "unknown", names: "refused", picture: "refused", words: { is: "failed", why: { kind: "offline" }, megabytes: 672 } };
+/** Whoever has everything still to allow for huddles, and nothing that writes down what is said. */
+const noModel = { is: "failed", why: { kind: "offline" }, megabytes: 672 };
+const noHuddles = { can: true, slack: true, sound: "refused", microphone: "unknown", names: "refused", picture: "refused", words: noModel };
+const noWords = { calls: null, huddles: "parakeet", apple: { is: "cannot", why: "system" }, parakeet: noModel };
 const oneDay = { state: "read", from: "meet", at: now, meetings: [theirs("Weekly", -2, -1, ways[0]), theirs(`Planejamento${LONG}`, 0.2, 1, ...ways), theirs("Almoço", 2, 3, ways[1])] };
 const fitsEverywhere = async () => {
-  Object.assign(windowAnswers, { accounts: () => ({ accounts: three, signing_in: null, waits_for: 2, call: null }), agenda: () => oneDay, huddles: () => noHuddles });
-  await page.evaluate(() => { for (const kind of ["accounts", "huddles"]) window.__shell.on({ kind }); });
+  Object.assign(windowAnswers, { accounts: () => ({ accounts: three, signing_in: null, waits_for: 2, call: null }), agenda: () => oneDay, huddles: () => noHuddles, transcription: () => noWords });
+  await page.evaluate(() => { for (const kind of ["accounts", "transcription"]) window.__shell.on({ kind }); });
   await until("three accounts have one day", async () => (await page.locator("#home .day .foot").count()) === 2);
   await fits(1180, true);
   await fits(960, true);
@@ -602,8 +604,7 @@ const fitsEverywhere = async () => {
     const inOrder = boxes.every((box, i) => box && box.x >= (i ? boxes[i - 1].x + boxes[i - 1].width : 0) && box.x + box.width <= width);
     expect(inOrder, `at ${width} points the bar has room for all of it: ${JSON.stringify(boxes)}`);
   }
-  delete windowAnswers.accounts;
-  delete windowAnswers.huddles;
+  for (const what of ["accounts", "huddles", "transcription"]) delete windowAnswers[what];
   windowAnswers.agenda = () => agenda ?? desk("agenda");
   await page.evaluate(() => window.__shell.on({ kind: "accounts" }));
 };
@@ -613,7 +614,7 @@ const picturesEverywhere = async () => {
   const answers = { unknown: {}, refused: { picture: "refused" }, after_reopening: { picture: "after_reopening" }, given: { names: "refused", picture: "given" } };
   const say = async (now) => {
     windowAnswers.huddles = () => ({ ...has, ...now });
-    await page.evaluate(() => window.__shell.on({ kind: "huddles" }));
+    await page.evaluate(() => window.__shell.on({ kind: "transcription" }));
     await page.waitForTimeout(150);
   };
   /** Of one part of the screen, by day and by night. */

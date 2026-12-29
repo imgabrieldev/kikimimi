@@ -50,7 +50,7 @@ let early, saved;
 const { settings } = answers;
 answers.settings = async () => {
   answers.settings = settings;
-  window.__shell.on({ kind: "huddles" });
+  window.__shell.on({ kind: "transcription" });
   await settled();
   early = [...document.querySelectorAll("#side b")].map(words);
   choose($("#look"), "light");
@@ -487,15 +487,15 @@ it("does not ask what to connect while somebody signs in, nor behind Meet's page
 it("says of Slack that its app is missing where it is", async () => {
   const { huddles } = answers;
   answers.huddles = { ...huddles, slack: false };
-  window.__shell.on({ kind: "huddles" });
+  window.__shell.on({ kind: "transcription" });
   await settled();
   assert.equal(text("#connect-slack"), "O app dele não está neste computador");
   answers.huddles = { ...huddles, can: false, slack: false };
-  window.__shell.on({ kind: "huddles" });
+  window.__shell.on({ kind: "transcription" });
   await settled();
   assert.equal(text("#connect-slack"), "Para isso o Mac precisa do macOS 14.2 ou de um mais novo.");
   answers.huddles = huddles;
-  window.__shell.on({ kind: "huddles" });
+  window.__shell.on({ kind: "transcription" });
   await settled();
 });
 

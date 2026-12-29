@@ -4,11 +4,12 @@
 import { chosen, readAccounts } from './accounts.js';
 import { ask, srcOf } from './bridge.js';
 import { day, readDay } from './day.js';
-import { huddles, isHuddle, isOfHuddle, readHuddles, showHuddles, writing } from './huddles.js';
+import { huddles, isHuddle, isOfHuddle, readHuddles, showHuddles } from './huddles.js';
 import { many, speak, t } from './language.js';
 import { Mosaic } from './mosaic.js';
 import { redraw, toSettings, write } from './parts.js';
 import { closePost, doingNow, hearPost, openPost, readSending } from './sending.js';
+import { readTranscription, transcription, writing } from './transcription.js';
 import { tellUnsaved } from './unsaved.js';
 import { readUpdates, showUpdates, updates, whatCame } from './updates.js';
 import { drawFilm, fill, filming, hearVideo, paintTake, remember, take, tryAgain } from './video.js';
@@ -23,8 +24,8 @@ const state = {
   /** What is being recorded, what is said of it when it is a huddle, and how often what is shown of it has changed. */
   on: '', huddle: '', changes: 0,
 };
-/** What was said in each recording, by its id. */
-const said = new Map(), thumbs = new Map(), rows = new Map();
+/** What was said in each recording, by its id, and which were written down since that was read. */
+const said = new Map(), rewritten = new Set(), thumbs = new Map(), rows = new Map();
 const itemOf = (id) => state.items.find((item) => item.id === id);
 export const player = new Mosaic($('mosaic'), ME);
 
@@ -65,7 +66,7 @@ function show(tab, fromApp) {
   if (tab === 'home' || tab === 'library') refresh();
   if (tab !== 'library') readDay();
   if (tab === 'agenda' || tab === 'settings') readSending();
-  if (tab === 'settings') { drawSettings(); readHuddles(); }
+  if (tab === 'settings') { drawSettings(); readScribes(); }
 }
 for (const b of tabs) b.addEventListener('click', () => { if (b.dataset.tab === 'library' && state.tab === 'library') closeRec(); show(b.dataset.tab); });
 document.querySelector('.shell nav').addEventListener('keydown', (e) => {
@@ -92,7 +93,7 @@ window.addEventListener('resize', () => { clearTimeout(settle); settle = setTime
 let ticker = 0, asker = 0, sayTimer = 0;
 /** What the app is doing with a recording that is over, in words and in hundredths. One thing at a time is under way. */
 const doing = ({ video, words }) => (words.is === 'writing' ? writing(words) : filming(video) ?? writing(words));
-/** What it does by itself between calls: a recording on its way to a channel, a video being made, a huddle written down. */
+/** What it does by itself between calls: a recording on its way to a channel, a video being made, one written down. */
 function underWay() {
   const item = state.items.find(({ video, words }) => video.is === 'making' || words.is === 'writing');
   return state.going ?? (item && doing(item));
@@ -189,7 +190,8 @@ const HEARD = {
     if (id && id === state.on) isOver();
     say(...state.broke.says);
   },
-  no_captions: () => say(t('Recording without a transcript'), t('Meet’s captions could not be turned on. Turn them on in the call.')),
+  // Whoever listens to the call afterwards hears what was said, and not who said it.
+  no_captions: () => say(transcription.calls ? t('Recording without names') : t('Recording without a transcript'), t('Meet’s captions could not be turned on. Turn them on in the call.')),
   agenda: () => readDay(),
   // Meet's page may have come, or gone, and a window of these screens has no room beside it.
   accounts: () => readAccounts().then(showUpdates),
@@ -211,7 +213,7 @@ const HEARD = {
     if (holds?.files.length) readRec(item); else if (holds && state.opened) { state.opened.recording = holds.recording; drawNotes(); }
   },
   deliveries: (e) => { hearPost(e); followSending(e); },
-  huddles: () => readHuddles(),
+  transcription: () => readScribes(),
   updates: () => readUpdates().then(tellWhatCame),
   video: ({ id, video }) => { heard.set(id, { ...heard.get(id), video }); const item = itemOf(id); if (item) hearVideo(item, video); },
   words: ({ id, words }) => {
@@ -221,19 +223,32 @@ const HEARD = {
     if (item) hearWords(item, words); else if (words.is === 'none') refresh();
   },
 };
-/** The app says how it is with the words of a huddle. When they are there they are read, and whatever plays goes on. */
+/** Who writes down what was said, and how that is for the huddles. */
+const readScribes = () => { readTranscription(); readHuddles(); };
+/** The app says how it is with the words of a recording. When they are there they are read, and whatever plays goes on. */
 async function hearWords(item, words) {
-  const { is } = item.words, { id } = item;
+  const { is } = item.words;
   item.words = words;
   repaint(item);
   if (!sayTimer) rest();
-  if (state.current === item && state.opened) drawNoLines();
-  if (words.is === 'failed') say(t('The huddle was not written down'), inWords(words.why), ...seeing(id));
-  if (words.is !== 'none' || is === 'none') return;
-  said.delete(id);
+  if (words.is === 'failed') say(...unwritten(item), ...seeing(item.id));
+  // Its page goes on saying how far it is until it has read what came of it.
+  if (words.is !== 'none') { if (state.current === item && state.opened) drawWords(); return; }
+  if (is === 'none') return;
+  await readAgain(item);
+  if (item.first_words) say(t('The transcript is ready'), '', ...seeing(item.id));
+}
+/** That a recording was not written down, and why. A call has what Meet wrote all the same. */
+function unwritten(item) {
+  const why = inWords(item.words.why);
+  if (isHuddle(item)) return [t('The huddle was not written down'), why];
+  return [t('The call was not written down'), item.by === 'captions' ? t('{why} Meet’s captions stay.', { why }) : why];
+}
+/** What was read of its words may be from before. */
+function readAgain(item) {
+  rewritten.add(item.id);
   if (state.current === item) readRec(item);
-  await refresh();
-  if (item.first_words) say(t('The transcript is ready'), '', ...seeing(id));
+  return refresh();
 }
 /** Every sending that was seen waiting. What becomes of one is said once, whatever screen is in sight. */
 const waited = new Set();
@@ -307,13 +322,15 @@ function row(item, short) {
 }
 function paintRow(item, r) {
   const { people, seg } = talk(item), p = r.querySelector('p'), strip = r.querySelector('.strip'), hit = r.dataset.sought && state.hits?.get(item.id), now = doing(item);
+  // The words that it has stay in sight while it is written down. Only a video takes their place.
+  const instead = item.first_words && (item.words.is === 'writing' || !filming(item.video)) ? null : now;
   const names = people.length ? people.map((x) => x.name) : item.people;
   r.querySelector('.tag').hidden = item.id !== state.fresh;
   write(r.querySelector('.l1 span'), [isHuddle(item) ? t('Slack huddle') : '', r.dataset.when, names.length ? listNames(names) : ''].filter(Boolean).join(' · '));
-  if (!hit) write(p, now?.says ?? (item.first_words || t('No transcript')));
+  if (!hit) write(p, instead?.says ?? (item.first_words || t('No transcript')));
   else if (p.textContent !== hit.text) { p.textContent = ''; paintText(p, hit.text, low($('q-list').value.trim())); }
   p.classList.toggle('none', !item.first_words && !now);
-  segs(strip, seg); strip.hidden = now !== null;
+  segs(strip, seg); strip.hidden = instead !== null;
   fill(r.querySelector('.load'), now?.share);
   paintTake(r.querySelector('.get'), item);
   write(r.querySelector('.dur'), span(seconds(item)));
@@ -346,6 +363,12 @@ function look(item) {
     probe.src = srcOf(item.cover);
   });
 }
+/** What was said in a recording, and who wrote it down. */
+function keepWords(item, { transcript, by }) {
+  rewritten.delete(item.id);
+  said.set(item.id, linesOf(transcript));
+  item.by = by;
+}
 let busy = false, again = false;
 async function enrich() {
   if (busy) { again = true; return; }
@@ -353,13 +376,13 @@ async function enrich() {
   do {
     again = false;
     for (const item of state.items.slice(0, 40)) {
-      if (!said.has(item.id)) {
+      if (!said.has(item.id) || rewritten.has(item.id)) {
         const { is } = item.words;
-        let lines;
-        try { lines = linesOf((await ask('recording', { id: item.id })).transcript); } catch { continue; }
+        let opened;
+        try { opened = await ask('recording', { id: item.id }); } catch { continue; }
         // Its words came meanwhile, and this answer can be from before.
         if (item.words.is !== is) { again = true; continue; }
-        said.set(item.id, lines);
+        keepWords(item, opened);
         repaint(item);
       }
       if (item.cover && !thumbs.has(item.id)) { await look(item); repaint(item); }
@@ -455,7 +478,7 @@ function drawList() {
 const tellShown = () => { ask('showing', { id: state.current?.id ?? null }).catch(() => {}); };
 async function openRec(item, hit) {
   state.current = item; tellShown(); state.view = 'rec'; state.opened = null;
-  $('lib-list').hidden = true; $('lib-rec').hidden = false; $('main').scrollTop = 0;
+  $('lib-list').hidden = true; $('lib-rec').hidden = false; $('main').scrollTop = $('lines').scrollTop = 0;
   $('find').value = ''; calm();
   drawFilm(item);
   player.close();
@@ -470,12 +493,14 @@ async function readRec(item) {
   // Whatever plays goes on.
   if (state.opened?.files.length) player.meet(faces);
   else player.open(opened.recording, opened.files.map(srcOf), { ...opened, faces });
+  const goBack = keepPlace();
   state.opened = opened;
   // The list may have it from before its two sides were one sound.
   if (opened.files.length) item.bytes = opened.recording.tracks.reduce((all, { bytes }) => all + bytes, 0);
   readText(item.id);
-  said.set(item.id, linesOf(opened.transcript));
+  keepWords(item, opened);
   drawRec();
+  goBack();
   openPost(item, opened.deliveries, opened.transcript.lines.length > 0);
   drawFaces(item);
   return true;
@@ -495,7 +520,7 @@ function drawBackup() {
 function drawRec() {
   const item = state.current, d = began(item), { lines, seg, people, D } = talk(item), names = people.map((p) => p.name), any = lines.length > 0;
   state.lines = lines; state.D = Math.max(1, seconds(item));
-  // Somebody may be writing another one when the words of a huddle come.
+  // Somebody may be writing another one when its words come.
   if (document.activeElement !== title) title.textContent = called(item) || longDay(d) + ', ' + hour(d);
   $('rec-kind').textContent = item.title && isHuddle(item) ? t('Slack huddle') : '';
   $('rec-when').textContent = called(item) ? dayName(d) + ', ' + hour(d) : '';
@@ -561,25 +586,37 @@ function drawLines() {
     drawn++;
   });
   const any = state.lines.length > 0;
-  drawNoLines();
+  drawWords();
   $('no-match').hidden = !(any && drawn === 0);
   $('find').disabled = !any; $('copy').disabled = !any;
   state.now = -1;
   follow();
 }
-/** What stands in place of a transcript: why there is none, or how far it is. Meet writes one down during the call, or never. */
-function drawNoLines() {
-  const { words } = state.current, now = writing(words), failed = words.is === 'failed', ofMeet = !isHuddle(state.current);
-  $('no-lines').hidden = state.lines.length > 0;
-  write($('no-lines-t'), now?.says ?? (failed ? t('What was said could not be written down. {why}', { why: inWords(words.why) }) : ofMeet ? t('This recording has no transcript: none of Meet’s captions were read in this call.') : t('This huddle has no transcript.')));
-  fill($('no-lines-bar'), now?.share);
-  $('write-down').hidden = ofMeet || now !== null;
+const BY = { apple: t('Written down by Apple’s transcription'), parakeet: t('Written down by Kikimimi’s own'), captions: t('Meet’s captions') };
+const hasSound = () => state.opened.recording.tracks.some(({ media }) => media === 'sound');
+/** Whether it would come out in another way than it is. A call that nobody listens to gets what Meet wrote, which can
+ *  take the place of what somebody heard. The two sides of a huddle are not in the answer until they are one sound. */
+const isWritable = (item) => isHuddle(item) || (hasSound() && (transcription.calls !== null || item.by === 'apple' || item.by === 'parakeet'));
+/** What is said of its words: why there are none, or how far they are, and under a transcript who wrote it. */
+function drawWords() {
+  const item = state.current, { words } = item, now = writing(words), failed = words.is === 'failed', any = state.lines.length > 0;
+  const none = isHuddle(item) ? t('This huddle has no transcript.') : t('This recording has no transcript: none of Meet’s captions were read in this call.');
+  const says = now?.says ?? (failed ? t('What was said could not be written down. {why}', { why: inWords(words.why) }) : any ? BY[item.by] : none);
+  $('words').hidden = any && !(says && hasSound());
+  $('words').classList.toggle('under', any);
+  write($('words-t'), says ?? '');
+  fill($('words-bar'), now?.share);
+  $('write-down').className = any ? 'lk' : 'gbtn';
+  write($('write-down'), any ? t('Write it down again') : failed ? t('Try again') : t('Write it down'));
+  $('write-down').hidden = now !== null || !isWritable(item);
 }
 $('write-down').addEventListener('click', () => {
   const item = state.current;
-  // How it goes on is told by itself.
-  ask('write-down', { id: item.id }).then(() => { if (state.current === item) readRec(item); }, (e) => hearWords(item, { is: 'failed', why: { said: e } }));
+  // How it goes on is told by itself. Only what Meet wrote is there at once.
+  ask('write-down', { id: item.id }).then(() => readAgain(item), (e) => hearWords(item, { is: 'failed', why: { said: e } }));
 });
+// Who listens to calls was chosen in the settings meanwhile.
+document.addEventListener('transcription', () => { if (state.current && state.opened) drawWords(); });
 $('find').addEventListener('input', drawLines);
 $('lines').addEventListener('click', (e) => {
   const b = e.target.closest('.ln');
@@ -593,6 +630,19 @@ const FADED = 44;
 function bring(box, line) {
   const { top, bottom } = line.getBoundingClientRect(), sight = box.getBoundingClientRect();
   if (top < sight.top || bottom > sight.bottom - FADED) box.scrollTop += top - sight.top - sight.height / 3;
+}
+/** Goes back to where somebody was in the transcript once its lines are others: what was said at that moment stands where
+ *  it stood. In a narrow window it is the screen that scrolls. */
+function keepPlace() {
+  const box = state.wide ? $('lines') : $('main'), { scrollTop } = box, edge = box.getBoundingClientRect().top;
+  const lines = () => [...$('lines').children], topOf = (line) => line.getBoundingClientRect().top, saidAt = (line) => state.lines[line.dataset.i].t;
+  // Whoever has not scrolled into it has no line above the edge, and stays where they are.
+  const read = lines().findLast((line) => topOf(line) < edge), at = read && saidAt(read), top = read && topOf(read);
+  return () => {
+    box.scrollTop = scrollTop;
+    const same = read && lines().findLast((line) => saidAt(line) <= at);
+    if (same) box.scrollTop += topOf(same) - top;
+  };
 }
 /** The line being said is marked and in sight, while the recording plays and when the user goes to another moment. */
 function follow() {
@@ -712,6 +762,7 @@ async function drawSettings() {
   state.settings = await ask('settings');
   $('auto').setAttribute('aria-checked', String(state.settings.record_automatically));
   showHuddles(); showUpdates();
+  $('scribe').value = state.settings.transcription;
   $('language').value = state.settings.caption_language;
   $('look').value = state.settings.look;
   $('tongue').value = state.settings.language ?? '';
@@ -747,7 +798,9 @@ Object.assign(huddles, { wanted: () => state.settings?.huddles !== false });
 $('huddles-on').addEventListener('click', () => save({ huddles: !huddles.wanted() }));
 Object.assign(updates, { wanted: () => state.settings?.update_by_itself !== false });
 $('updates-on').addEventListener('click', () => save({ update_by_itself: !updates.wanted() }));
-$('language').addEventListener('change', () => save({ caption_language: $('language').value }));
+Object.assign(transcription, { chosen: () => state.settings?.transcription });
+// Who listens, and whether they can, goes by both.
+for (const [menu, setting] of [['scribe', 'transcription'], ['language', 'caption_language']]) $(menu).addEventListener('change', async () => { await save({ [setting]: $(menu).value }); readScribes(); });
 $('look').addEventListener('change', () => save({ look: $('look').value }));
 $('tongue').addEventListener('change', async () => { await save({ language: $('tongue').value || null }); speak(await ask('language')); });
 $('name-form').addEventListener('submit', (e) => { e.preventDefault(); save({ own_name: $('own-name').value.trim() }); });
@@ -763,5 +816,5 @@ drawNow(desk.now);
 show(windowState.tab, true);
 if (windowState.tab === 'library' && windowState.recording) see(windowState.recording);
 readSending();
-readHuddles();
+readScribes();
 readUpdates().then(tellWhatCame);
