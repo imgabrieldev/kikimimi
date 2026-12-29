@@ -70,11 +70,16 @@ pub fn repeated(catalog: &dyn Catalog, clock: &dyn Clock, chose: &[MeetingCode])
 
 /// Takes the recording away for good. The copy in the backup is the user's to delete.
 pub fn delete(store: &dyn RecordingStore, catalog: &dyn Catalog, id: &RecordingId) -> Result<(), StorageError> {
-    if store.load(id)?.state == RecordingState::Open {
-        return Err(StorageError::Broken("it is still being recorded".into()));
+    match store.load(id) {
+        Ok(recording) if recording.state == RecordingState::Open => {
+            return Err(StorageError::Broken("it is still being recorded".into()));
+        }
+        // The index goes last: if the folder stays, the recording is still listed and can be deleted again.
+        Ok(_) => store.delete(id)?,
+        // The folder went before, and its place in the list stayed.
+        Err(StorageError::Missing) => {}
+        Err(why) => return Err(why),
     }
-    // The index goes last: if the folder stays, the recording is still listed and can be deleted again.
-    store.delete(id)?;
     catalog.remove(id)
 }
 

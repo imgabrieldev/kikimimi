@@ -29,6 +29,8 @@ MUTANTS = [
     ("application/recover.rs", "last_event.max(store.last_piece(&id)?)", "last_event"),
     ("application/complete.rs", "if !recording.seekable {", "if true {"),
     ("application/library.rs", "if store.load(id)?.state == RecordingState::Open {", "if false {"),
+    ("application/library.rs", "if recording.state == RecordingState::Open =>", "if recording.state == RecordingState::Open && false =>"),
+    ("application/library.rs", "Err(StorageError::Missing) => {}", "Err(StorageError::Missing) => return Err(StorageError::Missing),"),
     ("adapters/driven/recording_store/folder.rs", "if whole < length {", "if false {"),
     ("adapters/driven/recording_store/memory.rs", "media.truncate(whole as usize);", ""),
     ("adapters/driven/schedule/google/mod.rs", "self.clock.now() < access.until", "false"),

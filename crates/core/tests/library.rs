@@ -111,6 +111,10 @@ fn renaming_and_deleting_reach_the_list() {
     library::delete(&store, &catalog, &recording.id).unwrap();
     assert!(catalog.list().unwrap().is_empty());
     assert_eq!(store.load(&recording.id), Err(StorageError::Missing));
+    // Its folder can go and its place in the list not. Then it is deleted a second time.
+    catalog.index(&recording, &Transcript::default()).unwrap();
+    library::delete(&store, &catalog, &recording.id).unwrap();
+    assert!(catalog.list().unwrap().is_empty());
 }
 
 #[test]
