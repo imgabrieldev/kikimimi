@@ -8,6 +8,7 @@ pub mod clock;
 pub mod downloads;
 pub(crate) mod ffmpeg;
 pub mod huddle_feed;
+pub mod idle_time;
 pub mod media_finisher;
 pub mod meeting_feed;
 pub mod messenger;
@@ -16,6 +17,7 @@ pub mod recording_store;
 pub mod schedule;
 pub mod settings_store;
 pub mod transcriber;
+pub mod updates;
 pub mod video_maker;
 
 use std::io;

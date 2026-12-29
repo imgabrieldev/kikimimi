@@ -27,6 +27,8 @@ const ARRIVES_MS: i64 = 20_000;
 /// How long a page may say that the user is not in its call any more before it is closed behind the other tabs. Meet says so
 /// too while it looks for a connection that broke, and to close it then is to hang up. Somebody may also be back at the door.
 const LEFT_MS: i64 = 5 * 60_000;
+/// When somebody who is said to have left has, for whoever wants to close the app after the call.
+const OVER_MS: i64 = 60_000;
 /// How long the page of who has just signed in gets to say who that is.
 const NAMES_MS: i64 = 8_000;
 
@@ -135,6 +137,17 @@ impl Stage {
         self.code.is_none() && self.place != Place::Home && now - self.since < ARRIVES_MS
     }
 
+    /// Whether a call may come of it, or is not surely over. `away` is somebody who looks at another tab.
+    fn is_of_a_call(&self, away: bool, now: EpochMs) -> bool {
+        match (&self.code, self.part) {
+            // From the service's own page they go to a call by themselves.
+            (None, _) if self.place == Place::Home => !away && now - self.since < LEFT_MS,
+            (None, _) => self.is_on_its_way(now),
+            (Some(_), Part::Left(at)) => now - at < OVER_MS,
+            (Some(_), _) => true,
+        }
+    }
+
     /// Whether it has nothing more for somebody who looks elsewhere.
     fn is_over(&self, busy: bool, now: EpochMs) -> bool {
         match (&self.code, self.part) {
@@ -212,6 +225,12 @@ impl Pages {
 
     pub fn signing_in(&self) -> Option<AccountId> {
         self.signing_in.as_ref().map(|window| window.id)
+    }
+
+    /// Whether a call is open or may be in a moment, also one that waits for somebody to sign in.
+    pub fn has_a_call_coming(&self, now: EpochMs) -> bool {
+        let is_of_a_call = |stage: &Stage| stage.is_of_a_call(self.away, now);
+        self.pending.is_some() || self.signing_in.is_some() || self.stage.as_ref().is_some_and(is_of_a_call)
     }
 
     /// The account that has to sign in before its call can open.
@@ -783,6 +802,7 @@ mod tests {
         assert_eq!(pages.signing_in(), Some(ANA), "that was another window");
         pages.sign_in_closed(ANA);
         assert_eq!((pages.signing_in(), pages.pending()), (None, Some(ANA)), "the user can still sign in");
+        assert!(pages.has_a_call_coming(9_000 * S));
         let mut again = pages.clone();
         pages.look(false, 3 * S);
         assert_eq!(pages.pending(), None);
@@ -1049,6 +1069,31 @@ mod tests {
         assert_eq!(pages.forget(WORK), []);
         assert!(!pages.is_silent(WORK));
         assert_eq!(pages.tick(&[], false, 47 * S), []);
+    }
+
+    #[test]
+    fn a_call_is_coming_from_the_moment_it_is_asked_for_until_it_is_surely_over() {
+        let mut pages = Pages::default();
+        assert!(!pages.has_a_call_coming(0));
+        open(&mut pages, ANA, call(), 0);
+        assert!(pages.has_a_call_coming(ARRIVES_MS - 1) && !pages.has_a_call_coming(ARRIVES_MS), "it did not open");
+        pages.stands(ANA, Some(&code()), false, S);
+        assert!(pages.has_a_call_coming(9_000 * S), "somebody is at its door");
+        pages.stands(ANA, Some(&code()), true, 10 * S);
+        pages.stands(ANA, Some(&code()), false, 20 * S);
+        assert!(pages.has_a_call_coming(80 * S - 1) && !pages.has_a_call_coming(80 * S));
+        pages.hang_up();
+        pages.sign_in(WORK);
+        assert!(pages.has_a_call_coming(90 * S), "whoever signs in is at it");
+    }
+
+    #[test]
+    fn the_services_own_page_leads_to_a_call_for_as_long_as_somebody_looks_at_it() {
+        let mut pages = Pages::default();
+        open(&mut pages, ANA, Place::Home, 0);
+        assert!(pages.has_a_call_coming(LEFT_MS - 1) && !pages.has_a_call_coming(LEFT_MS));
+        pages.look(false, 60 * S);
+        assert!(!pages.has_a_call_coming(60 * S));
     }
 
     #[test]

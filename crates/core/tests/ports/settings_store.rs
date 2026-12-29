@@ -13,6 +13,7 @@ fn contract(store: &dyn SettingsStore) {
         caption_language: String::new(),
         look: Look::Dark,
         language: Some(Language::English),
+        update_by_itself: false,
     };
     store.save(&mine).unwrap();
     assert_eq!(store.load().unwrap(), Some(mine));
@@ -29,6 +30,9 @@ fn file() {
     contract(&FileSettings(dir.path().join("settings.json")));
     std::fs::write(dir.path().join("settings.json"), r#"{"own_name":"Bia"}"#).unwrap();
     let short = FileSettings(dir.path().join("settings.json")).load().unwrap().unwrap();
-    assert!(short.record_automatically && short.huddles, "what a file does not say is the default");
+    assert!(
+        short.record_automatically && short.huddles && short.update_by_itself,
+        "what a file does not say is the default"
+    );
     assert_eq!((short.caption_language.as_str(), short.look, short.language), ("pt-BR", Look::System, None));
 }

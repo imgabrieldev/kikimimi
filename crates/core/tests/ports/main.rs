@@ -5,6 +5,7 @@ mod backup;
 mod catalog;
 mod downloads;
 mod huddle_feed;
+mod idle_time;
 mod media_finisher;
 mod messenger;
 mod outbox_store;
@@ -12,6 +13,7 @@ mod recording_store;
 mod schedule;
 mod settings_store;
 mod transcriber;
+mod updates;
 mod video_maker;
 
 use recorder_core::domain::caption::CaptionChange;

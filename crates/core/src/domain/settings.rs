@@ -29,6 +29,8 @@ pub struct Settings {
     pub look: Look,
     /// What the app itself is read in. Nothing here is the computer's own.
     pub language: Option<Language>,
+    /// A newer version is put in place without anybody asking unless this is off.
+    pub update_by_itself: bool,
 }
 
 impl Settings {
@@ -49,6 +51,7 @@ impl Default for Settings {
             caption_language: "pt-BR".into(),
             look: Look::System,
             language: None,
+            update_by_itself: true,
         }
     }
 }

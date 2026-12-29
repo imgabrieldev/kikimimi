@@ -29,6 +29,7 @@ pub mod speech;
 pub mod tape;
 pub mod transcript;
 pub mod turns;
+pub mod update;
 pub mod video;
 pub mod voice;
 pub mod watch;
