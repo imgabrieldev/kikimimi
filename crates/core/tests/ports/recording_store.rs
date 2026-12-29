@@ -207,3 +207,34 @@ fn a_folder_is_read_again_after_a_crash_in_the_middle_of_a_line() {
     assert_eq!(again.events(&one.id).unwrap(), [captions(START), captions(START + 9000)]);
     assert_eq!(again.last_piece(&one.id).unwrap(), Some(START + 9000));
 }
+
+#[test]
+fn the_text_and_the_words_do_not_get_into_each_others_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FolderRecordingStore::open(dir.path()).unwrap();
+    let one = recording("aaa-aaaa-aaa", 0);
+    store.create(&one).unwrap();
+    let words = said(&[(0, "Ana", "Oi")]);
+    std::thread::scope(|scope| {
+        scope.spawn(|| (0..100).for_each(|_| store.save_transcript(&one.id, &words).unwrap()));
+        scope.spawn(|| (0..100).for_each(|_| store.save_text(&one.id, "# Oi").unwrap()));
+    });
+    assert_eq!(store.transcript(&one.id).unwrap(), words);
+}
+
+#[test]
+fn one_that_is_deleted_while_it_changes_does_not_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FolderRecordingStore::open(dir.path()).unwrap();
+    for minute in 0..60 {
+        let one = recording("aaa-aaaa-aaa", minute);
+        store.create(&one).unwrap();
+        std::thread::scope(|scope| {
+            let changing = || store.change(&one.id, &|recording| recording.duration += 1);
+            scope.spawn(move || (0..20).take_while(|_| changing().is_ok()).count());
+            std::thread::sleep(std::time::Duration::from_millis(minute as u64 % 8));
+            store.delete(&one.id).unwrap();
+        });
+        assert!(!store.folder(&one.id).exists());
+    }
+}

@@ -62,8 +62,8 @@ fn a_copy_that_is_there_gets_what_is_new_and_nothing_else_is_written() {
     }
     let backup = FolderBackup::new(from.path(), to.path());
     backup.copy(&one.id).unwrap();
-    // Other words in it, so that it shows whether they are written over.
-    written(copy.join("sound.mp4"), "two", 60);
+    // Other words in it, so that it shows whether they are written over. One is as old as its file, as it is on a Mac.
+    written(copy.join("sound.mp4"), "two", 90);
     written(copy.join("transcript.md"), "two", 60);
     written(copy.join("recording.json"), "two", 60);
     written(own.join("transcript.md"), "longer", 90);

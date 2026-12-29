@@ -83,12 +83,12 @@ impl Bench {
         fs::read_dir(self.dir.path().join("home")).unwrap().map(|file| file.unwrap().file_name()).collect()
     }
 
-    /// How far the engine lets everything else on the computer go first. `None` when it is gone.
+    /// How much further than this program the engine lets everything else on the computer go first. `None` when it is gone.
     fn niceness(&self) -> Option<i32> {
         let process = fs::read_to_string(self.heard("process")).unwrap().trim().parse().unwrap();
         // SAFETY: it only reads a number.
-        let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, process) };
-        (nice != -1).then_some(nice)
+        let nice = |process| unsafe { libc::getpriority(libc::PRIO_PROCESS as _, process) };
+        (nice(process) != -1).then(|| nice(process) - nice(0))
     }
 }
 
@@ -142,13 +142,17 @@ fn failed(said: &str) -> Result<Speech, TranscriberError> {
 #[test]
 fn the_others_are_on_the_left_and_the_user_on_the_right_and_every_word_is_at_its_time() {
     let bench = Bench::new(talk(), &[("sound", 1500)]);
-    let shares = RefCell::new(Vec::new());
+    let (shares, nice) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
     let hear = |share| {
         shares.borrow_mut().push(share);
         // After the first piece the engine is at work.
-        share == 0 || bench.niceness() >= Some(10)
+        if share > 0 {
+            nice.borrow_mut().push(bench.niceness());
+        }
+        true
     };
     let speech = bench.parakeet.words(&bench.recording, &hear).unwrap();
+    assert_eq!(nice.into_inner(), [Some(10); 3], "a call that is going on comes first");
     // A piece begins a little before what is heard in it, and the engine hears its word a tenth of a second later.
     assert_eq!(bench.pieces(), [(440, 300, 1600), (440, 300, 1600), (880, 300, 1600)]);
     assert_eq!(at(&speech.others), [("1", 2300, 2500), ("2", 7300, 7500)]);

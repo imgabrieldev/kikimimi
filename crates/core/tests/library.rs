@@ -393,3 +393,18 @@ fn a_copy_that_left_no_room_for_a_note_gets_its_words_all_the_same() {
     }
     assert_eq!(copying.1.copies(id), 2);
 }
+
+#[test]
+fn words_that_the_user_wants_once_more_come_into_the_copy() {
+    let (store, recording) = huddle();
+    let (finisher, backup, id) = (MemoryFinisher(store.clone()), MemoryBackup::default(), &recording.id);
+    let copies_once_they_are_there = || {
+        store.change(id, &|recording| recording.words_due = false).unwrap();
+        completed(&store, &finisher, Some(&backup), id).unwrap();
+        backup.copies(id)
+    };
+    assert_eq!(copies_once_they_are_there(), 1);
+    // They are written down at once, and the app looks at its copy after that.
+    write_down::order(store.as_ref(), id).unwrap();
+    assert_eq!(copies_once_they_are_there(), 2);
+}

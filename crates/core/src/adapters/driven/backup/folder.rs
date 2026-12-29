@@ -69,7 +69,7 @@ fn copy_files(from: &Path, to: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// As long as this one, and written after it.
+/// As long as this one, and not older. On a Mac a copy has the time of its file.
 fn is_copied(from: &Path, to: &Path) -> bool {
     let state = |path: &Path| fs::metadata(path).and_then(|file| Ok((file.len(), file.modified()?)));
     matches!((state(from), state(to)), (Ok((length, at)), Ok((there, since))) if length == there && at <= since)
