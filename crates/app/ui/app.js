@@ -55,6 +55,8 @@ function show(tab, fromApp) {
   for (const b of tabs) { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
   for (const t of SCREENS) $(t).hidden = t !== tab;
   if (tab !== 'library') player.pause();
+  // Meet's page has the room of that tab.
+  if (tab === 'call') $('connect').close();
   drawToday();
   if (!fromApp) ask('tab', { tab }).catch(() => {});
   if (tab === 'home' || tab === 'library') refresh();

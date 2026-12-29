@@ -134,7 +134,7 @@ for (const b of [slackBeside, setUp]) b.addEventListener('click', () => toSettin
 function drawSlack() {
   for (const tell of slackRows) tell(huddleFace(), 'Slack', ...huddlesAre());
   write(setUp, isSetUp() ? t('See how it is') : t('Set up'));
-  write($('connect-slack'), isHere() ? huddlesAre()[0] : t('Its app is not on this computer'));
+  write($('connect-slack'), isHere() ? huddlesAre()[0] : huddles.can ? t('Its app is not on this computer') : t('For this the Mac needs macOS 14.2 or a newer one.'));
 }
 
 // ---- the call's tab, while Meet's page is not in it
@@ -152,6 +152,8 @@ function drawCall() {
   const some = accounts.filter(({ is }) => is !== 'leaving'), now = some.find(({ id }) => id === picked) ?? some.find(canEnter) ?? some[0];
   options(as, some.map((account) => [account.id, t('With {account}', { account: titleOf(account) })]), now?.id ?? '');
   as.hidden = some.length < 2;
+  // It leaves the screens a strip of this tab, and a window of theirs would stand in that.
+  if (call?.shown && document.body.dataset.tab === 'call') picker.close();
 }
 /** The account that what is opened there opens with. */
 export const chosen = () => Number($('call-as').value) || null;
@@ -176,8 +178,8 @@ for (const kind of picker.querySelectorAll('.kind')) {
   if (what) kind.addEventListener('click', () => { picker.close(); PICKED[what](); });
 }
 $('connect-no').addEventListener('click', () => picker.close());
-// What is in it fills it, so this is a click beside it.
-picker.addEventListener('click', (e) => { if (e.target === picker) picker.close(); });
+// What is in it fills it, so this is a click beside it. The second of a double click on the button that opens it is one too.
+picker.addEventListener('click', (e) => { if (e.target === picker && e.detail < 2) picker.close(); });
 
 function drawAccounts() {
   drawSlack();

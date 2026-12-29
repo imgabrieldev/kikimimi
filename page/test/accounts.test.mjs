@@ -456,6 +456,10 @@ it("lets the user pick what to connect, and says what cannot be connected yet", 
     beside.click();
     assert.equal(picker.open, leaves);
   }
+  open();
+  picker.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 2 }));
+  assert.equal(picker.open, true, "a double click on the button is one click");
+  picker.close();
 });
 
 it("does not ask what to connect while somebody signs in, nor behind Meet's page", async () => {
@@ -468,7 +472,15 @@ it("does not ask what to connect while somebody signs in, nor behind Meet's page
   await shown(book([HOME], { call: { account: 1, shown: true } }));
   $("[data-connect]").click();
   assert.deepEqual([picker.open, document.body.dataset.tab], [true, "settings"]);
-  picker.close();
+  await shown(book([HOME, WORK], { call: { account: 1, shown: true } }));
+  assert.equal(picker.open, true, "it is in nobody's way there");
+  $("[role=tab][data-tab=call]").click();
+  assert.equal(picker.open, false, "whoever goes back to the call leaves it");
+  await shown(book([HOME], { call: { account: 1, shown: false } }));
+  $("[data-connect]").click();
+  assert.deepEqual([picker.open, document.body.dataset.tab], [true, "call"]);
+  await shown(book([HOME], { call: { account: 1, shown: true } }));
+  assert.equal(picker.open, false, "the page takes its place");
   await shown(book([HOME]));
 });
 
@@ -478,6 +490,10 @@ it("says of Slack that its app is missing where it is", async () => {
   window.__shell.on({ kind: "huddles" });
   await settled();
   assert.equal(text("#connect-slack"), "O app dele não está neste computador");
+  answers.huddles = { ...huddles, can: false, slack: false };
+  window.__shell.on({ kind: "huddles" });
+  await settled();
+  assert.equal(text("#connect-slack"), "Para isso o Mac precisa do macOS 14.2 ou de um mais novo.");
   answers.huddles = huddles;
   window.__shell.on({ kind: "huddles" });
   await settled();
