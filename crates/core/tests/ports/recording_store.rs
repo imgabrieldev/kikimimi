@@ -168,6 +168,18 @@ fn a_folder_that_a_crash_left_without_its_note_is_not_in_the_way() {
 }
 
 #[test]
+fn what_is_left_of_a_folder_that_did_not_go_as_a_whole_goes_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FolderRecordingStore::open(dir.path()).unwrap();
+    let one = recording("aaa-aaaa-aaa", 0);
+    store.create(&one).unwrap();
+    store.save_video(&one.id, Content::Here(b"video".to_vec())).unwrap();
+    std::fs::remove_file(store.folder(&one.id).join("recording.json")).unwrap();
+    store.delete(&one.id).unwrap();
+    assert!(!store.folder(&one.id).exists());
+}
+
+#[test]
 fn a_video_that_was_made_on_the_disk_is_moved_and_not_copied() {
     let dir = tempfile::tempdir().unwrap();
     let store = FolderRecordingStore::open(dir.path().join("recordings")).unwrap();

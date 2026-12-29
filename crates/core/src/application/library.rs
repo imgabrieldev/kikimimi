@@ -74,13 +74,15 @@ pub fn delete(store: &dyn RecordingStore, catalog: &dyn Catalog, id: &RecordingI
         Ok(recording) if recording.state == RecordingState::Open => {
             return Err(StorageError::Broken("it is still being recorded".into()));
         }
-        // The index goes last: if the folder stays, the recording is still listed and can be deleted again.
-        Ok(_) => store.delete(id)?,
-        // The folder went before, and its place in the list stayed.
-        Err(StorageError::Missing) => {}
+        // The one before may have broken off, and what cannot be read any more goes too.
+        Ok(_) | Err(StorageError::Missing) => {}
         Err(why) => return Err(why),
     }
-    catalog.remove(id)
+    // The index goes last: if the folder stays, the recording is still listed and can be deleted again.
+    match store.delete(id) {
+        Ok(()) | Err(StorageError::Missing) => catalog.remove(id),
+        Err(why) => Err(why),
+    }
 }
 
 pub fn rename(

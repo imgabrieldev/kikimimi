@@ -258,7 +258,8 @@ impl RecordingStore for FolderRecordingStore {
 
     fn delete(&self, id: &RecordingId) -> Result<(), StorageError> {
         let _alone = self.replacing();
-        fs::remove_dir_all(self.existing(id)?).map_err(storage_error)
+        // Also what is left of one, when it could not go as a whole.
+        fs::remove_dir_all(self.folder(id)).map_err(storage_error)
     }
 }
 
