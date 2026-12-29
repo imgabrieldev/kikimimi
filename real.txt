@@ -1,0 +1,41 @@
+Kikimimi 0.2.1, 12 MB
+#=#=#                                                                                                                                                     0.5%#########################################                                 58.1%######################################################################## 100.0%
+Generating a 2048 bit RSA private key
+...........................................................................................................+++++
+...............................+++++
+writing new private key to '/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.7aYVAy9Thy/key'
+-----
+/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.BxK9WMGRdw/new/Kikimimi.app: replacing existing signature
+installed: /Applications/Kikimimi.app, version 0.2.1
+to make one video of each recording, and the sound of a huddle, it also needs ffmpeg: brew install ffmpeg
+00:56:03 installed: 0.2.1, signed as identifier "dev.imgabriel.meeting-recorder" and certificate leaf = H"4be7499d25f9bfebc0e99a3adb7f74401f86c855"
+00:56:03 opened
+00:56:18 in Applications: 0.3.0
+00:56:38 it runs
+00:56:39 signed by the same
+00:56:39 the signature holds
+Kikimimi
+/Users/runner/Library/Application Support/dev.imgabriel.meeting-recorder:
+total 32
+-rw-------  1 runner  staff     29 Dec 30 00:56 accounts.json
+-rw-r--r--  1 runner  staff  12288 Dec 30 00:56 catalog.db
+drwx------  2 runner  staff     64 Dec 30 00:56 recordings
+drwx------  5 runner  staff    160 Dec 30 00:56 signing
+drwxr-xr-x  3 runner  staff     96 Dec 30 00:56 updates
+
+/Users/runner/Library/Application Support/dev.imgabriel.meeting-recorder/updates:
+total 8
+-rw-r--r--  1 runner  staff  132 Dec 30 00:56 log
+/Applications/Kikimimi.app
+-rwxr-xr-x  1 runner  staff  183904 Dec 29 23:39 /Applications/Kikimimi.app/Contents/MacOS/kikimimi-speech
+Executable=/Applications/Kikimimi.app/Contents/MacOS/kikimimi-speech
+Identifier=dev.imgabriel.meeting-recorder.speech
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=1502 flags=0x2(adhoc) hashes=41+2 location=embedded
+Signature=adhoc
+Info.plist entries=3
+TeamIdentifier=not set
+Sealed Resources=none
+Internal requirements count=0 size=12
+computer
+ended 0
