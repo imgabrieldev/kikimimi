@@ -662,7 +662,7 @@ player.addEventListener('time', () => { setAt(); follow(); });
 player.addEventListener('change', () => { setPlay(); setAt(); follow(); });
 setPlay(); setMute();
 document.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
   if (state.tab === 'library' && state.view === 'rec') {
     if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); toggle(); }
     if (e.key === 'Escape' && !document.fullscreenElement) closeRec();

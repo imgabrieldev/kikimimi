@@ -64,7 +64,11 @@ export const PORTUGUESE = {
 
   // ---- the accounts
   'Accounts': 'Contas',
-  'Connect a Google account': 'Conectar uma conta do Google',
+  'Connect an account': 'Conectar uma conta',
+  'Calls in Meet, and the meetings of your day': 'Chamadas no Meet e as reuniões do seu dia',
+  'Its app is not on this computer': 'O app dele não está neste computador',
+  'Not supported yet': 'Ainda não suportado',
+  'Cancel': 'Cancelar',
   'Waiting for you to sign in…': 'Esperando você entrar…',
   'Show the window': 'Mostrar a janela',
   'The window to sign in did not open': 'A janela para entrar não abriu',

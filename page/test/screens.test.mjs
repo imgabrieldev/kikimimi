@@ -88,6 +88,18 @@ it("leaves the keys of a list to the list", async () => {
   player.pause();
 });
 
+it("leaves the keys to a window that is in front of the recording", () => {
+  const picker = $("connect"), escape = () => document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  document.querySelector("[data-connect]").click();
+  assert.equal(picker.open, true);
+  escape();
+  assert.equal($("lib-rec").hidden, false, "only that window goes");
+  picker.close();
+  escape();
+  assert.equal($("lib-rec").hidden, true);
+  document.querySelector("#days .rc").click();
+});
+
 it("says where the call goes when it ends, and takes a no in a window of any width", async (t) => {
   mock.timers.enable({ apis: ["setInterval"] });
   t.after(() => mock.timers.reset());

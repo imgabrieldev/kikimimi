@@ -418,15 +418,69 @@ it("asks twice before an account is removed, and says why it was not", async () 
 
 it("says that it waits for a new account, and how it is not to be had", async () => {
   const connect = () => [...document.querySelectorAll("[data-connect]")];
-  assert.deepEqual(connect().map(words), ["Conectar uma conta do Google", "Conectar uma conta do Google"]);
+  assert.deepEqual(connect().map(words), ["Conectar uma conta", "Conectar uma conta"]);
   await shown(book([HOME], { signing_in: 2 }));
   assert.deepEqual(connect().map(words), ["Esperando você entrar…", "Esperando você entrar…"]);
   await shown(book([{ ...HOME, is: "signing_in" }], { signing_in: 1 }));
-  assert.equal(words(connect()[0]), "Conectar uma conta do Google", "somebody who signs in again is not a new account");
+  assert.equal(words(connect()[0]), "Conectar uma conta", "somebody who signs in again is not a new account");
   answers["connect-account"] = () => { throw "the window of the sign-in did not open"; };
   connect()[0].click();
+  $("#connect [data-kind=google]").click();
   await settled();
   assert.deepEqual([text("#lamp-b"), text("#lamp-s")], ["A janela para entrar não abriu", "Tente de novo."]);
+});
+
+it("lets the user pick what to connect, and says what cannot be connected yet", async () => {
+  delete answers["connect-account"];
+  await shown(book([HOME]));
+  const picker = $("#connect"), kinds = [...picker.querySelectorAll(".kind")], [google, slack, discord] = kinds;
+  const open = () => { asked.length = 0; $("[data-connect]").click(); assert.equal(picker.open, true); };
+  open();
+  assert.deepEqual(kinds.map((kind) => [...["b", "small"].map((part) => words(kind.querySelector(part))), kind.disabled]), [
+    ["Google", "Chamadas no Meet e as reuniões do seu dia", false],
+    ["Slack", "Huddles são gravados", false],
+    ...["Discord", "Microsoft Teams", "Zoom"].map((name) => [name, "Ainda não suportado", true]),
+  ]);
+  assert.equal(kinds.some((kind) => kind.querySelector(".av").style.getPropertyValue("--h")), false, "no colour is taken from the people");
+  discord.click();
+  assert.deepEqual([picker.open, asked], [true, []]);
+  google.click();
+  assert.deepEqual([picker.open, asked], [false, [["connect-account", null]]]);
+  $("[role=tab][data-tab=home]").click();
+  open();
+  slack.click();
+  assert.deepEqual([picker.open, document.body.dataset.tab], [false, "settings"], "Slack is set up there");
+  assert.equal(asked.some(([what]) => what === "connect-account"), false);
+  for (const [beside, leaves] of [[picker.firstElementChild, true], [picker, false], [$("#connect-no"), false]]) {
+    open();
+    beside.click();
+    assert.equal(picker.open, leaves);
+  }
+});
+
+it("does not ask what to connect while somebody signs in, nor behind Meet's page", async () => {
+  const picker = $("#connect");
+  await shown(book([HOME], { signing_in: 2 }));
+  asked.length = 0;
+  $("[data-connect]").click();
+  assert.deepEqual([picker.open, asked], [false, [["connect-account", null]]], "they get the window in which they do");
+  $("[role=tab][data-tab=call]").click();
+  await shown(book([HOME], { call: { account: 1, shown: true } }));
+  $("[data-connect]").click();
+  assert.deepEqual([picker.open, document.body.dataset.tab], [true, "settings"]);
+  picker.close();
+  await shown(book([HOME]));
+});
+
+it("says of Slack that its app is missing where it is", async () => {
+  const { huddles } = answers;
+  answers.huddles = { ...huddles, slack: false };
+  window.__shell.on({ kind: "huddles" });
+  await settled();
+  assert.equal(text("#connect-slack"), "O app dele não está neste computador");
+  answers.huddles = huddles;
+  window.__shell.on({ kind: "huddles" });
+  await settled();
 });
 
 it("has the workspaces that recordings are sent to beside the accounts, apart from Slack itself", async () => {

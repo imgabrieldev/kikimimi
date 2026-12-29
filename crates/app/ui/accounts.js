@@ -134,6 +134,7 @@ for (const b of [slackBeside, setUp]) b.addEventListener('click', () => toSettin
 function drawSlack() {
   for (const tell of slackRows) tell(huddleFace(), 'Slack', ...huddlesAre());
   write(setUp, isSetUp() ? t('See how it is') : t('Set up'));
+  write($('connect-slack'), isHere() ? huddlesAre()[0] : t('Its app is not on this computer'));
 }
 
 // ---- the call's tab, while Meet's page is not in it
@@ -156,15 +157,36 @@ function drawCall() {
 export const chosen = () => Number($('call-as').value) || null;
 $('call-as').addEventListener('change', () => { picked = chosen(); });
 
+// ---- the window in which the user picks what to connect
+const picker = $('connect');
+/** Whether somebody is signing in to an account that is not in the list yet. */
+const isSigningIn = () => book.signing_in !== null && !accountOf(book.signing_in);
+function pick() {
+  // Who is signing in already gets that window, and is not asked again to what.
+  if (isSigningIn()) return connect();
+  // Meet's page would be in front of it.
+  if (document.body.dataset.tab === 'call' && book.call?.shown) toSettings('accounts-card');
+  picker.showModal();
+}
+const PICKED = { google: connect, slack: () => toSettings('huddles-card') };
+for (const kind of picker.querySelectorAll('.kind')) {
+  const { kind: what } = kind.dataset;
+  // Colours are for people, and there are ten of them.
+  kind.prepend(what === 'slack' ? huddleFace() : el('span', 'av more', kind.querySelector('b').textContent[0]));
+  if (what) kind.addEventListener('click', () => { picker.close(); PICKED[what](); });
+}
+$('connect-no').addEventListener('click', () => picker.close());
+// What is in it fills it, so this is a click beside it.
+picker.addEventListener('click', (e) => { if (e.target === picker) picker.close(); });
+
 function drawAccounts() {
   drawSlack();
   put($('side'), [...each(beside, book.accounts, (account) => account.id, side), ...(isHere() && huddles.wanted() ? [slackBeside] : [])]);
   put($('accounts'), [...each(kept, book.accounts, (account) => account.id, inSettings), ...(isHere() ? [slackKept] : []), ...workspaces()]);
-  const busy = book.signing_in !== null && !accountOf(book.signing_in);
-  for (const b of document.querySelectorAll('[data-connect]')) b.lastChild.data = busy ? t('Waiting for you to sign in…') : t('Connect a Google account');
+  for (const b of document.querySelectorAll('[data-connect]')) b.lastChild.data = isSigningIn() ? t('Waiting for you to sign in…') : t('Connect an account');
   drawCall();
 }
 document.addEventListener('sending', drawAccounts);
 document.addEventListener('huddles', drawAccounts);
-for (const b of document.querySelectorAll('[data-connect]')) b.addEventListener('click', connect);
+for (const b of document.querySelectorAll('[data-connect]')) b.addEventListener('click', pick);
 $('call-in').addEventListener('click', () => { const account = accountOf(book.waits_for); if (account) signInAgain(account); else connect(); });

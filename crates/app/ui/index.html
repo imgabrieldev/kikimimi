@@ -22,7 +22,7 @@
   <section class="accs" aria-label="Accounts">
     <h2>Accounts</h2>
     <div id="side"></div>
-    <button class="add" data-connect data-ic="plus">Connect a Google account</button>
+    <button class="add" data-connect data-ic="plus">Connect an account</button>
   </section>
   <div class="lamp" id="lamp">
     <i class="dot"></i>
@@ -140,7 +140,7 @@
       <section class="card" id="accounts-card"><h2>Accounts</h2>
         <p>The app reads the day’s meetings of every Google account by itself, where you do not see it, and opens each meeting with the account that has it. An account’s session is kept on this computer. It gives access to the whole account, and any program that runs as your user can read it.</p>
         <div id="accounts"></div>
-        <div class="line"><button class="gbtn" data-connect data-ic="plus">Connect a Google account</button></div>
+        <div class="line"><button class="gbtn" data-connect data-ic="plus">Connect an account</button></div>
         <p class="state">Removing an account ends its session at Google and erases what it left here. Its recordings stay. Removing the last one also disconnects Google Calendar.</p>
       </section>
       <section class="card" id="huddles-card"><h2>Slack huddles</h2>
@@ -239,5 +239,17 @@
     </div>
   </section>
 </main>
+
+<dialog id="connect" aria-labelledby="connect-t">
+  <div>
+    <h2 id="connect-t">Connect an account</h2>
+    <button class="kind" data-kind="google"><span><b translate="no">Google</b><small>Calls in Meet, and the meetings of your day</small></span></button>
+    <button class="kind" data-kind="slack"><span><b translate="no">Slack</b><small id="connect-slack"></small></span></button>
+    <button class="kind" disabled><span><b translate="no">Discord</b><small>Not supported yet</small></span></button>
+    <button class="kind" disabled><span><b translate="no">Microsoft Teams</b><small>Not supported yet</small></span></button>
+    <button class="kind" disabled><span><b translate="no">Zoom</b><small>Not supported yet</small></span></button>
+    <button class="gbtn" id="connect-no">Cancel</button>
+  </div>
+</dialog>
 </body>
 </html>

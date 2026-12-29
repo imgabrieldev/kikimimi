@@ -65,14 +65,15 @@ open_app
 until_so "the first account is read when the app opens" visited "nobody accounts/v3/signin/identifier"
 sleep 8; shot nobody
 
-# "Connect a Google account", which goes one account down once there is one.
-click 110 304 1; shot signing-in
+# "Connect an account", which goes one account down once there is one, and "Google" in the window that it opens.
+click 110 304 1; shot connect
+click 640 309 1; shot signing-in
 until_so "Ana is connected" knows ana@example.com
 # The window of the sign-in goes there too, once.
 read_after_it() { (($(grep -cxF "home meet/landing" "$work/visits") >= 2)); }
 until_so "and read" read_after_it
 sleep 8; shot one
-click 110 344 1
+click 110 344 1; click 640 309 1
 until_so "and Ana at work beside her" knows ana@work.example
 knows ana@example.com || wrong "both are there"
 sleep 10; shot two

@@ -237,6 +237,14 @@ html.nw .tr{padding:12px 6px 4px}
 .day .line{padding-bottom:16px}
 .acc{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-height:56px;padding:9px 0;border-top:1px solid var(--line)}.acc .av{--s:28px;margin-right:6px}.acc .line{gap:8px}
 .acc>div{flex:1 1 150px;min-width:0}.acc b,.acc small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.acc b{font-weight:600}.acc small{font-size:13px;color:var(--tx3)}.acc .bad{color:var(--bad)}
+/* what can be connected, in front of everything else */
+dialog{margin:auto;width:min(400px,calc(100vw - 48px));max-height:calc(100vh - 48px);padding:0;border:0;border-radius:16px;background:var(--card);color:var(--tx);box-shadow:inset 0 0 0 1px var(--line),0 24px 72px oklch(.2 .08 283/.4)}
+dialog::backdrop{background:oklch(.2 .07 283/.4)}
+dialog>div{display:grid;gap:2px;padding:20px 12px 14px}dialog h2{padding:0 12px 10px;font-size:16px;font-weight:650}
+.kind{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px}.kind .av{--s:34px}.kind:enabled:hover{background:var(--hover)}
+.kind b,.kind small{display:block}.kind b{font-weight:600}.kind small{font-size:13px;color:var(--tx3)}
+.kind:disabled b{color:var(--tx3)}.kind:disabled .av{filter:grayscale(1);opacity:.5}
+dialog .gbtn{justify-self:end;margin:10px 12px 0}
 /* An address can be cut. How Slack is cannot. */
 .slack small{white-space:normal}
 #accounts:not(:empty){margin-bottom:14px}#accounts-card .state{margin:14px 0 0}
