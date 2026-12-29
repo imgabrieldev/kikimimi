@@ -10,6 +10,7 @@ What to know after [installing Kikimimi](../README.md#install).
 - [Slack huddles](#slack-huddles)
 - [A copy in Google Drive](#a-copy-in-google-drive)
 - [The calendar](#the-calendar)
+- [Updates](#updates)
 - [Where things are](#where-things-are)
 
 The app is in the language of your computer, English or Brazilian Portuguese. You can also choose one in Settings.
@@ -183,6 +184,27 @@ is of one Google account: the meetings of the others go on coming from Meet's pa
 
 The button is only there once the file is.
 
+## Updates
+
+Kikimimi looks for a newer version when it opens and every six hours, and updates itself. It closes and opens again:
+
+- soon after you open it, unless you click "Not now"
+- or when nobody has used the Mac for two minutes
+
+It never does that during a call or a huddle, nor while a video is being made or something is on its way to a channel. If
+the window was closed, it stays closed.
+
+Settings, under "Updates", says which version you have and has "Check for updates". With "Update by itself" turned off,
+the app asks each time it opens.
+
+- **A new version that does not start does not stay.** After a minute the one before it is back, and the app does not
+  try that version again by itself.
+- **When macOS does not let it change what is in Applications**, allow Kikimimi in System Settings, Privacy & Security,
+  App Management. Then click "Update".
+- **When it could not be signed**, install the new version as [the first time](../README.md#install).
+
+The app asks GitHub for the newest version, and sends nothing about you or your recordings.
+
 ## Where things are
 
 In `~/Library/Application Support/dev.imgabriel.meeting-recorder/`:
@@ -191,11 +213,12 @@ In `~/Library/Application Support/dev.imgabriel.meeting-recorder/`:
 |---|---|
 | `recordings/<when>-<code>/` | one folder a call, with the files below |
 | `catalog.db` | the index of the list and the search. Deleting it is safe: it is made again from the folders |
-| `settings.json` | what is chosen in Settings: the name, the languages, light or dark, the backup folder |
+| `settings.json` | what is chosen in Settings: the name, the languages, light or dark, the backup folder, whether the app updates by itself |
 | `accounts.json` | the number, the name and the address of each account |
 | `sending.json` | the channels, which meeting goes to which, and how each sending went. **It has the keys of the channels**, and only you can read it |
 | `speech/` | the speech model that writes [huddles](#the-words) down. When it is deleted it is fetched again |
 | `sending/` | the videos that are being made or are on their way to a channel. None stays there |
+| `updates/` | a newer version on its way, and the one before it until the new one has opened. Leave it alone while the app is closing or opening |
 | `google-client.json` | put there by hand, for [the calendar](#the-calendar) |
 | `google-token.json` | the calendar's permission, read only |
 | `signing/` | the certificate that the app is signed with, its key and its password (below) |

@@ -16,8 +16,8 @@ crates/core/
   application/   recording a call and a huddle, recovery, finishing, library, completing (one sound, rewrite and
                  backup), the words of a huddle, the one video, sending to a channel
   adapters/driven/    one directory per port, the in-memory one beside the real one
-  adapters/driving/   desk (what any window asks), accounts, videos, sending, huddles and words (its parts about each),
-                      feed (the desk over stdin and stdout), cli (replay)
+  adapters/driving/   desk (what any window asks), accounts, videos, sending, huddles, words and updates (its parts about
+                      each), feed (the desk over stdin and stdout), cli (replay)
 ```
 
 The desk is the one entrance for a window. The app, the simulated call and the tests of the screens go through it.
@@ -44,6 +44,8 @@ of a recording (D11).
 | `OutboxStore` | the channels, which meeting goes to which, how each sending went | file, memory |
 | `HuddleFeed` | Slack's app from the outside: what it does, who is in its window, and both sides of the sound | macOS, memory |
 | `Transcriber` | writes down every word of a sound, and fetches what it needs for that | Parakeet, memory |
+| `Updates` | which version is out, brings it here, puts it in place, and says what came of the last one | GitHub's releases, memory |
+| `IdleTime` | for how long nobody touched the computer | macOS, memory |
 | `Clock` | now, and how far the user's own time is from UTC | system, by hand |
 
 ## Decisions
@@ -354,6 +356,36 @@ itself with it, and would have what they allowed this one: the camera, the micro
 Accessibility, which reads the windows of every app and can press what is in them. Whoever copies the app's folder
 copies that too.
 
+### D24: the app updates itself, from one address, and never in the middle of something
+
+A version is a release on GitHub: an archive of the app, not signed, and `latest.json` with its version, its size and
+its checksum. The address is fixed when the app is built (`KIKIMIMI_RELEASES`). Whoever could change it later could put
+any program in the app's place.
+
+- **When.** The app looks when it opens and every six hours, and again after five minutes when that failed, then less
+  and less often. It fetches a newer one when it may update by itself, or when the user asked for it. A call has the
+  network to itself: no download goes on during one.
+- **Nothing is cut.** A call, one that is about to be joined, a huddle, a recording that is being completed, a video,
+  words, something on its way to a channel: the update waits for each. The desk counts what is between a call and the
+  work that comes of it, so that there is no moment in which a recording is in neither.
+- **By itself** it is put in place ten seconds after the window at the opening said so, or when nobody touched the Mac
+  for two minutes. "Not now" leaves only the second. Somebody who plays a recording is there, whatever they touch.
+- **It is signed here (D23),** by the `sign-mac.sh` of the app that runs, before it takes its place. When the signature
+  would not be the same to macOS, the app stays as it is: the user would have to allow everything again. An app that is
+  signed for one build alone asks after each update as it is, and takes one that is signed the same way.
+- **Somebody outside of both sees to it that one of them opens.** The app writes a small script and starts it before
+  anything is moved. It waits for the app to end and opens the new one, which has a minute to say that its screens asked
+  their first question. If it does not, the script ends it, puts the old one back, opens that, and notes which version
+  it was. The app does not take that one by itself again.
+- **It opens as it was.** With `--out-of-sight` it has no window until somebody clicks on it in the Dock, and it does
+  not come to the front.
+
+**Rules out** an update of an app that is not in a folder its user can write to, and of one that runs from anywhere but
+an app's bundle. They show which version they are, and nothing else.
+
+The checksum guards against a download that broke. **Whoever can publish a release can put a program on the computer of
+everybody who has the app**, with all that they allowed it.
+
 ## Divergences from the house style
 
 | what | house style says | here | why |
@@ -407,6 +439,14 @@ The app is in daily use, on real calls. What was measured was measured in the si
       was tried on six sentences, which a program mixed into the microphone as loud as they were, at a third and at a
       tenth of that. A real room was not tried. Where the others say no more than a word now and then while the user
       speaks, a third of those words stands as the user's.
+- [ ] **No update was seen on a real Mac.** The renames, the script and the way back run in the tests on Linux, with
+      stand-ins for `ditto`, `codesign` and `open`. What was only read in the sources of Tauri and tao is whether an app
+      that opens out of sight leaves the keyboard to the one in front.
+- [ ] macOS may not let the app change what is in Applications ("App Management"). The app then says so and has a button
+      for the right place in System Settings. What macOS itself shows at that moment was not seen.
+- [ ] The two apps change places in two steps. When the computer loses its power between them, there is no app in
+      Applications, and the old one is in `updates/before`.
+- [ ] An app that says it has opened and breaks after that is not taken back.
 - [ ] What the user plays in Slack during a huddle, a voice message or a clip, is on the others' side of the sound. Its
       words stand as said by them, and leave with what is sent.
 - [ ] Two huddles with less than five seconds between them are one recording, and with less than 15 where nobody was in
