@@ -103,6 +103,27 @@ impl VideoMaker for Held {
     fn keep_only(&self, _: &[RecordingId]) {}
 }
 
+/// A maker that is held where it looks at what is left of others, which it does before it makes the next thing. When the app
+/// opens it is asked for that too, and the app has to open.
+#[derive(Clone, Default)]
+struct Between(Held, Arc<AtomicBool>);
+
+impl VideoMaker for Between {
+    fn can_make(&self) -> bool {
+        true
+    }
+
+    fn make(&self, order: &VideoOrder, heard: &dyn Fn(u32) -> bool) -> Result<Made, VideoError> {
+        self.0.make(order, heard)
+    }
+
+    fn keep_only(&self, _: &[RecordingId]) {
+        if self.1.swap(true, Ordering::Relaxed) {
+            self.0.wait();
+        }
+    }
+}
+
 /// What the desk finds when the app opens.
 struct Found {
     store: MemoryRecordingStore,
@@ -453,32 +474,28 @@ fn a_video_that_is_being_made_is_waited_for() {
     a_video_is_waited_for(&b, in_hand);
 }
 
-/// An app that has opened, whose maker looks at what is left of others before it makes the next thing. That is where a
-/// test holds it.
-fn with(maker: &Arc<MemoryVideoMaker>, found: Found) -> Bench {
-    let b = Found { maker: maker.clone(), ..found }.open(false);
+/// An app that has opened. It is held from the start: later on it may be past the place, and does the next thing at once.
+fn with(maker: &Between, found: Found) -> Bench {
+    let b = Found { maker: Arc::new(maker.clone()), ..found }.open(false);
     b.until_it_is("found");
     b
 }
 
 #[test]
 fn the_next_video_is_waited_for() {
-    let maker = Arc::new(MemoryVideoMaker::default());
+    let maker = Between::default();
+    let in_hand = maker.0 .0.lock().unwrap();
     let b = with(&maker, Found::default());
-    a_video_is_waited_for(&b, maker.made.lock().unwrap());
+    a_video_is_waited_for(&b, in_hand);
 }
 
 #[test]
 fn the_next_words_are_waited_for() {
-    let (maker, files) = (Arc::new(MemoryVideoMaker::default()), Held::default());
-    let not_whole = files.0.lock().unwrap();
-    let found = Found { files: files.clone(), ..Found::default() };
-    let huddle = Recording { seekable: false, video_due: false, ..ended(MeetingCode::huddle()) };
-    found.store.create(&huddle).unwrap();
+    let maker = Between::default();
+    let in_hand = maker.0 .0.lock().unwrap();
+    let found = Found::default();
+    found.store.create(&Recording { video_due: false, ..ended(MeetingCode::huddle()) }).unwrap();
     let b = with(&maker, found);
-    let in_hand = maker.made.lock().unwrap();
-    drop(not_whole);
-    b.until("the recording is whole", || b.told.lock().unwrap().iter().any(|told| told["kind"] == "completed"));
     is_kept(&b, "recordings", "the words of a huddle are the next");
     drop(in_hand);
     b.until_it_ends();
@@ -486,9 +503,9 @@ fn the_next_words_are_waited_for() {
 
 #[test]
 fn the_next_sending_is_waited_for() {
-    let maker = Arc::new(MemoryVideoMaker::default());
+    let maker = Between::default();
+    let in_hand = maker.0 .0.lock().unwrap();
     let b = with(&maker, with_something_to_send(Found::default(), T0 + 60_000));
-    let in_hand = maker.made.lock().unwrap();
     b.passes(60_000);
     is_kept(&b, "recordings", "something is the next to be sent");
     drop(in_hand);
